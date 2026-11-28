@@ -1,0 +1,228 @@
+/* ==========================================================================
+   Interactive Sliders, Anatomical Legend Drawer & FDI Teeth Selector Grid
+   ========================================================================== */
+
+/* Interactive Slider Panels (Cross-Section & Layer Separation) */
+.slider-panel {
+  position: absolute;
+  bottom: 112px;
+  left: 10px;
+  right: 10px;
+  z-index: 11;
+  background: rgba(18, 24, 34, 0.96);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 10px 14px;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+}
+
+.slider-panel.open {
+  display: flex;
+}
+
+.slider-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.axis-group {
+  display: flex;
+  gap: 5px;
+}
+
+.axis-btn {
+  background: var(--chip-bg);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  padding: 4px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.axis-btn.active {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-color: var(--accent-blue-light);
+}
+
+.range-input {
+  width: 100%;
+  accent-color: var(--accent-blue-light);
+  cursor: pointer;
+}
+
+/* Pull-Up Drawers (Anatomical Legend & FDI Tooth Picker) */
+.drawer {
+  position: absolute;
+  bottom: 112px;
+  left: 10px;
+  right: 10px;
+  z-index: 14;
+  background: var(--panel-bg-solid);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  display: none;
+  max-height: 62vh;
+  overflow-y: auto;
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.65);
+}
+
+.drawer.open {
+  display: block;
+}
+
+.drawer-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.drawer-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.small-btn {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 4-Stage Dissection Depth Preset Bar */
+.dissect-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.dissect-btn {
+  background: var(--chip-bg);
+  color: var(--text-muted);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 7px 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.dissect-btn.active {
+  background: var(--accent-blue);
+  color: #ffffff;
+  border-color: var(--accent-blue-light);
+}
+
+/* Anatomical Color Guide List */
+.legend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--item-bg);
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.legend-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.color-swatch {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.legend-info {
+  display: flex;
+  flex-direction: column;
+}
+
+.legend-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.legend-desc {
+  font-size: 10px;
+  color: var(--text-subtle);
+}
+
+.vis-check {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent-green);
+  cursor: pointer;
+}
+
+/* FDI Quadrant Grids (Q1–Q4) */
+.quad-title {
+  font-size: 11px;
+  color: var(--text-subtle);
+  margin: 8px 0 5px;
+  font-weight: 600;
+}
+
+.quad-grid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.tooth-chip {
+  background: var(--chip-bg);
+  color: var(--text-main);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 8px 0;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.tooth-chip.active {
+  background: var(--accent-green);
+  border-color: #2ea043;
+  color: #ffffff;
+}
