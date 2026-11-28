@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3D Dental Atlas</title>
+  <title>3D Dental Anatomy Atlas</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     * {
@@ -11,14 +11,15 @@
       margin: 0;
       padding: 0;
       user-select: none;
+      -webkit-tap-highlight-color: transparent;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     }
     body, html {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #0d1117;
-      color: #fff;
+      background: #0b0f17;
+      color: #e6edf3;
     }
     #canvas-container {
       width: 100%;
@@ -29,58 +30,274 @@
       z-index: 1;
     }
 
+    /* Top Header Bar */
     .top-bar {
       position: absolute;
-      top: 12px;
-      left: 12px;
-      right: 12px;
+      top: 10px;
+      left: 10px;
+      right: 10px;
       z-index: 10;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       pointer-events: none;
     }
     .status-badge {
-      background: rgba(22, 27, 34, 0.88);
-      backdrop-filter: blur(8px);
+      background: rgba(18, 24, 34, 0.9);
+      backdrop-filter: blur(10px);
       padding: 8px 12px;
       border-radius: 12px;
       border: 1px solid rgba(255, 255, 255, 0.12);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       color: #58a6ff;
       pointer-events: auto;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 48%;
     }
-    .ghost-btn {
-      background: rgba(22, 27, 34, 0.88);
-      backdrop-filter: blur(8px);
+    .top-actions {
+      display: flex;
+      gap: 5px;
+      pointer-events: auto;
+    }
+    .action-btn {
+      background: rgba(18, 24, 34, 0.9);
+      backdrop-filter: blur(10px);
       color: #e6edf3;
-      border: 1px solid rgba(255, 255, 255, 0.15);
-      padding: 8px 12px;
-      border-radius: 12px;
-      font-size: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 8px 10px;
+      border-radius: 11px;
+      font-size: 11px;
       font-weight: 600;
       cursor: pointer;
-      pointer-events: auto;
-      transition: 0.2s;
+      transition: 0.18s;
+      white-space: nowrap;
     }
-    .ghost-btn.active {
+    .action-btn.active-red {
       background: rgba(218, 54, 51, 0.28);
       border-color: #f85149;
       color: #ff7b72;
     }
+    .action-btn.active-blue {
+      background: rgba(31, 111, 235, 0.3);
+      border-color: #58a6ff;
+      color: #79c0ff;
+    }
+    .action-btn.active-green {
+      background: rgba(35, 134, 54, 0.32);
+      border-color: #3fb950;
+      color: #7ee787;
+    }
 
+    /* Clinical Info Card */
+    .info-card {
+      position: absolute;
+      top: 52px;
+      left: 10px;
+      right: 10px;
+      z-index: 9;
+      background: rgba(18, 24, 34, 0.88);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(88, 166, 255, 0.25);
+      border-radius: 12px;
+      padding: 9px 12px;
+      display: none;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .info-card.visible {
+      display: flex;
+    }
+    .info-text {
+      font-size: 11px;
+      line-height: 1.45;
+      color: #c9d1d9;
+    }
+    .info-text strong {
+      color: #fff;
+      font-size: 12px;
+      display: block;
+    }
+    .info-cta {
+      background: #1f6feb;
+      color: #fff;
+      border: none;
+      padding: 7px 11px;
+      border-radius: 9px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    /* Quiz Banner */
+    .quiz-banner {
+      position: absolute;
+      top: 52px;
+      left: 10px;
+      right: 10px;
+      z-index: 11;
+      background: rgba(22, 27, 34, 0.96);
+      backdrop-filter: blur(12px);
+      border: 1px solid #3fb950;
+      border-radius: 14px;
+      padding: 10px 12px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .quiz-banner.visible {
+      display: flex;
+    }
+    .quiz-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .quiz-question {
+      font-weight: 700;
+      color: #7ee787;
+    }
+    .quiz-score {
+      background: rgba(63, 185, 80, 0.18);
+      color: #7ee787;
+      padding: 3px 8px;
+      border-radius: 8px;
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .quiz-options {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+    }
+    .quiz-opt {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 7px 0;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      text-align: center;
+    }
+    .quiz-opt.correct {
+      background: #238636;
+      border-color: #3fb950;
+      color: #fff;
+    }
+    .quiz-opt.wrong {
+      background: #da3633;
+      border-color: #f85149;
+      color: #fff;
+    }
+
+    /* Floating Secondary Tool Bar */
+    .tool-strip {
+      position: absolute;
+      bottom: 72px;
+      left: 10px;
+      right: 10px;
+      z-index: 9;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .tool-group {
+      display: flex;
+      gap: 6px;
+      pointer-events: auto;
+    }
+    .tool-pill {
+      background: rgba(18, 24, 34, 0.88);
+      backdrop-filter: blur(8px);
+      color: #c9d1d9;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 7px 10px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.18s;
+    }
+    .tool-pill.active {
+      background: #1f6feb;
+      color: #fff;
+      border-color: #58a6ff;
+    }
+
+    /* Interactive Sliders Panel (Section / Explode) */
+    .slider-panel {
+      position: absolute;
+      bottom: 112px;
+      left: 10px;
+      right: 10px;
+      z-index: 11;
+      background: rgba(18, 24, 34, 0.95);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 14px;
+      padding: 10px 14px;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .slider-panel.open {
+      display: flex;
+    }
+    .slider-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: #e6edf3;
+    }
+    .axis-group {
+      display: flex;
+      gap: 5px;
+    }
+    .axis-btn {
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      padding: 4px 9px;
+      border-radius: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .axis-btn.active {
+      background: #1f6feb;
+      color: #fff;
+      border-color: #58a6ff;
+    }
+    .range-input {
+      width: 100%;
+      accent-color: #58a6ff;
+      cursor: pointer;
+    }
+
+    /* Loader */
     #loader {
       position: absolute;
       top: 50%;
       left: 50%;
       transform: translate(-50%, -50%);
-      z-index: 15;
-      background: rgba(13, 17, 23, 0.92);
+      z-index: 20;
+      background: rgba(13, 17, 23, 0.94);
       padding: 16px 22px;
       border-radius: 14px;
-      border: 1px solid rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       font-size: 13px;
       text-align: center;
       line-height: 1.6;
@@ -89,43 +306,41 @@
 
     .credit-badge {
       position: absolute;
-      bottom: 76px;
-      left: 14px;
-      z-index: 8;
-      font-size: 10px;
-      color: rgba(201, 209, 217, 0.55);
-      background: rgba(13, 17, 23, 0.6);
-      padding: 3px 8px;
-      border-radius: 6px;
+      bottom: 112px;
+      right: 12px;
+      z-index: 5;
+      font-size: 9px;
+      color: rgba(201, 209, 217, 0.45);
       pointer-events: none;
     }
 
+    /* Bottom Navigation */
     .bottom-nav {
       position: absolute;
-      bottom: 14px;
-      left: 12px;
-      right: 12px;
+      bottom: 12px;
+      left: 10px;
+      right: 10px;
       z-index: 10;
       display: grid;
       grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-      background: rgba(22, 27, 34, 0.94);
-      backdrop-filter: blur(10px);
-      padding: 8px;
-      border-radius: 16px;
+      gap: 7px;
+      background: rgba(18, 24, 34, 0.95);
+      backdrop-filter: blur(12px);
+      padding: 7px;
+      border-radius: 15px;
       border: 1px solid rgba(255, 255, 255, 0.12);
     }
     .nav-btn {
-      background: rgba(255, 255, 255, 0.05);
+      background: rgba(255, 255, 255, 0.04);
       color: #c9d1d9;
       border: 1px solid transparent;
       padding: 10px 4px;
       border-radius: 10px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
       text-align: center;
-      transition: 0.2s;
+      transition: 0.18s;
     }
     .nav-btn.active {
       background: #1f6feb;
@@ -133,24 +348,121 @@
       border-color: #58a6ff;
     }
 
-    .teeth-drawer {
+    /* Drawers: Teeth Selector & Anatomical Color Legend */
+    .drawer {
       position: absolute;
-      bottom: 78px;
-      left: 12px;
-      right: 12px;
-      z-index: 12;
-      background: rgba(22, 27, 34, 0.97);
-      backdrop-filter: blur(12px);
+      bottom: 112px;
+      left: 10px;
+      right: 10px;
+      z-index: 14;
+      background: rgba(18, 24, 34, 0.98);
+      backdrop-filter: blur(14px);
       padding: 14px;
       border-radius: 16px;
-      border: 1px solid rgba(255, 255, 255, 0.15);
+      border: 1px solid rgba(255, 255, 255, 0.16);
       display: none;
-      max-height: 55vh;
+      max-height: 62vh;
       overflow-y: auto;
     }
-    .teeth-drawer.open {
+    .drawer.open {
       display: block;
     }
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .drawer-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+    }
+    .small-btn {
+      background: rgba(255, 255, 255, 0.08);
+      color: #c9d1d9;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 4px 9px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* Dissection Level Presets */
+    .dissect-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+    .dissect-btn {
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 7px 4px;
+      border-radius: 8px;
+      font-size: 10px;
+      font-weight: 700;
+      text-align: center;
+      cursor: pointer;
+    }
+    .dissect-btn.active {
+      background: #1f6feb;
+      color: #fff;
+      border-color: #58a6ff;
+    }
+
+    /* Anatomical Legend List (Fixed Realistic Colors + Description) */
+    .legend-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: #161b22;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .legend-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .color-swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      flex-shrink: 0;
+    }
+    .legend-info {
+      display: flex;
+      flex-direction: column;
+    }
+    .legend-name {
+      font-size: 12px;
+      font-weight: 700;
+      color: #e6edf3;
+    }
+    .legend-desc {
+      font-size: 10px;
+      color: #8b949e;
+    }
+    .vis-check {
+      width: 16px;
+      height: 16px;
+      accent-color: #238636;
+      cursor: pointer;
+    }
+
+    /* FDI Teeth Grid */
     .quad-title {
       font-size: 11px;
       color: #8b949e;
@@ -170,7 +482,7 @@
       padding: 8px 0;
       border-radius: 8px;
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 700;
       text-align: center;
       cursor: pointer;
     }
@@ -183,26 +495,107 @@
 </head>
 <body>
 
+  <!-- Top Header -->
   <div class="top-bar">
     <div id="view-title" class="status-badge">💀 Full Jaw & Nerves</div>
-    <button id="ghost-toggle" class="ghost-btn" onclick="toggleGhostMode()">🩸 Pulp & Nerves</button>
+    <div class="top-actions">
+      <button id="legend-toggle" class="action-btn" onclick="toggleLegendDrawer()">📋 Legend</button>
+      <button id="ghost-toggle" class="action-btn" onclick="toggleGhostMode()">🩸 X-Ray</button>
+      <button id="quiz-toggle" class="action-btn" onclick="toggleQuizMode()">🎓 Quiz</button>
+    </div>
   </div>
 
-  <div id="loader">⏳ Loading 3D Model...</div>
-  <div id="canvas-container"></div>
-  <div class="credit-badge">Models: Dental Scope / BodyParts3D (CC BY-SA)</div>
+  <!-- Clinical Selection Banner -->
+  <div id="info-card" class="info-card">
+    <div class="info-text">
+      <strong id="info-title">Tooth 11 • Maxillary Right Central Incisor</strong>
+      <span id="info-meta">1 Root • 1 Canal • Typical Length: 23.5 mm</span>
+    </div>
+    <button id="info-action-btn" class="info-cta" onclick="handleInfoCardAction()">🔍 3D Internals</button>
+  </div>
 
-  <div id="teeth-drawer" class="teeth-drawer">
-    <div class="quad-title">Upper Right (Q1: 18–11)</div>
+  <!-- Interactive Quiz Banner -->
+  <div id="quiz-banner" class="quiz-banner">
+    <div class="quiz-row">
+      <span id="quiz-question" class="quiz-question">Identify the highlighted green tooth:</span>
+      <span id="quiz-score" class="quiz-score">Score: 0/0</span>
+    </div>
+    <div id="quiz-options" class="quiz-options"></div>
+  </div>
+
+  <div id="loader">⏳ Loading 3D Anatomical Models...</div>
+  <div id="canvas-container"></div>
+  <div class="credit-badge">BodyParts3D & Z-Anatomy (CC BY-SA)</div>
+
+  <!-- Secondary Floating Tools: Section, Explode, Context, Reset -->
+  <div class="tool-strip">
+    <div class="tool-group">
+      <button id="btn-section" class="tool-pill" onclick="toggleSectionPanel()">✂️ Section</button>
+      <button id="btn-explode" class="tool-pill" onclick="toggleExplodePanel()">💥 Explode</button>
+      <button id="btn-context" class="tool-pill" onclick="toggleContextLayer()">🦴 TMJ & Muscles</button>
+    </div>
+    <div class="tool-group">
+      <button class="tool-pill" onclick="resetViewAndTools()">🔄 Reset</button>
+    </div>
+  </div>
+
+  <!-- Cross-Section Slicer Panel -->
+  <div id="section-panel" class="slider-panel">
+    <div class="slider-header">
+      <span>✂️ 3D Cross-Section Plane</span>
+      <div class="axis-group">
+        <button id="ax-x" class="axis-btn active" onclick="setSectionAxis('x')">X (Sagittal)</button>
+        <button id="ax-y" class="axis-btn" onclick="setSectionAxis('y')">Y (Axial)</button>
+        <button id="ax-z" class="axis-btn" onclick="setSectionAxis('z')">Z (Coronal)</button>
+        <button id="ax-flip" class="axis-btn" onclick="flipSectionPlane()">⇄ Flip</button>
+      </div>
+    </div>
+    <input id="section-slider" type="range" class="range-input" min="0" max="100" value="100" oninput="updateSectionSlider(this.value)" />
+  </div>
+
+  <!-- Explode / Layer Separation Panel -->
+  <div id="explode-panel" class="slider-panel">
+    <div class="slider-header">
+      <span id="explode-label">💥 Separate Enamel, Dentin & Pulp Layers</span>
+      <span id="explode-val">0%</span>
+    </div>
+    <input id="explode-slider" type="range" class="range-input" min="0" max="100" value="0" oninput="updateExplodeSlider(this.value)" />
+  </div>
+
+  <!-- Anatomical Color Legend & Dissection Drawer -->
+  <div id="legend-drawer" class="drawer">
+    <div class="drawer-header">
+      <span class="drawer-title">📋 Anatomical Color Legend & Layers</span>
+      <button class="small-btn" onclick="setDissectionLevel(0)">Show All</button>
+    </div>
+    <div class="quad-title">Dissection Depth Presets</div>
+    <div class="dissect-bar">
+      <div id="ds-0" class="dissect-btn active" onclick="setDissectionLevel(0)">1. Full Anatomy</div>
+      <div id="ds-1" class="dissect-btn" onclick="setDissectionLevel(1)">2. No Gums</div>
+      <div id="ds-2" class="dissect-btn" onclick="setDissectionLevel(2)">3. No Bone</div>
+      <div id="ds-3" class="dissect-btn" onclick="setDissectionLevel(3)">4. Pulp & Nerves</div>
+    </div>
+    <div class="quad-title">Realistic Anatomical Tissues (Toggle Visibility)</div>
+    <div id="legend-list" class="legend-list"></div>
+  </div>
+
+  <!-- FDI Teeth Selector Drawer -->
+  <div id="teeth-drawer" class="drawer">
+    <div class="drawer-header">
+      <span class="drawer-title">🦷 Select Individual Tooth (FDI 11–48)</span>
+      <button class="small-btn" onclick="toggleTeethDrawer()">✕ Close</button>
+    </div>
+    <div class="quad-title">Upper Right — Maxilla (Q1: 18–11)</div>
     <div class="quad-grid" id="q1-grid"></div>
-    <div class="quad-title">Upper Left (Q2: 21–28)</div>
+    <div class="quad-title">Upper Left — Maxilla (Q2: 21–28)</div>
     <div class="quad-grid" id="q2-grid"></div>
-    <div class="quad-title">Lower Left (Q3: 31–38)</div>
+    <div class="quad-title">Lower Left — Mandible (Q3: 31–38)</div>
     <div class="quad-grid" id="q3-grid"></div>
-    <div class="quad-title">Lower Right (Q4: 48–41)</div>
+    <div class="quad-title">Lower Right — Mandible (Q4: 48–41)</div>
     <div class="quad-grid" id="q4-grid"></div>
   </div>
 
+  <!-- 4 Main Navigation Buttons -->
   <div class="bottom-nav">
     <button id="btn-full" class="nav-btn active" onclick="setView('full')">💀 Full Jaw</button>
     <button id="btn-upper" class="nav-btn" onclick="setView('upper')">⬆️ Upper Jaw</button>
@@ -238,13 +631,135 @@
       'https://raw.githubusercontent.com/Yoosseph/dental-scope/main/public/models'
     ];
     let preferredBase = null;
+    let manifestData = null;
+
+    // Realistic Clinical & Anatomical Color Palette (Fixed, Non-editable)
+    const ANATOMICAL_TISSUES = {
+      enamel: {
+        name: 'Dental Enamel (Crown)',
+        desc: 'Hard outer mineralized crown shell (Ivory White)',
+        color: '#F6F4EC',
+        roughness: 0.18,
+        metalness: 0.04,
+        visible: true,
+        isInternal: false
+      },
+      dentin: {
+        name: 'Dentin & Root Cementum',
+        desc: 'Internal tooth body & root structure (Warm Bone Yellow)',
+        color: '#DFC496',
+        roughness: 0.45,
+        metalness: 0.02,
+        visible: true,
+        isInternal: false
+      },
+      pulp: {
+        name: 'Pulp Chamber & Root Canals',
+        desc: 'Inner neurovascular dental pulp cavity (Crimson Red)',
+        color: '#D91E36',
+        roughness: 0.35,
+        metalness: 0.05,
+        visible: true,
+        isInternal: true
+      },
+      nerve: {
+        name: 'Trigeminal & Alveolar Nerves',
+        desc: 'Superior & inferior dental nerve branches (Atlas Yellow)',
+        color: '#F5C518',
+        roughness: 0.32,
+        metalness: 0.05,
+        visible: true,
+        isInternal: true
+      },
+      artery: {
+        name: 'Maxillary & Alveolar Arteries',
+        desc: 'Oxygenated arterial blood supply (Arterial Red)',
+        color: '#E62E2D',
+        roughness: 0.30,
+        metalness: 0.08,
+        visible: true,
+        isInternal: true
+      },
+      vein: {
+        name: 'Alveolar Veins & Plexus',
+        desc: 'Venous drainage & pterygoid plexus (Venous Blue)',
+        color: '#2B72D6',
+        roughness: 0.30,
+        metalness: 0.08,
+        visible: true,
+        isInternal: true
+      },
+      gums: {
+        name: 'Gingiva & Oral Mucosa',
+        desc: 'Periodontal soft gum tissue (Coral Pink)',
+        color: '#E07A8C',
+        roughness: 0.42,
+        metalness: 0.02,
+        visible: true,
+        isInternal: false
+      },
+      bone: {
+        name: 'Maxilla & Mandible Bone',
+        desc: 'Alveolar & cortical jaw bone sockets (Cortical Ivory)',
+        color: '#D8CCB8',
+        roughness: 0.55,
+        metalness: 0.02,
+        visible: true,
+        isInternal: false
+      },
+      context: {
+        name: 'Masticatory Muscles & TMJ',
+        desc: 'Temporomandibular joint, disc & jaw muscles (Muscle Red-Brown)',
+        color: '#B84A39',
+        roughness: 0.50,
+        metalness: 0.03,
+        visible: true,
+        isInternal: false
+      }
+    };
+
+    // Clinical Endodontic Reference Data per FDI Tooth
+    const TOOTH_CLINICAL_DB = {
+      11: { name: 'Maxillary Right Central Incisor', roots: '1 Root', canals: '1 Canal', len: '23.5 mm' },
+      12: { name: 'Maxillary Right Lateral Incisor', roots: '1 Root', canals: '1 Canal', len: '22.0 mm' },
+      13: { name: 'Maxillary Right Canine', roots: '1 Root', canals: '1 Canal', len: '26.5 mm' },
+      14: { name: 'Maxillary Right 1st Premolar', roots: '2 Roots (B/P)', canals: '2 Canals', len: '21.0 mm' },
+      15: { name: 'Maxillary Right 2nd Premolar', roots: '1 Root', canals: '1–2 Canals', len: '21.5 mm' },
+      16: { name: 'Maxillary Right 1st Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals (MB2)', len: '21.0 mm' },
+      17: { name: 'Maxillary Right 2nd Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals', len: '20.0 mm' },
+      18: { name: 'Maxillary Right 3rd Molar', roots: '1–3 Roots (Fused)', canals: '1–4 Canals', len: '17.5 mm' },
+      21: { name: 'Maxillary Left Central Incisor', roots: '1 Root', canals: '1 Canal', len: '23.5 mm' },
+      22: { name: 'Maxillary Left Lateral Incisor', roots: '1 Root', canals: '1 Canal', len: '22.0 mm' },
+      23: { name: 'Maxillary Left Canine', roots: '1 Root', canals: '1 Canal', len: '26.5 mm' },
+      24: { name: 'Maxillary Left 1st Premolar', roots: '2 Roots (B/P)', canals: '2 Canals', len: '21.0 mm' },
+      25: { name: 'Maxillary Left 2nd Premolar', roots: '1 Root', canals: '1–2 Canals', len: '21.5 mm' },
+      26: { name: 'Maxillary Left 1st Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals (MB2)', len: '21.0 mm' },
+      27: { name: 'Maxillary Left 2nd Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals', len: '20.0 mm' },
+      28: { name: 'Maxillary Left 3rd Molar', roots: '1–3 Roots (Fused)', canals: '1–4 Canals', len: '17.5 mm' },
+      31: { name: 'Mandibular Left Central Incisor', roots: '1 Root', canals: '1–2 Canals', len: '21.0 mm' },
+      32: { name: 'Mandibular Left Lateral Incisor', roots: '1 Root', canals: '1–2 Canals', len: '22.0 mm' },
+      33: { name: 'Mandibular Left Canine', roots: '1 Root', canals: '1 Canal', len: '25.5 mm' },
+      34: { name: 'Mandibular Left 1st Premolar', roots: '1 Root', canals: '1–2 Canals', len: '21.5 mm' },
+      35: { name: 'Mandibular Left 2nd Premolar', roots: '1 Root', canals: '1 Canal', len: '22.0 mm' },
+      36: { name: 'Mandibular Left 1st Molar', roots: '2 Roots (M/D)', canals: '3–4 Canals (MB/ML/D)', len: '21.0 mm' },
+      37: { name: 'Mandibular Left 2nd Molar', roots: '2 Roots (M/D)', canals: '3 Canals (or C-Shaped)', len: '20.0 mm' },
+      38: { name: 'Mandibular Left 3rd Molar', roots: '1–2 Roots', canals: '2–3 Canals', len: '18.5 mm' },
+      41: { name: 'Mandibular Right Central Incisor', roots: '1 Root', canals: '1–2 Canals', len: '21.0 mm' },
+      42: { name: 'Mandibular Right Lateral Incisor', roots: '1 Root', canals: '1–2 Canals', len: '22.0 mm' },
+      43: { name: 'Mandibular Right Canine', roots: '1 Root', canals: '1 Canal', len: '25.5 mm' },
+      44: { name: 'Mandibular Right 1st Premolar', roots: '1 Root', canals: '1–2 Canals', len: '21.5 mm' },
+      45: { name: 'Mandibular Right 2nd Premolar', roots: '1 Root', canals: '1 Canal', len: '22.0 mm' },
+      46: { name: 'Mandibular Right 1st Molar', roots: '2 Roots (M/D)', canals: '3–4 Canals (MB/ML/D)', len: '21.0 mm' },
+      47: { name: 'Mandibular Right 2nd Molar', roots: '2 Roots (M/D)', canals: '3 Canals (or C-Shaped)', len: '20.0 mm' },
+      48: { name: 'Mandibular Right 3rd Molar', roots: '1–2 Roots', canals: '2–3 Canals', len: '18.5 mm' }
+    };
 
     const container = document.getElementById('canvas-container');
     const loaderEl = document.getElementById('loader');
     const titleEl = document.getElementById('view-title');
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0d1117);
+    scene.background = new THREE.Color(0x0b0f17);
 
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.01, 2000);
     camera.position.set(0, 10, 50);
@@ -252,19 +767,24 @@
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.localClippingEnabled = true;
     container.appendChild(renderer.domElement);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.06;
 
-    scene.add(new THREE.AmbientLight(0xffffff, 1.0));
-    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.3);
-    dirLight1.position.set(30, 50, 50);
+    // Clinical Multi-Point Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 1.05));
+    const dirLight1 = new THREE.DirectionalLight(0xffffff, 1.35);
+    dirLight1.position.set(30, 50, 55);
     scene.add(dirLight1);
-    const dirLight2 = new THREE.DirectionalLight(0x99ccff, 0.65);
-    dirLight2.position.set(-30, -40, -30);
+    const dirLight2 = new THREE.DirectionalLight(0x99ccff, 0.7);
+    dirLight2.position.set(-35, -40, -35);
     scene.add(dirLight2);
+    const rimLight = new THREE.DirectionalLight(0xffe8cc, 0.45);
+    rimLight.position.set(0, 40, -50);
+    scene.add(rimLight);
 
     const gltfLoader = new GLTFLoader();
     const dracoLoader = new DRACOLoader();
@@ -274,15 +794,116 @@
 
     let currentRoot = null;
     let cachedJawGroup = null;
+    let cachedContextScene = null;
+    let isContextLoaded = false;
     let cachedTeeth = {};
     let isGhostMode = false;
+    let currentViewMode = 'full';
+    let activeFdiTooth = null;
+    let selectedJawFdi = null;
 
+    // 3D Cross-Section Clipping Plane State
+    const clippingPlane = new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1000);
+    let isSectionActive = false;
+    let sectionAxis = 'x';
+    let sectionFlip = 1;
+    let sectionPercent = 100;
+
+    // Explode State
+    let explodeFactor = 0;
+
+    // Quiz Mode State
+    let isQuizMode = false;
+    let quizTargetFdi = null;
+    let quizCorrect = 0;
+    let quizTotal = 0;
+
+    // Build Fixed Anatomical Color Legend UI
+    function buildLegendUI() {
+      const list = document.getElementById('legend-list');
+      list.innerHTML = '';
+      Object.entries(ANATOMICAL_TISSUES).forEach(([key, cfg]) => {
+        const row = document.createElement('div');
+        row.className = 'legend-item';
+
+        const left = document.createElement('div');
+        left.className = 'legend-left';
+
+        const swatch = document.createElement('div');
+        swatch.className = 'color-swatch';
+        swatch.style.backgroundColor = cfg.color;
+
+        const info = document.createElement('div');
+        info.className = 'legend-info';
+
+        const nameEl = document.createElement('span');
+        nameEl.className = 'legend-name';
+        nameEl.textContent = cfg.name;
+
+        const descEl = document.createElement('span');
+        descEl.className = 'legend-desc';
+        descEl.textContent = cfg.desc;
+
+        info.appendChild(nameEl);
+        info.appendChild(descEl);
+        left.appendChild(swatch);
+        left.appendChild(info);
+
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.className = 'vis-check';
+        check.id = `vis-${key}`;
+        check.checked = cfg.visible;
+        check.onchange = (e) => {
+          ANATOMICAL_TISSUES[key].visible = e.target.checked;
+          applyMaterialsAndVisibility();
+        };
+
+        row.appendChild(left);
+        row.appendChild(check);
+        list.appendChild(row);
+      });
+    }
+    buildLegendUI();
+
+    // Dissection Depth Presets
+    window.setDissectionLevel = function(level) {
+      document.querySelectorAll('.dissect-btn').forEach((b, i) => {
+        b.classList.toggle('active', i === level);
+      });
+      ANATOMICAL_TISSUES.enamel.visible = true;
+      ANATOMICAL_TISSUES.dentin.visible = true;
+      ANATOMICAL_TISSUES.pulp.visible = true;
+      ANATOMICAL_TISSUES.nerve.visible = true;
+      ANATOMICAL_TISSUES.artery.visible = true;
+      ANATOMICAL_TISSUES.vein.visible = true;
+      ANATOMICAL_TISSUES.context.visible = (level === 0);
+      ANATOMICAL_TISSUES.gums.visible = (level === 0);
+      ANATOMICAL_TISSUES.bone.visible = (level <= 1);
+
+      if (level === 3) {
+        isGhostMode = true;
+        document.getElementById('ghost-toggle').classList.add('active-red');
+      } else if (level === 0) {
+        isGhostMode = false;
+        document.getElementById('ghost-toggle').classList.remove('active-red');
+      }
+
+      Object.entries(ANATOMICAL_TISSUES).forEach(([k, v]) => {
+        const el = document.getElementById(`vis-${k}`);
+        if (el) el.checked = v.visible;
+      });
+      applyMaterialsAndVisibility();
+    };
+
+    // Build FDI Teeth Grid
     const quads = {
       q1: [18, 17, 16, 15, 14, 13, 12, 11],
       q2: [21, 22, 23, 24, 25, 26, 27, 28],
       q3: [31, 32, 33, 34, 35, 36, 37, 38],
       q4: [48, 47, 46, 45, 44, 43, 42, 41]
     };
+    const ALL_FDI_LIST = [...quads.q1, ...quads.q2, ...quads.q3, ...quads.q4];
 
     Object.entries(quads).forEach(([qid, list]) => {
       const grid = document.getElementById(`${qid}-grid`);
@@ -298,13 +919,25 @@
 
     function loadFromUrl(url) {
       return new Promise((resolve, reject) => {
-        gltfLoader.load(
-          url,
-          gltf => resolve(gltf.scene),
-          undefined,
-          err => reject(err)
-        );
+        gltfLoader.load(url, gltf => resolve(gltf.scene), undefined, err => reject(err));
       });
+    }
+
+    async function fetchManifest() {
+      if (manifestData) return manifestData;
+      for (const base of BASE_SOURCES) {
+        try {
+          const resp = await fetch(`${base}/manifest.json`);
+          if (resp.ok) {
+            manifestData = await resp.json();
+            preferredBase = base;
+            return manifestData;
+          }
+        } catch (e) {
+          // try next source
+        }
+      }
+      return null;
     }
 
     async function loadSingleGLB(relativePath) {
@@ -325,22 +958,133 @@
       throw lastErr || new Error(`Could not load ${relativePath}`);
     }
 
+    function getMeshTag(mesh) {
+      const matName = Array.isArray(mesh.material)
+        ? mesh.material.map(m => m?.name || '').join(' ')
+        : (mesh.material?.name || '');
+      let p = mesh.parent;
+      let pNames = '';
+      while (p) {
+        if (p.name) pNames += ' ' + p.name;
+        p = p.parent;
+      }
+      return `${mesh.name} ${pNames} ${matName}`.toLowerCase();
+    }
+
+    function extractFdiFromTag(tag) {
+      const m = tag.match(/(?:tooth|fdi|[_\-\s]|^)(1[1-8]|2[1-8]|3[1-8]|4[1-8])(?=[_\-\s\.]|$)/i);
+      return m ? parseInt(m[1], 10) : null;
+    }
+
+    function classifyJawMesh(mesh, sourceFile) {
+      const tag = getMeshTag(mesh);
+      const col = (!Array.isArray(mesh.material) && mesh.material?.color) ? mesh.material.color : null;
+      const fdi = extractFdiFromTag(tag);
+      if (fdi) mesh.userData.fdi = fdi;
+
+      if (sourceFile === 'context') {
+        if (/bone|skull|cranium|zygoma|temporal|sphenoid|maxilla|mandible/.test(tag)) return 'bone';
+        return 'context';
+      }
+
+      if (sourceFile === 'neurovascular') {
+        if (/vein|venous|plexus|jugular|retromandibular/.test(tag)) return 'vein';
+        if (/artery|arterial|carotid|aorta|vessel|vascular/.test(tag)) return 'artery';
+        if (/nerve|neuro|alveolar|lingual|trigeminal|palatine|mental|buccal|infraorbital/.test(tag)) return 'nerve';
+        if (col) {
+          if (col.b > col.r * 1.15 && col.b > col.g * 1.08) return 'vein';
+          if (col.r > 0.55 && col.g > 0.45 && col.b < 0.38) return 'nerve';
+          if (col.r > col.g * 1.3 && col.r > col.b * 1.3) return 'artery';
+        }
+        return 'nerve';
+      }
+
+      if (/pulp|canal|chamber/.test(tag)) return 'pulp';
+      if (/nerve|neuro/.test(tag)) return 'nerve';
+      if (/artery|arterial/.test(tag)) return 'artery';
+      if (/vein|venous/.test(tag)) return 'vein';
+      if (/muscle|masseter|temporalis|pterygoid|tmj|disc|capsule|ligament/.test(tag)) return 'context';
+      if (/gingiva|gum|mucosa|periodont|soft|palate|tissue/.test(tag)) return 'gums';
+      if (/dentin|cementum|root/.test(tag) && !/canal/.test(tag)) return 'dentin';
+      if (fdi || /enamel|tooth|teeth|crown|incisor|canine|premolar|molar|dentition/.test(tag)) return 'enamel';
+      if (/bone|maxilla|mandible|jaw|skull|cortex|alveol/.test(tag)) return 'bone';
+
+      if (col) {
+        if (col.r > col.g * 1.18 && col.r > col.b * 1.12 && col.g < 0.72) return 'gums';
+        if (col.r > 0.88 && col.g > 0.86 && col.b > 0.82) return 'enamel';
+      }
+      return 'bone';
+    }
+
+    function classifySingleToothMeshes(rootObj, fdi) {
+      const meshes = [];
+      rootObj.traverse(c => {
+        if (c.isMesh) {
+          c.userData.fdi = fdi;
+          meshes.push(c);
+        }
+      });
+      if (meshes.length === 0) return;
+
+      const totalBox = new THREE.Box3().setFromObject(rootObj);
+      const totalSize = totalBox.getSize(new THREE.Vector3());
+      const totalHeight = Math.max(totalSize.y, 0.001);
+
+      const stats = meshes.map(m => {
+        const b = new THREE.Box3().setFromObject(m);
+        const s = b.getSize(new THREE.Vector3());
+        const center = b.getCenter(new THREE.Vector3());
+        return {
+          mesh: m,
+          tag: getMeshTag(m),
+          vol: s.x * s.y * s.z,
+          heightRatio: s.y / totalHeight,
+          center
+        };
+      }).sort((a, b) => a.vol - b.vol);
+
+      stats.forEach((st, idx) => {
+        if (/pulp|nerve|canal|chamber|inner/.test(st.tag)) {
+          st.mesh.userData.tissueType = 'pulp';
+        } else if (/dentin|cementum|root/.test(st.tag)) {
+          st.mesh.userData.tissueType = 'dentin';
+        } else if (/enamel|crown|shell|outer/.test(st.tag)) {
+          st.mesh.userData.tissueType = 'enamel';
+        } else if (stats.length >= 3) {
+          if (idx === 0) {
+            st.mesh.userData.tissueType = 'pulp';
+          } else if (st.heightRatio < 0.68) {
+            st.mesh.userData.tissueType = 'enamel';
+          } else {
+            st.mesh.userData.tissueType = 'dentin';
+          }
+        } else if (stats.length === 2) {
+          st.mesh.userData.tissueType = (idx === 0) ? 'pulp' : 'enamel';
+        } else {
+          st.mesh.userData.tissueType = 'enamel';
+        }
+      });
+    }
+
     async function getMasterJawGroup() {
       if (cachedJawGroup) return cachedJawGroup;
+      fetchManifest();
       const group = new THREE.Group();
 
       const coreScene = await loadSingleGLB('core.glb');
-      coreScene.userData.layerType = 'core';
       coreScene.traverse(c => {
-        if (c.isMesh) c.userData.layerType = 'core';
+        if (c.isMesh) {
+          c.userData.tissueType = classifyJawMesh(c, 'core');
+        }
       });
       group.add(coreScene);
 
       try {
         const nerveScene = await loadSingleGLB('neurovascular.glb');
-        nerveScene.userData.layerType = 'nerve';
         nerveScene.traverse(c => {
-          if (c.isMesh) c.userData.layerType = 'nerve';
+          if (c.isMesh) {
+            c.userData.tissueType = classifyJawMesh(c, 'neurovascular');
+          }
         });
         group.add(nerveScene);
       } catch (e) {
@@ -350,6 +1094,41 @@
       cachedJawGroup = group;
       return cachedJawGroup;
     }
+
+    window.toggleContextLayer = async function() {
+      const btn = document.getElementById('btn-context');
+      if (currentViewMode === 'tooth') {
+        await window.setView('full');
+      }
+      if (!cachedContextScene) {
+        loaderEl.style.display = 'block';
+        loaderEl.textContent = '⏳ Loading TMJ, Skull & Masticatory Muscles (context.glb)...';
+        try {
+          cachedContextScene = await loadSingleGLB('context.glb');
+          cachedContextScene.traverse(c => {
+            if (c.isMesh) {
+              c.userData.tissueType = classifyJawMesh(c, 'context');
+            }
+          });
+          if (cachedJawGroup) {
+            cachedJawGroup.add(cachedContextScene);
+          }
+          isContextLoaded = true;
+          btn.classList.add('active');
+          showJawMode(currentViewMode);
+        } catch (e) {
+          console.warn('context.glb failed:', e);
+        }
+        loaderEl.style.display = 'none';
+      } else {
+        isContextLoaded = !isContextLoaded;
+        ANATOMICAL_TISSUES.context.visible = isContextLoaded;
+        const chk = document.getElementById('vis-context');
+        if (chk) chk.checked = isContextLoaded;
+        btn.classList.toggle('active', isContextLoaded);
+        applyMaterialsAndVisibility();
+      }
+    };
 
     function clearCurrentModel() {
       if (currentRoot) {
@@ -378,70 +1157,239 @@
       camera.far = maxDim * 200;
       camera.updateProjectionMatrix();
       controls.update();
+      updateClippingPlanePosition();
     }
 
-    function markInternalMeshesForSingleTooth(rootObj) {
-      const meshes = [];
-      rootObj.traverse(c => {
-        if (c.isMesh) meshes.push(c);
-      });
-      if (meshes.length <= 1) return;
-
-      let namedMatch = false;
-      meshes.forEach(m => {
-        const matName = Array.isArray(m.material)
-          ? m.material.map(mt => mt?.name || '').join(' ')
-          : (m.material?.name || '');
-        const tag = (m.name + ' ' + matName).toLowerCase();
-        if (/pulp|nerve|canal|chamber|neuro|vessel|inner/.test(tag)) {
-          m.userData.isPulp = true;
-          namedMatch = true;
-        }
-      });
-
-      if (!namedMatch) {
-        const volumes = meshes.map(m => {
-          const b = new THREE.Box3().setFromObject(m);
-          const s = b.getSize(new THREE.Vector3());
-          return { mesh: m, vol: s.x * s.y * s.z };
-        }).sort((a, b) => a.vol - b.vol);
-        volumes[0].mesh.userData.isPulp = true;
-      }
-    }
-
-    function applyGhostEffect() {
+    function applyMaterialsAndVisibility() {
       if (!currentRoot) return;
       currentRoot.traverse(child => {
-        if (!child.isMesh || !child.material || Array.isArray(child.material)) return;
-        if (!child.userData.origMat) {
-          child.userData.origMat = child.material.clone();
+        if (!child.isMesh) return;
+        const tType = child.userData.tissueType || 'bone';
+        const cfg = ANATOMICAL_TISSUES[tType] || ANATOMICAL_TISSUES.bone;
+        const allowedByJawMode = child.userData.jawVisible !== false;
+
+        child.visible = allowedByJawMode && cfg.visible;
+        if (!child.visible) return;
+
+        const isQuizHighlighted = isQuizMode && quizTargetFdi && child.userData.fdi === quizTargetFdi;
+        const isSelectedHighlight = !isQuizMode && selectedJawFdi && currentViewMode !== 'tooth' && child.userData.fdi === selectedJawFdi;
+
+        const mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(cfg.color),
+          roughness: cfg.roughness,
+          metalness: cfg.metalness,
+          side: THREE.DoubleSide,
+          clippingPlanes: isSectionActive ? [clippingPlane] : [],
+          clipShadows: true
+        });
+
+        if (isQuizHighlighted) {
+          mat.color.setHex(0x2ea043);
+          mat.emissive.setHex(0x11441c);
+        } else if (isSelectedHighlight) {
+          mat.emissive.setHex(0x1f4f88);
         }
-        const tag = (child.name + ' ' + (child.material.name || '')).toLowerCase();
-        const isInternal =
-          child.userData.layerType === 'nerve' ||
-          child.userData.isPulp === true ||
-          /pulp|nerve|canal|neuro|vessel|chamber|artery|vein/.test(tag);
 
         if (isGhostMode) {
-          if (isInternal) {
-            const mat = child.userData.origMat.clone();
-            if (mat.color) mat.color.setHex(0xff2b45);
-            if (mat.emissive) mat.emissive.setHex(0x550011);
+          if (cfg.isInternal || isQuizHighlighted) {
+            mat.emissive.set(isQuizHighlighted ? '#2ea043' : cfg.color);
+            mat.emissiveIntensity = 0.35;
             mat.transparent = false;
             mat.opacity = 1.0;
-            child.material = mat;
+            mat.depthWrite = true;
           } else {
-            const mat = child.userData.origMat.clone();
             mat.transparent = true;
-            mat.opacity = 0.20;
+            mat.opacity = 0.16;
             mat.depthWrite = false;
-            child.material = mat;
           }
         } else {
-          child.material = child.userData.origMat.clone();
+          if (tType === 'enamel') {
+            mat.transparent = true;
+            mat.opacity = 0.95;
+          } else {
+            mat.transparent = false;
+            mat.opacity = 1.0;
+          }
+          mat.depthWrite = true;
+        }
+
+        child.material = mat;
+      });
+    }
+
+    // Store Base Positions & Apply Explode Displacement
+    function prepareExplodeOrigins(rootObj) {
+      rootObj.updateMatrixWorld(true);
+      const rootBox = new THREE.Box3().setFromObject(rootObj);
+      const rootCenter = rootBox.getCenter(new THREE.Vector3());
+      const rootSize = rootBox.getSize(new THREE.Vector3());
+      const span = Math.max(rootSize.x, rootSize.y, rootSize.z) || 1;
+
+      rootObj.traverse(c => {
+        if (!c.isMesh) return;
+        if (!c.userData.origPos) {
+          c.userData.origPos = c.position.clone();
+        }
+        const mBox = new THREE.Box3().setFromObject(c);
+        const mCenter = mBox.getCenter(new THREE.Vector3());
+
+        if (currentViewMode === 'tooth') {
+          const tType = c.userData.tissueType;
+          if (tType === 'enamel') {
+            c.userData.explodeVec = new THREE.Vector3(-span * 0.72, span * 0.18, 0);
+          } else if (tType === 'pulp') {
+            c.userData.explodeVec = new THREE.Vector3(span * 0.72, 0, 0);
+          } else {
+            c.userData.explodeVec = new THREE.Vector3(0, 0, 0);
+          }
+        } else {
+          const dir = mCenter.clone().sub(rootCenter);
+          if (dir.lengthSq() < 1e-6) dir.set(0, 1, 0);
+          dir.normalize().multiplyScalar(span * 0.35);
+          c.userData.explodeVec = dir;
         }
       });
     }
+
+    function applyExplodeTransform() {
+      if (!currentRoot) return;
+      const t = explodeFactor / 100.0;
+      currentRoot.traverse(c => {
+        if (c.isMesh && c.userData.origPos && c.userData.explodeVec) {
+          c.position.copy(c.userData.origPos).addScaledVector(c.userData.explodeVec, t);
+        }
+      });
+    }
+
+    window.updateExplodeSlider = function(val) {
+      explodeFactor = parseFloat(val) || 0;
+      document.getElementById('explode-val').textContent = `${Math.round(explodeFactor)}%`;
+      applyExplodeTransform();
+    };
+
+    window.toggleExplodePanel = function() {
+      document.getElementById('section-panel').classList.remove('open');
+      document.getElementById('btn-section').classList.remove('active');
+      const panel = document.getElementById('explode-panel');
+      const btn = document.getElementById('btn-explode');
+      const isOpen = panel.classList.toggle('open');
+      btn.classList.toggle('active', isOpen);
+    };
+
+    // 3D Cross-Section Clipping Logic
+    function updateClippingPlanePosition() {
+      if (!currentRoot) return;
+      const box = new THREE.Box3().setFromObject(currentRoot);
+      if (box.isEmpty()) return;
+
+      const min = box.min;
+      const max = box.max;
+      const t = sectionPercent / 100.0;
+
+      let normal = new THREE.Vector3();
+      let constant = 0;
+
+      if (sectionAxis === 'x') {
+        normal.set(-1 * sectionFlip, 0, 0);
+        const pos = min.x + (max.x - min.x) * t;
+        constant = pos * sectionFlip;
+      } else if (sectionAxis === 'y') {
+        normal.set(0, -1 * sectionFlip, 0);
+        const pos = min.y + (max.y - min.y) * t;
+        constant = pos * sectionFlip;
+      } else {
+        normal.set(0, 0, -1 * sectionFlip);
+        const pos = min.z + (max.z - min.z) * t;
+        constant = pos * sectionFlip;
+      }
+
+      clippingPlane.normal.copy(normal);
+      clippingPlane.constant = constant;
+    }
+
+    window.toggleSectionPanel = function() {
+      document.getElementById('explode-panel').classList.remove('open');
+      document.getElementById('btn-explode').classList.remove('active');
+      const panel = document.getElementById('section-panel');
+      const btn = document.getElementById('btn-section');
+      const isOpen = panel.classList.toggle('open');
+      btn.classList.toggle('active', isOpen);
+
+      if (isOpen && sectionPercent === 100) {
+        sectionPercent = 50;
+        document.getElementById('section-slider').value = 50;
+      }
+      isSectionActive = isOpen;
+      updateClippingPlanePosition();
+      applyMaterialsAndVisibility();
+    };
+
+    window.setSectionAxis = function(axis) {
+      sectionAxis = axis;
+      ['x', 'y', 'z'].forEach(a => {
+        document.getElementById(`ax-${a}`).classList.toggle('active', a === axis);
+      });
+      isSectionActive = true;
+      updateClippingPlanePosition();
+      applyMaterialsAndVisibility();
+    };
+
+    window.flipSectionPlane = function() {
+      sectionFlip *= -1;
+      document.getElementById('ax-flip').classList.toggle('active', sectionFlip < 0);
+      updateClippingPlanePosition();
+    };
+
+    window.updateSectionSlider = function(val) {
+      sectionPercent = parseFloat(val);
+      isSectionActive = true;
+      updateClippingPlanePosition();
+      applyMaterialsAndVisibility();
+    };
+
+    window.resetViewAndTools = function() {
+      explodeFactor = 0;
+      document.getElementById('explode-slider').value = 0;
+      document.getElementById('explode-val').textContent = '0%';
+      applyExplodeTransform();
+
+      isSectionActive = false;
+      sectionPercent = 100;
+      document.getElementById('section-slider').value = 100;
+      document.getElementById('section-panel').classList.remove('open');
+      document.getElementById('explode-panel').classList.remove('open');
+      document.getElementById('btn-section').classList.remove('active');
+      document.getElementById('btn-explode').classList.remove('active');
+
+      applyMaterialsAndVisibility();
+      if (currentRoot) fitCameraToObject(currentRoot);
+    };
+
+    function updateClinicalInfoCard(fdi, insideToothView) {
+      const card = document.getElementById('info-card');
+      if (!fdi || !TOOTH_CLINICAL_DB[fdi] || isQuizMode) {
+        card.classList.remove('visible');
+        return;
+      }
+      const data = TOOTH_CLINICAL_DB[fdi];
+      document.getElementById('info-title').textContent = `🦷 Tooth ${fdi} • ${data.name}`;
+      document.getElementById('info-meta').textContent = `${data.roots} • ${data.canals} • Avg Length: ${data.len}`;
+      const btn = document.getElementById('info-action-btn');
+      if (insideToothView) {
+        btn.textContent = '⬅️ Full Jaw';
+      } else {
+        btn.textContent = `🔍 Tooth ${fdi} 3D`;
+      }
+      card.classList.add('visible');
+    }
+
+    window.handleInfoCardAction = function() {
+      if (currentViewMode === 'tooth') {
+        window.setView('full');
+      } else if (selectedJawFdi) {
+        window.selectTooth(selectedJawFdi);
+      }
+    };
 
     function showJawMode(mode) {
       clearCurrentModel();
@@ -455,10 +1403,10 @@
       currentRoot.traverse(child => {
         if (!child.isMesh) return;
         if (mode === 'full') {
-          child.visible = true;
+          child.userData.jawVisible = true;
           return;
         }
-        const tag = (child.name + ' ' + (child.parent ? child.parent.name : '')).toLowerCase();
+        const tag = getMeshTag(child);
         const isNamedUpper = /maxilla|upper|1[1-8]|2[1-8]/.test(tag);
         const isNamedLower = /mandible|lower|3[1-8]|4[1-8]/.test(tag);
 
@@ -466,22 +1414,31 @@
         const mCenterY = mBox.getCenter(new THREE.Vector3()).y;
 
         if (mode === 'upper') {
-          if (isNamedUpper) child.visible = true;
-          else if (isNamedLower) child.visible = false;
-          else child.visible = (mCenterY >= midY - 0.02 * (fullBox.max.y - fullBox.min.y));
+          if (isNamedUpper) child.userData.jawVisible = true;
+          else if (isNamedLower) child.userData.jawVisible = false;
+          else child.userData.jawVisible = (mCenterY >= midY - 0.02 * (fullBox.max.y - fullBox.min.y));
         } else if (mode === 'lower') {
-          if (isNamedLower) child.visible = true;
-          else if (isNamedUpper) child.visible = false;
-          else child.visible = (mCenterY <= midY + 0.02 * (fullBox.max.y - fullBox.min.y));
+          if (isNamedLower) child.userData.jawVisible = true;
+          else if (isNamedUpper) child.userData.jawVisible = false;
+          else child.userData.jawVisible = (mCenterY <= midY + 0.02 * (fullBox.max.y - fullBox.min.y));
         }
       });
 
-      applyGhostEffect();
+      prepareExplodeOrigins(currentRoot);
+      applyExplodeTransform();
+      applyMaterialsAndVisibility();
       fitCameraToObject(currentRoot);
     }
 
     window.setView = async function(mode) {
+      currentViewMode = mode;
+      activeFdiTooth = null;
+      selectedJawFdi = null;
+      updateClinicalInfoCard(null, false);
+
       document.getElementById('teeth-drawer').classList.remove('open');
+      document.getElementById('legend-drawer').classList.remove('open');
+      document.getElementById('legend-toggle').classList.remove('active-blue');
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.querySelectorAll('.tooth-chip').forEach(c => c.classList.remove('active'));
 
@@ -497,57 +1454,192 @@
       }
 
       loaderEl.style.display = 'block';
-      loaderEl.textContent = '⏳ Loading 3D Jaw Model...';
+      loaderEl.textContent = '⏳ Loading 3D Jaw & Neurovascular Atlas...';
       try {
         await getMasterJawGroup();
         showJawMode(mode);
         loaderEl.style.display = 'none';
       } catch (e) {
-        const msg = e && e.message ? e.message : 'Network/Decoder error';
+        const msg = e && e.message ? e.message : 'Network error';
         loaderEl.textContent = `⚠️ Failed to load core.glb (${msg})`;
       }
     };
 
     window.selectTooth = async function(fdi) {
+      currentViewMode = 'tooth';
+      activeFdiTooth = parseInt(fdi, 10);
       document.getElementById('teeth-drawer').classList.remove('open');
+      document.getElementById('legend-drawer').classList.remove('open');
+      document.getElementById('legend-toggle').classList.remove('active-blue');
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
       document.getElementById('btn-teeth').classList.add('active');
       document.querySelectorAll('.tooth-chip').forEach(c => c.classList.remove('active'));
       const chip = document.getElementById(`chip-${fdi}`);
       if (chip) chip.classList.add('active');
 
-      titleEl.textContent = `🦷 Tooth ${fdi} (Enamel, Dentin & Pulp)`;
+      titleEl.textContent = `🦷 Tooth ${fdi}`;
+      updateClinicalInfoCard(activeFdiTooth, true);
+
       loaderEl.style.display = 'block';
-      loaderEl.textContent = `⏳ Loading Tooth ${fdi}...`;
+      loaderEl.textContent = `⏳ Loading Tooth ${fdi} Internals...`;
 
       try {
         if (!cachedTeeth[fdi]) {
           const toothScene = await loadSingleGLB(`teeth/tooth-${fdi}.glb`);
-          markInternalMeshesForSingleTooth(toothScene);
+          classifySingleToothMeshes(toothScene, activeFdiTooth);
           cachedTeeth[fdi] = toothScene;
         }
         clearCurrentModel();
         currentRoot = cachedTeeth[fdi].clone(true);
-        markInternalMeshesForSingleTooth(currentRoot);
+        classifySingleToothMeshes(currentRoot, activeFdiTooth);
+        currentRoot.traverse(c => {
+          if (c.isMesh) c.userData.jawVisible = true;
+        });
         scene.add(currentRoot);
-        applyGhostEffect();
+        prepareExplodeOrigins(currentRoot);
+        applyExplodeTransform();
+        applyMaterialsAndVisibility();
         fitCameraToObject(currentRoot);
         loaderEl.style.display = 'none';
       } catch (e) {
-        const msg = e && e.message ? e.message : 'Network/Decoder error';
+        const msg = e && e.message ? e.message : 'Network error';
         loaderEl.textContent = `⚠️ Failed to load tooth-${fdi}.glb (${msg})`;
       }
     };
 
+    // Interactive 3D Tap / Raycasting Selection
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    let pointerDownPos = { x: 0, y: 0 };
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointerDownPos = { x: e.clientX, y: e.clientY };
+    });
+
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      const dist = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+      if (dist > 6 || !currentRoot) return;
+
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(pointer, camera);
+      const visibleMeshes = [];
+      currentRoot.traverse(c => {
+        if (c.isMesh && c.visible) visibleMeshes.push(c);
+      });
+
+      const hits = raycaster.intersectObjects(visibleMeshes, false);
+      if (hits.length > 0) {
+        const hitMesh = hits[0].object;
+        const tType = hitMesh.userData.tissueType || 'bone';
+        const cfg = ANATOMICAL_TISSUES[tType];
+        const fdi = hitMesh.userData.fdi;
+
+        if (fdi && currentViewMode !== 'tooth' && !isQuizMode) {
+          selectedJawFdi = fdi;
+          titleEl.textContent = `🦷 Selected: Tooth ${fdi}`;
+          updateClinicalInfoCard(fdi, false);
+          applyMaterialsAndVisibility();
+        } else if (cfg && !isQuizMode) {
+          titleEl.textContent = `🔬 ${cfg.name}`;
+        }
+      }
+    });
+
+    // Quiz Mode Logic
+    function nextQuizQuestion() {
+      const availableFdis = [];
+      if (currentRoot) {
+        currentRoot.traverse(c => {
+          if (c.isMesh && c.userData.fdi && !availableFdis.includes(c.userData.fdi)) {
+            availableFdis.push(c.userData.fdi);
+          }
+        });
+      }
+      const pool = availableFdis.length >= 8 ? availableFdis : ALL_FDI_LIST;
+      quizTargetFdi = pool[Math.floor(Math.random() * pool.length)];
+
+      const options = new Set([quizTargetFdi]);
+      while (options.size < 4) {
+        options.add(ALL_FDI_LIST[Math.floor(Math.random() * ALL_FDI_LIST.length)]);
+      }
+      const shuffled = Array.from(options).sort(() => Math.random() - 0.5);
+
+      const db = TOOTH_CLINICAL_DB[quizTargetFdi];
+      const qEl = document.getElementById('quiz-question');
+      if (availableFdis.includes(quizTargetFdi)) {
+        qEl.textContent = `Identify the green highlighted tooth (${db.name}):`;
+      } else {
+        qEl.textContent = `Which FDI code is the ${db.name}?`;
+      }
+
+      const optsContainer = document.getElementById('quiz-options');
+      optsContainer.innerHTML = '';
+      shuffled.forEach(code => {
+        const btn = document.createElement('button');
+        btn.className = 'quiz-opt';
+        btn.textContent = `FDI ${code}`;
+        btn.onclick = () => submitQuizAnswer(code, btn);
+        optsContainer.appendChild(btn);
+      });
+
+      applyMaterialsAndVisibility();
+    }
+
+    function submitQuizAnswer(chosen, btnEl) {
+      quizTotal++;
+      if (chosen === quizTargetFdi) {
+        quizCorrect++;
+        btnEl.classList.add('correct');
+      } else {
+        btnEl.classList.add('wrong');
+      }
+      document.getElementById('quiz-score').textContent = `Score: ${quizCorrect}/${quizTotal}`;
+      setTimeout(() => {
+        if (isQuizMode) nextQuizQuestion();
+      }, 900);
+    }
+
+    window.toggleQuizMode = async function() {
+      isQuizMode = !isQuizMode;
+      const btn = document.getElementById('quiz-toggle');
+      const banner = document.getElementById('quiz-banner');
+      btn.classList.toggle('active-green', isQuizMode);
+      banner.classList.toggle('visible', isQuizMode);
+
+      if (isQuizMode) {
+        document.getElementById('info-card').classList.remove('visible');
+        if (currentViewMode === 'tooth') {
+          await window.setView('full');
+        }
+        nextQuizQuestion();
+      } else {
+        quizTargetFdi = null;
+        applyMaterialsAndVisibility();
+      }
+    };
+
     window.toggleTeethDrawer = function() {
+      document.getElementById('legend-drawer').classList.remove('open');
+      document.getElementById('legend-toggle').classList.remove('active-blue');
       document.getElementById('teeth-drawer').classList.toggle('open');
+    };
+
+    window.toggleLegendDrawer = function() {
+      document.getElementById('teeth-drawer').classList.remove('open');
+      const drawer = document.getElementById('legend-drawer');
+      const btn = document.getElementById('legend-toggle');
+      const isOpen = drawer.classList.toggle('open');
+      btn.classList.toggle('active-blue', isOpen);
     };
 
     window.toggleGhostMode = function() {
       isGhostMode = !isGhostMode;
       const btn = document.getElementById('ghost-toggle');
-      btn.classList.toggle('active', isGhostMode);
-      applyGhostEffect();
+      btn.classList.toggle('active-red', isGhostMode);
+      applyMaterialsAndVisibility();
     };
 
     window.addEventListener('resize', () => {
@@ -563,7 +1655,17 @@
     }
     animate();
 
-    window.setView('full');
+    // Support URL Deep-Linking (?tooth=36 or ?view=upper)
+    const params = new URLSearchParams(window.location.search);
+    const initTooth = params.get('tooth');
+    const initView = params.get('view');
+    if (initTooth && TOOTH_CLINICAL_DB[initTooth]) {
+      window.selectTooth(parseInt(initTooth, 10));
+    } else if (initView && ['full', 'upper', 'lower'].includes(initView)) {
+      window.setView(initView);
+    } else {
+      window.setView('full');
+    }
   </script>
 </body>
 </html>
