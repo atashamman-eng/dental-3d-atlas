@@ -581,7 +581,6 @@
     import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
     import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-    import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
     if (window.Telegram && window.Telegram.WebApp) {
       window.Telegram.WebApp.ready();
@@ -595,9 +594,8 @@
       'https://raw.githubusercontent.com/Yoosseph/dental-scope/main/public/models'
     ];
     let preferredBase = null;
-    let manifestMap = {};
 
-    // Fixed Realistic Anatomical Tissues (No Skull Vault - Only Jaws, Gums, Teeth, Nerves/Vessels & Jaw Muscles)
+    // Fixed Realistic Anatomical Tissues (Only Jaws, Gums, Teeth, Nerves/Vessels & Jaw Muscles)
     const ANATOMICAL_TISSUES = {
       enamel: {
         name: 'Dental Enamel (Crowns)',
@@ -756,7 +754,6 @@
       const imgData = ctx.createImageData(size, size);
       const data = imgData.data;
 
-      // Generate organic stippled height field
       const heights = new Float32Array(size * size);
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
@@ -939,42 +936,6 @@
       });
     }
 
-    async function fetchManifest() {
-      if (Object.keys(manifestMap).length > 0) return;
-      for (const base of BASE_SOURCES) {
-        try {
-          const resp = await fetch(`${base}/manifest.json`);
-          if (resp.ok) {
-            const data = await resp.json();
-            preferredBase = base;
-            indexManifestEntries(data);
-            return;
-          }
-        } catch (e) {
-          // try next CDN
-        }
-      }
-    }
-
-    function indexManifestEntries(obj) {
-      if (!obj || typeof obj !== 'object') return;
-      if (Array.isArray(obj)) {
-        obj.forEach(item => indexManifestEntries(item));
-        return;
-      }
-      const id = obj.id || obj.mesh || obj.name || obj.node || obj.key;
-      if (typeof id === 'string') {
-        manifestMap[id.toLowerCase()] = obj;
-      }
-      Object.entries(obj).forEach(([k, v]) => {
-        if (v && typeof v === 'object') {
-          if (!v.id && !v.name) v.id = k;
-          manifestMap[k.toLowerCase()] = v;
-          indexManifestEntries(v);
-        }
-      });
-    }
-
     async function loadSingleGLB(relativePath) {
       const sources = preferredBase
         ? [preferredBase, ...BASE_SOURCES.filter(s => s !== preferredBase)]
@@ -999,21 +960,14 @@
         : (mesh.material?.name || '');
       let p = mesh.parent;
       let pNames = '';
-      let metaStr = '';
       while (p) {
-        if (p.name) {
-          pNames += ' ' + p.name;
-          const mEntry = manifestMap[p.name.toLowerCase()];
-          if (mEntry) metaStr += ' ' + JSON.stringify(mEntry);
-        }
+        if (p.name) pNames += ' ' + p.name;
         p = p.parent;
       }
-      const selfEntry = manifestMap[(mesh.name || '').toLowerCase()];
-      if (selfEntry) metaStr += ' ' + JSON.stringify(selfEntry);
-      return `${mesh.name} ${pNames} ${matName} ${metaStr}`.toLowerCase();
+      return `${mesh.name} ${pNames} ${matName}`.toLowerCase();
     }
 
-    // Strict FDI Number Extraction (Prevents false matches on FMA IDs like fma53120)
+    // Strict FDI Number Extraction
     function extractStrictFdi(tag) {
       const explicitMatch = tag.match(/(?:tooth|fdi|t)[\s_\-]*([1-4][1-8])(?![0-9])/i);
       if (explicitMatch) return parseInt(explicitMatch[1], 10);
@@ -1025,51 +979,41 @@
       return null;
     }
 
-    // Smooth Faceted Organic Geometry for High-Quality Gingiva & Soft Tissues
-    function enhanceOrganicMeshGeometry(mesh) {
-      if (!mesh.geometry || mesh.userData.smoothed) return;
-      try {
-        let geom = mesh.geometry;
-        if (!geom.index) {
-          geom = BufferGeometryUtils.mergeVertices(geom, 1e-4);
+    // Safe Geometry Normal Check (Only computes normals if missing, avoiding Meshopt quantized buffer corruption)
+    function ensureValidNormals(mesh) {
+      if (!mesh.geometry) return;
+      if (!mesh.geometry.attributes.normal) {
+        try {
+          mesh.geometry.computeVertexNormals();
+        } catch (e) {
+          // ignore if interleaved
         }
-        geom.computeVertexNormals();
-        mesh.geometry = geom;
-        mesh.userData.smoothed = true;
-      } catch (e) {
-        mesh.geometry.computeVertexNormals();
       }
     }
 
-    // Check if a mesh in context.glb or core.glb is an unwanted Skull/Cranium Bone
-    function isExcludedSkullBone(tag, sourceFile, meshColor) {
-      // Never exclude teeth, gums, nerves, vessels, maxilla, mandible, or jaw muscles
-      if (/tooth|teeth|enamel|dentin|pulp|gingiva|gum|mucosa|nerve|artery|vein|maxilla|mandib|alveol|palat/.test(tag)) {
-        return false;
-      }
+    // Exclude Skull/Cranium Bones ONLY from context.glb (Never exclude anything from core.glb or neurovascular.glb)
+    function isExcludedContextSkullBone(tag, sourceFile, meshColor) {
+      if (sourceFile !== 'context') return false;
+
       if (/muscle|masseter|temporalis|pterygoid|masticat|disc|tmj|capsule|ligament|articular|buccinator|mylohyoid|digastric/.test(tag)) {
         return false;
       }
-      if (/skull|cranium|calvaria|frontal|parietal|occipital|sphenoid|ethmoid|lacrimal|vomer|nasal|zygoma|temporal_bone|hyoid|vertebra|cervical|atlas|axis/.test(tag)) {
+      if (/skull|cranium|calvaria|frontal|parietal|occipital|sphenoid|ethmoid|lacrimal|vomer|nasal|zygoma|temporal_bone|hyoid|vertebra|cervical|bone/.test(tag)) {
         return true;
       }
-      // In context.glb, keep ONLY jaw muscles & TMJ (exclude all extra skull bones)
-      if (sourceFile === 'context') {
-        if (meshColor) {
-          const isReddishMuscle = (meshColor.r > meshColor.b * 1.18) && (meshColor.r > meshColor.g * 1.12);
-          if (!isReddishMuscle) return true;
-        } else {
-          return true;
-        }
+      if (meshColor) {
+        const isReddishMuscle = (meshColor.r > meshColor.b * 1.15) && (meshColor.r > meshColor.g * 1.10);
+        if (!isReddishMuscle) return true;
       }
       return false;
     }
 
     function classifyJawMesh(mesh, sourceFile, midY) {
+      ensureValidNormals(mesh);
       const tag = getMeshTag(mesh);
       const col = (!Array.isArray(mesh.material) && mesh.material?.color) ? mesh.material.color : null;
 
-      if (isExcludedSkullBone(tag, sourceFile, col)) {
+      if (isExcludedContextSkullBone(tag, sourceFile, col)) {
         mesh.userData.excludedSkull = true;
         return 'excluded';
       }
@@ -1079,16 +1023,12 @@
 
       const mBox = new THREE.Box3().setFromObject(mesh);
       const mCenter = mBox.getCenter(new THREE.Vector3());
-      mesh.userData.worldCenter = mCenter.clone();
-      mesh.userData.worldBox = mBox.clone();
 
       if (sourceFile === 'context') {
-        enhanceOrganicMeshGeometry(mesh);
         return 'muscle';
       }
 
       if (sourceFile === 'neurovascular') {
-        enhanceOrganicMeshGeometry(mesh);
         if (/vein|venous|plexus|jugular|retromandibular/.test(tag)) return 'vein';
         if (/artery|arterial|carotid|aorta|vessel|vascular/.test(tag)) return 'artery';
         if (/nerve|neuro|alveolar|lingual|trigeminal|palatine|mental|buccal|infraorbital/.test(tag)) return 'nerve';
@@ -1104,32 +1044,16 @@
       if (/nerve|neuro/.test(tag)) return 'nerve';
       if (/artery|arterial/.test(tag)) return 'artery';
       if (/vein|venous/.test(tag)) return 'vein';
-      if (/muscle|masseter|temporalis|pterygoid|tmj|disc|capsule|ligament/.test(tag)) {
-        enhanceOrganicMeshGeometry(mesh);
-        return 'muscle';
-      }
-      if (/gingiva|gum|mucosa|periodont|soft|tissue/.test(tag)) {
-        enhanceOrganicMeshGeometry(mesh);
-        return 'gums';
-      }
+      if (/muscle|masseter|temporalis|pterygoid|tmj|disc|capsule|ligament/.test(tag)) return 'muscle';
+      if (/gingiva|gum|mucosa|periodont|soft|tissue/.test(tag)) return 'gums';
       if (/dentin|cementum|root/.test(tag) && !/canal/.test(tag)) return 'dentin';
-      if (fdi || /enamel|tooth|teeth|crown|incisor|canine|premolar|molar|dentition/.test(tag)) {
-        enhanceOrganicMeshGeometry(mesh);
-        return 'enamel';
-      }
+      if (fdi || /enamel|tooth|teeth|crown|incisor|canine|premolar|molar|dentition/.test(tag)) return 'enamel';
 
       if (col) {
-        if (col.r > col.g * 1.18 && col.r > col.b * 1.12 && col.g < 0.72) {
-          enhanceOrganicMeshGeometry(mesh);
-          return 'gums';
-        }
-        if (col.r > 0.88 && col.g > 0.86 && col.b > 0.82) {
-          enhanceOrganicMeshGeometry(mesh);
-          return 'enamel';
-        }
+        if (col.r > col.g * 1.18 && col.r > col.b * 1.12 && col.g < 0.72) return 'gums';
+        if (col.r > 0.88 && col.g > 0.86 && col.b > 0.82) return 'enamel';
       }
 
-      // Separate Upper Jaw Bone (Maxilla) vs Lower Jaw Bone (Mandible)
       if (/mandib|lower|inferior|mental/.test(tag)) return 'mandible';
       if (/maxilla|upper|palat|superior/.test(tag)) return 'maxilla';
       return (mCenter.y >= midY) ? 'maxilla' : 'mandible';
@@ -1162,7 +1086,6 @@
         }
       });
 
-      // Spatial Arch Assignment if individual tooth meshes lacked explicit FDI numbers in their name
       const coreBox = new THREE.Box3().setFromObject(coreGroup);
       const archCenter = coreBox.getCenter(new THREE.Vector3());
       const archSize = coreBox.getSize(new THREE.Vector3());
@@ -1175,8 +1098,8 @@
           return angA - angB;
         });
         const upperFdis = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
-        for (let i = 0; i < Math.min(sortedUpper.length, 16); i++) {
-          const idx = Math.floor((i / sortedUpper.length) * 16);
+        for (let i = 0; i < sortedUpper.length; i++) {
+          const idx = Math.min(15, Math.floor((i / sortedUpper.length) * 16));
           const fdi = upperFdis[idx];
           sortedUpper[i].mesh.userData.fdi = fdi;
           if (!fdiToothAnchors[fdi]) fdiToothAnchors[fdi] = sortedUpper[i].center.clone();
@@ -1190,15 +1113,14 @@
           return angB - angA;
         });
         const lowerFdis = [38, 37, 36, 35, 34, 33, 32, 31, 41, 42, 43, 44, 45, 46, 47, 48];
-        for (let i = 0; i < Math.min(sortedLower.length, 16); i++) {
-          const idx = Math.floor((i / sortedLower.length) * 16);
+        for (let i = 0; i < sortedLower.length; i++) {
+          const idx = Math.min(15, Math.floor((i / sortedLower.length) * 16));
           const fdi = lowerFdis[idx];
           sortedLower[i].mesh.userData.fdi = fdi;
           if (!fdiToothAnchors[fdi]) fdiToothAnchors[fdi] = sortedLower[i].center.clone();
         }
       }
 
-      // Parametric Dental Arch Fallback for any missing FDI anchor
       const rx = archSize.x * 0.34;
       const rz = archSize.z * 0.36;
       const upperY = midY + archSize.y * 0.07;
@@ -1209,7 +1131,7 @@
       const upperOrder = [18, 17, 16, 15, 14, 13, 12, 11, 21, 22, 23, 24, 25, 26, 27, 28];
       upperOrder.forEach((fdi, i) => {
         if (!fdiToothAnchors[fdi]) {
-          const t = (i / 15) * 2 - 1; // -1 (right) to +1 (left)
+          const t = (i / 15) * 2 - 1;
           const angle = t * (Math.PI * 0.44);
           const x = archCenter.x + Math.sin(angle) * rx;
           const z = archBaseZ + Math.cos(angle) * (archFrontZ - archBaseZ);
@@ -1282,9 +1204,8 @@
         }
 
         const worldPos = baseAnchor.clone();
-        // Follow vertical tooth separation during Explode
         if (t > 0) {
-          worldPos.y += (isUpperTooth ? 1 : -1) * span * 0.08 * t;
+          worldPos.y += (isUpperTooth ? 1 : -1) * span * 0.07 * t;
           worldPos.z += span * 0.06 * t;
         }
 
@@ -1325,7 +1246,7 @@
         if (c.isMesh) {
           c.frustumCulled = false;
           c.userData.fdi = fdi;
-          enhanceOrganicMeshGeometry(c);
+          ensureValidNormals(c);
           meshes.push(c);
         }
       });
@@ -1371,7 +1292,6 @@
 
     async function getMasterJawGroup() {
       if (cachedJawGroup) return cachedJawGroup;
-      await fetchManifest();
       const group = new THREE.Group();
 
       const coreScene = await loadSingleGLB('core.glb');
@@ -1466,7 +1386,6 @@
       const size = box.getSize(new THREE.Vector3());
       const maxDim = Math.max(size.x, size.y, size.z) || 1;
       const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
-      // Adjust distance for narrow portrait mobile screens so right/left edges never clip
       const portraitBoost = aspect < 0.75 ? (0.82 / Math.max(aspect, 0.4)) : 1.0;
       baseCameraDistance = maxDim * 1.55 * Math.min(portraitBoost, 1.45);
 
@@ -1479,27 +1398,29 @@
       updateClippingPlanePosition();
     }
 
-    function createAnatomicalMaterial(tType, cfg, isSelectedHighlight) {
+    function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV) {
       const activePlanes = isSectionActive ? [clippingPlane] : [];
 
       // High-Definition Wet Oral Mucosa Material for Gingiva (Gums)
       if (tType === 'gums') {
         const gumMat = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color('#d96b7e'),
-          roughness: 0.28,
+          roughness: 0.26,
           metalness: 0.01,
-          clearcoat: 0.82,
-          clearcoatRoughness: 0.16,
-          sheen: 0.65,
-          sheenRoughness: 0.32,
-          sheenColor: new THREE.Color('#ff9ebb'),
-          normalMap: gingivaNormalMap,
-          normalScale: new THREE.Vector2(0.16, 0.16),
-          envMapIntensity: 1.2,
+          clearcoat: 0.85,
+          clearcoatRoughness: 0.14,
+          sheen: 0.68,
+          sheenRoughness: 0.30,
+          sheenColor: new THREE.Color('#ffa3be'),
+          envMapIntensity: 1.25,
           side: THREE.DoubleSide,
           clippingPlanes: activePlanes,
           clipShadows: true
         });
+        if (hasUV) {
+          gumMat.normalMap = gingivaNormalMap;
+          gumMat.normalScale = new THREE.Vector2(0.16, 0.16);
+        }
         return gumMat;
       }
 
@@ -1570,8 +1491,9 @@
         child.visible = allowedByJawMode && cfg.visible;
         if (!child.visible) return;
 
+        const hasUV = Boolean(child.geometry && child.geometry.attributes && child.geometry.attributes.uv);
         const isSelectedHighlight = selectedJawFdi && currentViewMode !== 'tooth' && child.userData.fdi === selectedJawFdi;
-        const mat = createAnatomicalMaterial(tType, cfg, isSelectedHighlight);
+        const mat = createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV);
 
         if (isGhostMode) {
           if (cfg.isInternal) {
@@ -1631,7 +1553,6 @@
         const worldDelta = new THREE.Vector3(0, 0, 0);
 
         if (currentViewMode === 'tooth') {
-          // Portrait-safe Single Tooth Layer Separation (Enamel Up-Left, Dentin Center, Pulp Gently Right-Forward)
           if (tType === 'enamel') {
             worldDelta.set(-spanX * 0.65, spanY * 0.28, 0);
           } else if (tType === 'pulp') {
@@ -1640,7 +1561,6 @@
             worldDelta.set(0, 0, 0);
           }
         } else {
-          // Full / Upper / Lower Jaw Separation: Nerves & Vessels Stay Centered, Layers Separate Vertically
           if (tType === 'nerve' || tType === 'artery' || tType === 'vein' || tType === 'pulp') {
             worldDelta.set(0, 0, 0);
           } else if (tType === 'maxilla') {
@@ -1657,7 +1577,6 @@
           }
         }
 
-        // Convert World Displacement into Exact Local Space of c.parent
         const parentQuat = new THREE.Quaternion();
         const parentScale = new THREE.Vector3(1, 1, 1);
         if (c.parent) {
@@ -1682,7 +1601,6 @@
         }
       });
 
-      // Automatically back up camera slightly during separation so all parts remain on screen
       const camDir = camera.position.clone().sub(controls.target);
       if (camDir.lengthSq() > 1e-6 && baseCameraDistance > 0) {
         camDir.normalize().multiplyScalar(baseCameraDistance * (1 + 0.35 * t));
@@ -1707,7 +1625,6 @@
       btn.classList.toggle('active', isOpen);
     };
 
-    // 3D Cross-Section Clipping Logic (Defaults to Y Axial, Only Clips When Slider < 100%)
     function updateClippingPlanePosition() {
       if (!currentRoot) return;
       const box = new THREE.Box3();
@@ -1839,7 +1756,12 @@
       const margin = jawHeight * 0.04;
 
       currentRoot.traverse(child => {
-        if (!child.isMesh || child.userData.excludedSkull) {
+        // Never hide parent Group nodes! Only filter Mesh nodes:
+        if (!child.isMesh) {
+          child.visible = true;
+          return;
+        }
+        if (child.userData.excludedSkull) {
           child.visible = false;
           return;
         }
@@ -1853,7 +1775,6 @@
         const mBox = new THREE.Box3().setFromObject(child);
         const mCenterY = mBox.getCenter(new THREE.Vector3()).y;
 
-        // Nerves, Arteries & Veins: Keep visible if any part of the branch reaches the active jaw!
         if (tType === 'nerve' || tType === 'artery' || tType === 'vein') {
           if (mode === 'upper') {
             child.userData.jawVisible = (mBox.max.y >= occlusalPlaneY - margin);
@@ -1882,10 +1803,10 @@
         }
       });
 
+      applyMaterialsAndVisibility();
       fitCameraToObject(currentRoot);
       prepareExplodeOrigins(currentRoot);
       applyExplodeTransform();
-      applyMaterialsAndVisibility();
     }
 
     window.setView = async function(mode) {
@@ -1955,10 +1876,10 @@
           if (c.isMesh) c.userData.jawVisible = true;
         });
         scene.add(currentRoot);
+        applyMaterialsAndVisibility();
         fitCameraToObject(currentRoot);
         prepareExplodeOrigins(currentRoot);
         applyExplodeTransform();
-        applyMaterialsAndVisibility();
         loaderEl.style.display = 'none';
       } catch (e) {
         const msg = e && e.message ? e.message : 'Network error';
@@ -1997,7 +1918,6 @@
         const cfg = ANATOMICAL_TISSUES[tType];
         let fdi = hitMesh.userData.fdi;
 
-        // Nearest FDI anchor lookup if user tapped a merged enamel/dentin mesh
         if (!fdi && (tType === 'enamel' || tType === 'dentin') && currentViewMode !== 'tooth') {
           let bestDist = Infinity;
           Object.entries(fdiToothAnchors).forEach(([code, pos]) => {
