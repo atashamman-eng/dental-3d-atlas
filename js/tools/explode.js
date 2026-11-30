@@ -1,16 +1,11 @@
 /* ==========================================================================
-   Anatomical Layer Separation (Explode View) — Zero-Overlap Multi-Axis Vectors
+   Anatomical Layer Separation (Explode View) — Zero-Overlap 7-Layer Vectors
    ========================================================================== */
 
 import * as THREE from 'three';
 import { APP_STATE } from '../data/config.js';
 import { updateCameraDistanceForExplode } from '../core/camera.js';
 
-/**
- * Precomputes opposing 3D separation vectors so Teeth, Dentin, Gums,
- * Jaw Bones (Maxilla/Mandible), Skull, and Nerves completely separate
- * without any root-in-bone intersection.
- */
 export function prepareExplodeOrigins(rootObj) {
   if (!rootObj) return;
   rootObj.updateMatrixWorld(true);
@@ -49,35 +44,38 @@ export function prepareExplodeOrigins(rootObj) {
     const worldDelta = new THREE.Vector3(0, 0, 0);
 
     if (APP_STATE.currentViewMode === 'tooth') {
-      // Single Tooth Mode: 7-layer sub-layer separation (Enamel Left, Dentin Center, Pulp Right)
+      // Precise 7-Layer Radial Separation for Single Tooth Internals
       if (tType === 'enamel' || subLayer === 'enamel') {
-        worldDelta.set(-spanX * 1.25, spanY * 0.45, 0);
-      } else if (tType === 'pulp' || subLayer === 'pulp-chamber' || subLayer === 'root-canal') {
-        worldDelta.set(spanX * 1.25, 0, spanZ * 0.45);
+        worldDelta.set(-spanX * 1.35, spanY * 0.5, spanZ * 0.2);
+      } else if (subLayer === 'dentin-coronal') {
+        worldDelta.set(0, spanY * 0.35, spanZ * 0.4);
+      } else if (subLayer === 'dentin-radicular') {
+        worldDelta.set(0, -spanY * 0.35, -spanZ * 0.2);
       } else if (subLayer === 'cementum') {
-        worldDelta.set(0, -spanY * 0.55, -spanZ * 0.35);
+        worldDelta.set(spanX * 0.9, -spanY * 0.45, -spanZ * 0.4);
       } else if (subLayer === 'pdl') {
-        worldDelta.set(0, 0, spanZ * 0.65);
+        worldDelta.set(spanX * 1.3, 0, spanZ * 0.5);
+      } else if (tType === 'pulp' || subLayer === 'pulp-chamber' || subLayer === 'root-canal') {
+        worldDelta.set(spanX * 1.5, 0, spanZ * 0.6);
       } else {
-        // Dentin core anchored at center
         worldDelta.set(0, 0, 0);
       }
     } else {
-      // Jaw Mode: Opposing tiers so tooth roots pull 100% out of alveolar bone sockets
+      // Jaw Mode: Clear separation tiers
       if (tType === 'nerve_upper' || tType === 'nerve_lower' || tType === 'pulp') {
         worldDelta.set(0, dirY * spanY * 0.04, 0);
       } else if (tType === 'vessel_upper' || tType === 'vessel_lower') {
         worldDelta.set(0, dirY * spanY * 0.08, -spanZ * 0.14);
       } else if (tType === 'enamel') {
-        worldDelta.set(0, dirY * spanY * 0.30, spanZ * 0.52);
+        worldDelta.set(0, dirY * spanY * 0.32, spanZ * 0.55);
       } else if (tType === 'gums') {
-        worldDelta.set(0, dirY * spanY * 0.45, spanZ * 0.88);
+        worldDelta.set(0, dirY * spanY * 0.48, spanZ * 0.92);
       } else if (tType === 'maxilla') {
-        worldDelta.set(0, spanY * 0.65, -spanZ * 0.58);
+        worldDelta.set(0, spanY * 0.68, -spanZ * 0.62);
       } else if (tType === 'mandible') {
-        worldDelta.set(0, -spanY * 0.65, -spanZ * 0.58);
+        worldDelta.set(0, -spanY * 0.68, -spanZ * 0.62);
       } else if (tType === 'skull') {
-        worldDelta.set(0, spanY * 0.90, -spanZ * 0.98);
+        worldDelta.set(0, spanY * 0.92, -spanZ * 1.02);
       }
     }
 
@@ -102,9 +100,6 @@ export function prepareExplodeOrigins(rootObj) {
   });
 }
 
-/**
- * Applies the current explodeFactor (0 - 100%) to all meshes and adjusts camera framing
- */
 export function applyExplodeTransform(onAfterUpdate) {
   const rootObj = APP_STATE.currentRoot;
   if (!rootObj) return;
@@ -126,9 +121,6 @@ export function applyExplodeTransform(onAfterUpdate) {
   }
 }
 
-/**
- * Handles range slider input changes (0 - 100%)
- */
 export function updateExplodeSlider(val, onAfterUpdate) {
   APP_STATE.explodeFactor = parseFloat(val) || 0;
   const valEl = document.getElementById('explode-val');
@@ -138,9 +130,6 @@ export function updateExplodeSlider(val, onAfterUpdate) {
   applyExplodeTransform(onAfterUpdate);
 }
 
-/**
- * Toggles the Layer Separation slider panel open/closed
- */
 export function toggleExplodePanel() {
   const sectionPanel = document.getElementById('section-panel');
   const sectionBtn = document.getElementById('btn-section');
@@ -155,9 +144,6 @@ export function toggleExplodePanel() {
   btn.classList.toggle('active', isOpen);
 }
 
-/**
- * Resets layer separation back to 0%
- */
 export function resetExplodeTool(onAfterUpdate) {
   APP_STATE.explodeFactor = 0;
 
