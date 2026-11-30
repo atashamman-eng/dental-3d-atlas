@@ -5,10 +5,6 @@
 import * as THREE from 'three';
 import { APP_STATE } from '../data/config.js';
 
-/**
- * Combines mesh name, parent hierarchy names, and manifest ID
- * into a single lowercase searchable identifier.
- */
 export function getMeshTag(mesh) {
   const names = [mesh.name || ''];
   let p = mesh.parent;
@@ -25,9 +21,6 @@ export function getMeshTag(mesh) {
   return names.join(' ').toLowerCase();
 }
 
-/**
- * Extracts a valid FDI tooth number (11-18, 21-28, 31-38, 41-48)
- */
 export function extractStrictFdi(tag) {
   const match = tag.match(/(?:tooth|enamel|dentin|cementum|pdl|pulp|canal)[\w\-]*?[\-_]([1-4][1-8])(?![0-9])/i)
     || tag.match(/(?:^|[\s_\-\/])([1-4][1-8])(?:$|[\s_\-\.\/])/);
@@ -38,10 +31,6 @@ export function extractStrictFdi(tag) {
   return null;
 }
 
-/**
- * Classifies meshes from core.glb, neurovascular.glb, and context.glb
- * into the exact anatomical layers requested in the Legend panel.
- */
 export function classifyJawMesh(mesh, sourceFile, midY) {
   mesh.frustumCulled = false;
   const tag = getMeshTag(mesh);
@@ -55,13 +44,11 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
   const mBox = new THREE.Box3().setFromObject(mesh);
   const mCenter = mBox.getCenter(new THREE.Vector3());
 
-  // 1. context.glb -> Full Skull, Nasal/Facial Bones & Masticatory Context
   if (sourceFile === 'context') {
     mesh.userData.isUpperArch = (mCenter.y >= midY);
     return 'skull';
   }
 
-  // 2. neurovascular.glb -> Upper/Lower Nerves (Yellow) & Upper/Lower Vessels
   if (sourceFile === 'neurovascular') {
     const isUpperNeuro = /maxillary|superior|infraorbital|palatine|nasopalatine|ophthalmic|pterygoid[-_]plexus|trigeminal/.test(tag)
       || (!/inferior|mandibular|mental|incisive|lingual|mylohyoid|facial|carotid|jugular|retromandibular|glossopharyngeal|vagus|hypoglossal/.test(tag) && mCenter.y >= midY);
@@ -74,7 +61,6 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
     return isUpperNeuro ? 'nerve_upper' : 'nerve_lower';
   }
 
-  // 3. core.glb -> Gingiva, 32 Teeth, Strictly Maxilla, Strictly Mandible
   if (/gingiva[-_]upper/.test(tag)) {
     mesh.userData.isUpperArch = true;
     return 'gums';
@@ -95,7 +81,6 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
     return 'enamel';
   }
 
-  // Strictly Upper Jaw Bone (Maxilla & Maxillary Alveolar Process ONLY)
   if (/maxilla[-_](right|left)|maxillary[-_]alveolar[-_]process/.test(tag)) {
     mesh.userData.isUpperArch = true;
     return 'maxilla';
@@ -106,7 +91,6 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
     return 'skull';
   }
 
-  // Strictly Lower Jaw Bone (Mandible)
   if (/mandible|mandibular/.test(tag)) {
     mesh.userData.isUpperArch = false;
     return 'mandible';
@@ -118,8 +102,8 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
 }
 
 /**
- * Builds procedural 3D Red Dental Nerves (Root Canals & Pulp Chambers)
- * for all 32 teeth directly inside the Full Jaw view using manifest.json landmarks.
+ * Builds continuous, volumetric 3D Red Dental Nerves and Pulp Chambers
+ * for all 32 teeth using manifest.json landmarks.
  */
 export function buildProceduralDentalNerves(manifestData) {
   const pulpGroup = new THREE.Group();
@@ -157,8 +141,9 @@ export function buildProceduralDentalNerves(manifestData) {
       ? horns.reduce((acc, v) => acc.add(v.clone()), new THREE.Vector3()).divideScalar(horns.length)
       : cervicalVec.clone().add(new THREE.Vector3(0, isUpper ? -0.35 : 0.35, 0));
 
+    // Volumetric smooth root canals connecting apex directly to pulp chamber
     foramina.forEach((foramenVec) => {
-      const midRoot = foramenVec.clone().lerp(cervicalVec, 0.52);
+      const midRoot = foramenVec.clone().lerp(cervicalVec, 0.5);
       const curve = new THREE.CatmullRomCurve3([
         foramenVec,
         midRoot,
@@ -166,7 +151,7 @@ export function buildProceduralDentalNerves(manifestData) {
         hornCenter
       ]);
 
-      const tubeGeo = new THREE.TubeGeometry(curve, 16, 0.055, 8, false);
+      const tubeGeo = new THREE.TubeGeometry(curve, 20, 0.065, 10, false);
       const tubeMesh = new THREE.Mesh(tubeGeo);
       tubeMesh.name = `dental-nerve-canal-${fdi}`;
       tubeMesh.userData.tissueType = 'pulp';
@@ -176,9 +161,10 @@ export function buildProceduralDentalNerves(manifestData) {
       pulpGroup.add(tubeMesh);
     });
 
+    // Central Pulp Chamber volume
     horns.forEach((hornVec) => {
       const hornCurve = new THREE.CatmullRomCurve3([cervicalVec, hornCenter, hornVec]);
-      const hornGeo = new THREE.TubeGeometry(hornCurve, 8, 0.048, 8, false);
+      const hornGeo = new THREE.TubeGeometry(hornCurve, 10, 0.058, 10, false);
       const hornMesh = new THREE.Mesh(hornGeo);
       hornMesh.name = `dental-pulp-horn-${fdi}`;
       hornMesh.userData.tissueType = 'pulp';
@@ -192,9 +178,6 @@ export function buildProceduralDentalNerves(manifestData) {
   return pulpGroup;
 }
 
-/**
- * Classifies all 7 anatomical sub-layers of an individual tooth
- */
 export function classifySingleToothMeshes(rootObj, fdi) {
   rootObj.traverse(c => {
     if (!c.isMesh) return;
