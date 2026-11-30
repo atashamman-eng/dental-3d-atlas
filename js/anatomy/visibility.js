@@ -2,42 +2,22 @@
    Jaw Region Visibility Filter (Full / Upper / Lower) & Material Applicator
    ========================================================================== */
 
-import * as THREE from 'three';
 import { APP_STATE } from '../data/config.js';
 import { ANATOMICAL_TISSUES } from '../data/tissues.js';
 import { createAnatomicalMaterial } from './materials.js';
 
 /**
- * Filters mesh visibility flags (userData.jawVisible) based on the active jaw mode:
- * 'full' = Complete Maxilla & Mandible
- * 'upper' = Maxilla, Upper Teeth (11-28), Upper Gingiva & Superior Neurovascular branches
- * 'lower' = Mandible, Lower Teeth (31-48), Lower Gingiva & Inferior Neurovascular branches
+ * Filters mesh visibility flags (userData.jawVisible) based on active jaw mode:
+ * 'full'  = Both Upper & Lower Jaws
+ * 'upper' = Strictly Upper Jaw (Maxilla, Upper Gums, Upper Teeth 11-28, Upper Nerves & Vessels)
+ * 'lower' = Strictly Lower Jaw (Mandible, Lower Gums, Lower Teeth 31-48, Lower Nerves & Vessels)
  */
 export function applyJawRegionFilter(rootObj, mode) {
   if (!rootObj) return;
-  rootObj.updateMatrixWorld(true);
-
-  const fullBox = new THREE.Box3();
-  rootObj.traverse(c => {
-    if (c.isMesh && !c.userData.excludedSkull) {
-      fullBox.expandByObject(c);
-    }
-  });
-
-  const jawHeight = Math.max(fullBox.max.y - fullBox.min.y, 1);
-  const margin = jawHeight * 0.04;
-  const midY = APP_STATE.occlusalPlaneY;
 
   rootObj.traverse(child => {
-    // Crucial: Never hide parent Group/Scene nodes
     if (!child.isMesh) {
       child.visible = true;
-      return;
-    }
-
-    if (child.userData.excludedSkull || child.userData.tissueType === 'excluded') {
-      child.visible = false;
-      child.userData.jawVisible = false;
       return;
     }
 
@@ -47,35 +27,23 @@ export function applyJawRegionFilter(rootObj, mode) {
     }
 
     const tType = child.userData.tissueType;
-    const fdi = child.userData.fdi;
-    const mBox = new THREE.Box3().setFromObject(child);
-    const mCenterY = mBox.getCenter(new THREE.Vector3()).y;
-
-    // Keep nerves, arteries, and veins visible if any portion reaches the active jaw
-    if (tType === 'nerve' || tType === 'artery' || tType === 'vein') {
-      if (mode === 'upper') {
-        child.userData.jawVisible = (mBox.max.y >= midY - margin);
-      } else {
-        child.userData.jawVisible = (mBox.min.y <= midY + margin);
-      }
-      return;
-    }
+    const isUpper = Boolean(child.userData.isUpperArch);
 
     if (mode === 'upper') {
-      if (tType === 'maxilla' || (fdi && fdi < 30)) {
+      if (tType === 'maxilla' || tType === 'nerve_upper' || tType === 'vessel_upper') {
         child.userData.jawVisible = true;
-      } else if (tType === 'mandible' || (fdi && fdi >= 30)) {
+      } else if (tType === 'mandible' || tType === 'nerve_lower' || tType === 'vessel_lower') {
         child.userData.jawVisible = false;
       } else {
-        child.userData.jawVisible = (mCenterY >= midY - margin * 0.5);
+        child.userData.jawVisible = isUpper;
       }
     } else if (mode === 'lower') {
-      if (tType === 'mandible' || (fdi && fdi >= 30)) {
+      if (tType === 'mandible' || tType === 'nerve_lower' || tType === 'vessel_lower') {
         child.userData.jawVisible = true;
-      } else if (tType === 'maxilla' || (fdi && fdi < 30)) {
+      } else if (tType === 'maxilla' || tType === 'nerve_upper' || tType === 'vessel_upper') {
         child.userData.jawVisible = false;
       } else {
-        child.userData.jawVisible = (mCenterY <= midY + margin * 0.5);
+        child.userData.jawVisible = !isUpper;
       }
     }
   });
@@ -95,16 +63,24 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
       return;
     }
 
-    if (child.userData.excludedSkull || child.userData.tissueType === 'excluded') {
-      child.visible = false;
-      return;
-    }
-
     const tType = child.userData.tissueType || 'maxilla';
     const cfg = ANATOMICAL_TISSUES[tType] || ANATOMICAL_TISSUES.maxilla;
     const allowedByJawMode = child.userData.jawVisible !== false;
 
-    child.visible = Boolean(allowedByJawMode && cfg.visible);
+    // Dental Pulp Nerves (Red): visible in single-tooth view, or in Jaw view when
+    // Pulp is checked AND (X-Ray mode is ON, or Jaw Nerves are ON, or Section/Explode is active)
+    let isTissueVisible = Boolean(cfg && cfg.visible);
+    if (tType === 'pulp' && APP_STATE.currentViewMode !== 'tooth') {
+      const showInternalNerves = APP_STATE.isGhostMode
+        || ANATOMICAL_TISSUES.nerve_upper.visible
+        || ANATOMICAL_TISSUES.nerve_lower.visible
+        || APP_STATE.isSectionActive
+        || (APP_STATE.explodeFactor > 2)
+        || !ANATOMICAL_TISSUES.enamel.visible;
+      isTissueVisible = Boolean(ANATOMICAL_TISSUES.pulp.visible && showInternalNerves);
+    }
+
+    child.visible = Boolean(allowedByJawMode && isTissueVisible);
     if (!child.visible) return;
 
     const hasUV = Boolean(
@@ -119,7 +95,13 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
       child.userData.fdi === APP_STATE.selectedJawFdi
     );
 
-    child.material = createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV);
+    child.material = createAnatomicalMaterial(
+      tType,
+      cfg,
+      isSelectedHighlight,
+      hasUV,
+      child.userData.subLayer
+    );
   });
 
   if (typeof onAfterUpdate === 'function') {
