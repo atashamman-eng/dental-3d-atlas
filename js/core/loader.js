@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GLB Asset Loader (Draco + Meshopt), CDN Failover & Manifest Indexer
+   GLB Asset Loader (Draco + Meshopt), CDN Failover & Full Manifest Indexer
    ========================================================================== */
 
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -28,35 +28,28 @@ export function setLoaderStatus(message, visible = true) {
 }
 
 /**
- * Recursively indexes manifest.json entries by mesh/node ID
+ * Indexes manifest.json meshes and teeth metadata into APP_STATE
  */
-function indexManifestEntries(obj) {
-  if (!obj || typeof obj !== 'object') return;
-  if (Array.isArray(obj)) {
-    obj.forEach(item => indexManifestEntries(item));
-    return;
-  }
+function indexManifestData(data) {
+  if (!data || typeof data !== 'object') return;
+  APP_STATE.manifestData = data;
 
-  const id = obj.id || obj.mesh || obj.name || obj.node || obj.key;
-  if (typeof id === 'string') {
-    APP_STATE.manifestMap[id.toLowerCase()] = obj;
+  if (data.meshes && typeof data.meshes === 'object') {
+    Object.entries(data.meshes).forEach(([meshKey, meta]) => {
+      const cleanKey = meshKey.toLowerCase();
+      APP_STATE.manifestMap[cleanKey] = { id: meshKey, ...meta };
+      // Also index with underscore variant (e.g., tooth_11)
+      APP_STATE.manifestMap[cleanKey.replace(/-/g, '_')] = { id: meshKey, ...meta };
+    });
   }
-
-  Object.entries(obj).forEach(([k, v]) => {
-    if (v && typeof v === 'object') {
-      if (!v.id && !v.name) v.id = k;
-      APP_STATE.manifestMap[k.toLowerCase()] = v;
-      indexManifestEntries(v);
-    }
-  });
 }
 
 /**
  * Fetches manifest.json from the fastest available CDN source
  */
 export async function fetchManifest() {
-  if (Object.keys(APP_STATE.manifestMap).length > 0) {
-    return APP_STATE.manifestMap;
+  if (APP_STATE.manifestData && Object.keys(APP_STATE.manifestMap).length > 0) {
+    return APP_STATE.manifestData;
   }
 
   for (const base of MODEL_SOURCES) {
@@ -65,14 +58,14 @@ export async function fetchManifest() {
       if (response.ok) {
         const data = await response.json();
         APP_STATE.preferredBase = base;
-        indexManifestEntries(data);
-        return APP_STATE.manifestMap;
+        indexManifestData(data);
+        return data;
       }
     } catch (err) {
       // Continue to next fallback source
     }
   }
-  return APP_STATE.manifestMap;
+  return null;
 }
 
 /**
