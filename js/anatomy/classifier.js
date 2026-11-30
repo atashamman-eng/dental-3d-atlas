@@ -101,10 +101,6 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
   return isUpperFallback ? 'maxilla' : 'mandible';
 }
 
-/**
- * Builds continuous, volumetric 3D Red Dental Nerves and Pulp Chambers
- * for all 32 teeth using manifest.json landmarks.
- */
 export function buildProceduralDentalNerves(manifestData) {
   const pulpGroup = new THREE.Group();
   pulpGroup.name = 'ProceduralDentalNervesGroup';
@@ -141,7 +137,6 @@ export function buildProceduralDentalNerves(manifestData) {
       ? horns.reduce((acc, v) => acc.add(v.clone()), new THREE.Vector3()).divideScalar(horns.length)
       : cervicalVec.clone().add(new THREE.Vector3(0, isUpper ? -0.35 : 0.35, 0));
 
-    // Volumetric smooth root canals connecting apex directly to pulp chamber
     foramina.forEach((foramenVec) => {
       const midRoot = foramenVec.clone().lerp(cervicalVec, 0.5);
       const curve = new THREE.CatmullRomCurve3([
@@ -161,7 +156,6 @@ export function buildProceduralDentalNerves(manifestData) {
       pulpGroup.add(tubeMesh);
     });
 
-    // Central Pulp Chamber volume
     horns.forEach((hornVec) => {
       const hornCurve = new THREE.CatmullRomCurve3([cervicalVec, hornCenter, hornVec]);
       const hornGeo = new THREE.TubeGeometry(hornCurve, 10, 0.058, 10, false);
@@ -178,6 +172,9 @@ export function buildProceduralDentalNerves(manifestData) {
   return pulpGroup;
 }
 
+/**
+ * Maps all tooth sub-layers strictly into 3 main anatomical groups: Enamel, Dentin, and Pulp
+ */
 export function classifySingleToothMeshes(rootObj, fdi) {
   rootObj.traverse(c => {
     if (!c.isMesh) return;
@@ -187,24 +184,12 @@ export function classifySingleToothMeshes(rootObj, fdi) {
 
     const tag = getMeshTag(c);
 
-    if (/pulp|canal/.test(tag)) {
+    if (/pulp|canal|chamber/.test(tag)) {
       c.userData.tissueType = 'pulp';
-      c.userData.subLayer = /chamber/.test(tag) ? 'pulp-chamber' : 'root-canal';
     } else if (/enamel/.test(tag)) {
       c.userData.tissueType = 'enamel';
-      c.userData.subLayer = 'enamel';
-    } else if (/pdl/.test(tag)) {
-      c.userData.tissueType = 'dentin';
-      c.userData.subLayer = 'pdl';
-    } else if (/cementum/.test(tag)) {
-      c.userData.tissueType = 'dentin';
-      c.userData.subLayer = 'cementum';
-    } else if (/radicular/.test(tag)) {
-      c.userData.tissueType = 'dentin';
-      c.userData.subLayer = 'dentin-radicular';
     } else {
-      c.userData.tissueType = 'dentin';
-      c.userData.subLayer = 'dentin-coronal';
+      c.userData.tissueType = 'dentin'; // Dentin, cementum and PDL grouped together
     }
   });
 }
