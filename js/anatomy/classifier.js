@@ -1,193 +1,233 @@
 /* ==========================================================================
-   Anatomical Mesh Classifier, FDI Extractor & Skull Vault Filter
+   Anatomical Mesh Classifier, Procedural 3D Dental Nerves & Skull Separator
    ========================================================================== */
 
 import * as THREE from 'three';
 import { APP_STATE } from '../data/config.js';
 
 /**
- * Combines mesh name, parent hierarchy names, material names, and manifest metadata
- * into a single lowercase searchable tag string.
+ * Combines mesh name, parent hierarchy names, and manifest ID
+ * into a single lowercase searchable identifier.
  */
 export function getMeshTag(mesh) {
-  const matName = Array.isArray(mesh.material)
-    ? mesh.material.map(m => m?.name || '').join(' ')
-    : (mesh.material?.name || '');
-
+  const names = [mesh.name || ''];
   let p = mesh.parent;
-  let parentNames = '';
-  let manifestMeta = '';
 
   while (p) {
-    if (p.name) {
-      parentNames += ' ' + p.name;
-      const entry = APP_STATE.manifestMap[p.name.toLowerCase()];
-      if (entry) {
-        manifestMeta += ' ' + JSON.stringify(entry);
-      }
-    }
+    if (p.name) names.push(p.name);
     p = p.parent;
   }
 
-  const selfEntry = APP_STATE.manifestMap[(mesh.name || '').toLowerCase()];
-  if (selfEntry) {
-    manifestMeta += ' ' + JSON.stringify(selfEntry);
+  if (!Array.isArray(mesh.material) && mesh.material?.name) {
+    names.push(mesh.material.name);
   }
 
-  return `${mesh.name || ''} ${parentNames} ${matName} ${manifestMeta}`.toLowerCase();
+  return names.join(' ').toLowerCase();
 }
 
 /**
  * Extracts a valid FDI tooth number (11-18, 21-28, 31-38, 41-48)
- * while ignoring FMA anatomical ontology IDs (e.g., fma53120).
  */
 export function extractStrictFdi(tag) {
-  const explicitMatch = tag.match(/(?:tooth|fdi|t)[\s_\-]*([1-4][1-8])(?![0-9])/i);
-  if (explicitMatch) {
-    return parseInt(explicitMatch[1], 10);
-  }
+  const match = tag.match(/(?:tooth|enamel|dentin|cementum|pdl|pulp|canal)[\w\-]*?[\-_]([1-4][1-8])(?![0-9])/i)
+    || tag.match(/(?:^|[\s_\-\/])([1-4][1-8])(?:$|[\s_\-\.\/])/);
 
-  const standaloneMatch = tag.match(/(?:^|[\s_\-\/])([1-4][1-8])(?:$|[\s_\-\.\/])/);
-  if (standaloneMatch && !/fma[0-9]/.test(tag)) {
-    return parseInt(standaloneMatch[1], 10);
+  if (match && !/fma[0-9]/.test(tag)) {
+    return parseInt(match[1], 10);
   }
-
   return null;
 }
 
 /**
- * Excludes non-jaw cranial/skull bones ONLY when loading context.glb,
- * ensuring core.glb (Maxilla, Mandible, Gums, Teeth) is never filtered out.
- */
-function isExcludedContextSkullBone(tag, sourceFile, meshColor) {
-  if (sourceFile !== 'context') return false;
-
-  if (/muscle|masseter|temporalis|pterygoid|masticat|disc|tmj|capsule|ligament|articular|buccinator|mylohyoid|digastric/.test(tag)) {
-    return false;
-  }
-
-  if (/skull|cranium|calvaria|frontal|parietal|occipital|sphenoid|ethmoid|lacrimal|vomer|nasal|zygoma|temporal_bone|hyoid|vertebra|cervical|bone/.test(tag)) {
-    return true;
-  }
-
-  if (meshColor) {
-    const isReddishMuscle = (meshColor.r > meshColor.b * 1.15) && (meshColor.r > meshColor.g * 1.10);
-    if (!isReddishMuscle) return true;
-  }
-
-  return false;
-}
-
-/**
- * Classifies a mesh from core.glb, neurovascular.glb, or context.glb
- * into one of the 10 realistic anatomical tissue categories.
+ * Classifies meshes from core.glb, neurovascular.glb, and context.glb
+ * into the exact anatomical layers requested in the Legend panel.
  */
 export function classifyJawMesh(mesh, sourceFile, midY) {
   mesh.frustumCulled = false;
-
   const tag = getMeshTag(mesh);
-  const col = (!Array.isArray(mesh.material) && mesh.material?.color) ? mesh.material.color : null;
-
-  if (isExcludedContextSkullBone(tag, sourceFile, col)) {
-    mesh.userData.excludedSkull = true;
-    return 'excluded';
-  }
 
   const fdi = extractStrictFdi(tag);
   if (fdi) {
     mesh.userData.fdi = fdi;
+    mesh.userData.isUpperArch = (fdi < 30);
   }
 
   const mBox = new THREE.Box3().setFromObject(mesh);
   const mCenter = mBox.getCenter(new THREE.Vector3());
 
+  // 1. context.glb -> Full Skull, Nasal/Facial Bones & Masticatory Context
   if (sourceFile === 'context') {
-    return 'muscle';
+    mesh.userData.isUpperArch = (mCenter.y >= midY);
+    return 'skull';
   }
 
+  // 2. neurovascular.glb -> Upper/Lower Nerves (Yellow) & Upper/Lower Vessels
   if (sourceFile === 'neurovascular') {
-    if (/vein|venous|plexus|jugular|retromandibular/.test(tag)) return 'vein';
-    if (/artery|arterial|carotid|aorta|vessel|vascular/.test(tag)) return 'artery';
-    if (/nerve|neuro|alveolar|lingual|trigeminal|palatine|mental|buccal|infraorbital/.test(tag)) return 'nerve';
+    const isUpperNeuro = /maxillary|superior|infraorbital|palatine|nasopalatine|ophthalmic|pterygoid[-_]plexus|trigeminal/.test(tag)
+      || (!/inferior|mandibular|mental|incisive|lingual|mylohyoid|facial|carotid|jugular|retromandibular|glossopharyngeal|vagus|hypoglossal/.test(tag) && mCenter.y >= midY);
 
-    if (col) {
-      if (col.b > col.r * 1.15 && col.b > col.g * 1.08) return 'vein';
-      if (col.r > 0.55 && col.g > 0.45 && col.b < 0.38) return 'nerve';
-      if (col.r > col.g * 1.3 && col.r > col.b * 1.3) return 'artery';
+    mesh.userData.isUpperArch = isUpperNeuro;
+
+    if (/artery|vein|plexus|carotid|jugular|vascular|vessel/.test(tag)) {
+      return isUpperNeuro ? 'vessel_upper' : 'vessel_lower';
     }
-    return 'nerve';
+    return isUpperNeuro ? 'nerve_upper' : 'nerve_lower';
   }
 
-  if (/pulp|canal|chamber/.test(tag)) return 'pulp';
-  if (/nerve|neuro/.test(tag)) return 'nerve';
-  if (/artery|arterial/.test(tag)) return 'artery';
-  if (/vein|venous/.test(tag)) return 'vein';
-  if (/muscle|masseter|temporalis|pterygoid|tmj|disc|capsule|ligament/.test(tag)) return 'muscle';
-  if (/gingiva|gum|mucosa|periodont|soft|tissue/.test(tag)) return 'gums';
-  if (/dentin|cementum|root/.test(tag) && !/canal/.test(tag)) return 'dentin';
-  if (fdi || /enamel|tooth|teeth|crown|incisor|canine|premolar|molar|dentition/.test(tag)) return 'enamel';
-
-  if (col) {
-    if (col.r > col.g * 1.18 && col.r > col.b * 1.12 && col.g < 0.72) return 'gums';
-    if (col.r > 0.88 && col.g > 0.86 && col.b > 0.82) return 'enamel';
+  // 3. core.glb -> Gingiva, 32 Teeth, Strictly Maxilla, Strictly Mandible
+  if (/gingiva[-_]upper/.test(tag)) {
+    mesh.userData.isUpperArch = true;
+    return 'gums';
+  }
+  if (/gingiva[-_]lower/.test(tag)) {
+    mesh.userData.isUpperArch = false;
+    return 'gums';
+  }
+  if (/gingiva|gum|mucosa/.test(tag)) {
+    mesh.userData.isUpperArch = (mCenter.y >= midY);
+    return 'gums';
   }
 
-  if (/mandib|lower|inferior|mental/.test(tag)) return 'mandible';
-  if (/maxilla|upper|palat|superior/.test(tag)) return 'maxilla';
+  if (fdi || /tooth[-_][1-4][1-8]|enamel/.test(tag)) {
+    if (mesh.userData.isUpperArch === undefined) {
+      mesh.userData.isUpperArch = (mCenter.y >= midY);
+    }
+    return 'enamel';
+  }
 
-  return (mCenter.y >= midY) ? 'maxilla' : 'mandible';
+  // Strictly Upper Jaw Bone (Maxilla & Maxillary Alveolar Process ONLY — exclude sinuses/skull)
+  if (/maxilla[-_](right|left)|maxillary[-_]alveolar[-_]process/.test(tag)) {
+    mesh.userData.isUpperArch = true;
+    return 'maxilla';
+  }
+
+  // Maxillary sinuses belong to the full cranial/skull context so they don't clutter pure Maxilla bone
+  if (/sinus/.test(tag)) {
+    mesh.userData.isUpperArch = true;
+    return 'skull';
+  }
+
+  // Strictly Lower Jaw Bone (Mandible body, alveolar process & condyles)
+  if (/mandible|mandibular/.test(tag)) {
+    mesh.userData.isUpperArch = false;
+    return 'mandible';
+  }
+
+  const isUpperFallback = mCenter.y >= midY;
+  mesh.userData.isUpperArch = isUpperFallback;
+  return isUpperFallback ? 'maxilla' : 'mandible';
 }
 
 /**
- * Classifies internal meshes of an individual tooth (teeth/tooth-XX.glb)
- * into Enamel, Dentin, and Pulp Chamber / Root Canals.
+ * Builds procedural 3D Red Dental Nerves (Root Canals & Pulp Chambers)
+ * for all 32 teeth directly inside the Full Jaw view using manifest.json landmarks.
  */
-export function classifySingleToothMeshes(rootObj, fdi) {
-  const meshes = [];
-  rootObj.traverse(c => {
-    if (c.isMesh) {
-      c.frustumCulled = false;
-      c.userData.fdi = fdi;
-      meshes.push(c);
+export function buildProceduralDentalNerves(manifestData) {
+  const pulpGroup = new THREE.Group();
+  pulpGroup.name = 'ProceduralDentalNervesGroup';
+
+  if (!manifestData || !manifestData.teeth) {
+    return pulpGroup;
+  }
+
+  Object.entries(manifestData.teeth).forEach(([fdiStr, toothData]) => {
+    const fdi = parseInt(fdiStr, 10);
+    const lm = toothData.landmarks;
+    if (!lm) return;
+
+    const isUpper = fdi < 30;
+    const cervical = lm['cervical-line'] || toothData.frame?.origin;
+    const apex = lm['apex'];
+    if (!cervical) return;
+
+    const cervicalVec = new THREE.Vector3(...cervical);
+
+    // Collect all apical foramina for multi-rooted or single-rooted teeth
+    const foramina = Object.entries(lm)
+      .filter(([k]) => k.startsWith('apical-foramen'))
+      .map(([, pt]) => new THREE.Vector3(...pt));
+
+    if (foramina.length === 0 && apex) {
+      foramina.push(new THREE.Vector3(...apex));
     }
+
+    // Collect pulp horns in the crown
+    const horns = Object.entries(lm)
+      .filter(([k]) => k.startsWith('pulp-horn'))
+      .map(([, pt]) => new THREE.Vector3(...pt));
+
+    consthornCenter = horns.length > 0
+      ? horns.reduce((acc, v) => acc.add(v.clone()), new THREE.Vector3()).divideScalar(horns.length)
+      : cervicalVec.clone().add(new THREE.Vector3(0, isUpper ? -0.35 : 0.35, 0));
+
+    // Create 3D Root Canal tubes from each apical foramen through cervical line to pulp chamber
+    foramina.forEach((foramenVec) => {
+      const midRoot = foramenVec.clone().lerp(cervicalVec, 0.52);
+      const curve = new THREE.CatmullRomCurve3([
+        foramenVec,
+        midRoot,
+        cervicalVec,
+        consthornCenter
+      ]);
+
+      const tubeGeo = new THREE.TubeGeometry(curve, 16, 0.055, 8, false);
+      const tubeMesh = new THREE.Mesh(tubeGeo);
+      tubeMesh.name = `dental-nerve-canal-${fdi}`;
+      tubeMesh.userData.tissueType = 'pulp';
+      tubeMesh.userData.fdi = fdi;
+      tubeMesh.userData.isUpperArch = isUpper;
+      tubeMesh.frustumCulled = false;
+      pulpGroup.add(tubeMesh);
+    });
+
+    // Create Pulp Chamber & Pulp Horn extensions inside the crown
+    horns.forEach((hornVec) => {
+      const hornCurve = new THREE.CatmullRomCurve3([cervicalVec, consthornCenter, hornVec]);
+      const hornGeo = new THREE.TubeGeometry(hornCurve, 8, 0.048, 8, false);
+      const hornMesh = new THREE.Mesh(hornGeo);
+      hornMesh.name = `dental-pulp-horn-${fdi}`;
+      hornMesh.userData.tissueType = 'pulp';
+      hornMesh.userData.fdi = fdi;
+      hornMesh.userData.isUpperArch = isUpper;
+      hornMesh.frustumCulled = false;
+      pulpGroup.add(hornMesh);
+    });
   });
 
-  if (meshes.length === 0) return;
+  return pulpGroup;
+}
 
-  const totalBox = new THREE.Box3().setFromObject(rootObj);
-  const totalSize = totalBox.getSize(new THREE.Vector3());
-  const totalHeight = Math.max(totalSize.y, 0.001);
+/**
+ * Classifies all 7 anatomical sub-layers of an individual tooth (teeth/tooth-XX.glb)
+ * and records exact sub-layer tags so Separate (Explode) has zero overlap.
+ */
+export function classifySingleToothMeshes(rootObj, fdi) {
+  rootObj.traverse(c => {
+    if (!c.isMesh) return;
+    c.frustumCulled = false;
+    c.userData.fdi = fdi;
+    c.userData.isUpperArch = (Number(fdi) < 30);
 
-  const stats = meshes.map(m => {
-    const b = new THREE.Box3().setFromObject(m);
-    const s = b.getSize(new THREE.Vector3());
-    return {
-      mesh: m,
-      tag: getMeshTag(m),
-      vol: s.x * s.y * s.z,
-      heightRatio: s.y / totalHeight
-    };
-  }).sort((a, b) => a.vol - b.vol);
+    const tag = getMeshTag(c);
 
-  stats.forEach((st, idx) => {
-    if (/pulp|nerve|canal|chamber|inner/.test(st.tag)) {
-      st.mesh.userData.tissueType = 'pulp';
-    } else if (/dentin|cementum|root/.test(st.tag)) {
-      st.mesh.userData.tissueType = 'dentin';
-    } else if (/enamel|crown|shell|outer/.test(st.tag)) {
-      st.mesh.userData.tissueType = 'enamel';
-    } else if (stats.length >= 3) {
-      if (idx === 0) {
-        st.mesh.userData.tissueType = 'pulp';
-      } else if (st.heightRatio < 0.68) {
-        st.mesh.userData.tissueType = 'enamel';
-      } else {
-        st.mesh.userData.tissueType = 'dentin';
-      }
-    } else if (stats.length === 2) {
-      st.mesh.userData.tissueType = (idx === 0) ? 'pulp' : 'enamel';
+    if (/pulp|canal/.test(tag)) {
+      c.userData.tissueType = 'pulp';
+      c.userData.subLayer = /chamber/.test(tag) ? 'pulp-chamber' : 'root-canal';
+    } else if (/enamel/.test(tag)) {
+      c.userData.tissueType = 'enamel';
+      c.userData.subLayer = 'enamel';
+    } else if (/pdl/.test(tag)) {
+      c.userData.tissueType = 'dentin';
+      c.userData.subLayer = 'pdl';
+    } else if (/cementum/.test(tag)) {
+      c.userData.tissueType = 'dentin';
+      c.userData.subLayer = 'cementum';
+    } else if (/radicular/.test(tag)) {
+      c.userData.tissueType = 'dentin';
+      c.userData.subLayer = 'dentin-radicular';
     } else {
-      st.mesh.userData.tissueType = 'enamel';
+      c.userData.tissueType = 'dentin';
+      c.userData.subLayer = 'dentin-coronal';
     }
   });
 }
