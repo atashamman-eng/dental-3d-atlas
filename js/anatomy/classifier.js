@@ -95,19 +95,18 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
     return 'enamel';
   }
 
-  // Strictly Upper Jaw Bone (Maxilla & Maxillary Alveolar Process ONLY — exclude sinuses/skull)
+  // Strictly Upper Jaw Bone (Maxilla & Maxillary Alveolar Process ONLY)
   if (/maxilla[-_](right|left)|maxillary[-_]alveolar[-_]process/.test(tag)) {
     mesh.userData.isUpperArch = true;
     return 'maxilla';
   }
 
-  // Maxillary sinuses belong to the full cranial/skull context so they don't clutter pure Maxilla bone
   if (/sinus/.test(tag)) {
     mesh.userData.isUpperArch = true;
     return 'skull';
   }
 
-  // Strictly Lower Jaw Bone (Mandible body, alveolar process & condyles)
+  // Strictly Lower Jaw Bone (Mandible)
   if (/mandible|mandibular/.test(tag)) {
     mesh.userData.isUpperArch = false;
     return 'mandible';
@@ -142,7 +141,6 @@ export function buildProceduralDentalNerves(manifestData) {
 
     const cervicalVec = new THREE.Vector3(...cervical);
 
-    // Collect all apical foramina for multi-rooted or single-rooted teeth
     const foramina = Object.entries(lm)
       .filter(([k]) => k.startsWith('apical-foramen'))
       .map(([, pt]) => new THREE.Vector3(...pt));
@@ -151,23 +149,21 @@ export function buildProceduralDentalNerves(manifestData) {
       foramina.push(new THREE.Vector3(...apex));
     }
 
-    // Collect pulp horns in the crown
     const horns = Object.entries(lm)
       .filter(([k]) => k.startsWith('pulp-horn'))
       .map(([, pt]) => new THREE.Vector3(...pt));
 
-    consthornCenter = horns.length > 0
+    const hornCenter = horns.length > 0
       ? horns.reduce((acc, v) => acc.add(v.clone()), new THREE.Vector3()).divideScalar(horns.length)
       : cervicalVec.clone().add(new THREE.Vector3(0, isUpper ? -0.35 : 0.35, 0));
 
-    // Create 3D Root Canal tubes from each apical foramen through cervical line to pulp chamber
     foramina.forEach((foramenVec) => {
       const midRoot = foramenVec.clone().lerp(cervicalVec, 0.52);
       const curve = new THREE.CatmullRomCurve3([
         foramenVec,
         midRoot,
         cervicalVec,
-        consthornCenter
+        hornCenter
       ]);
 
       const tubeGeo = new THREE.TubeGeometry(curve, 16, 0.055, 8, false);
@@ -180,9 +176,8 @@ export function buildProceduralDentalNerves(manifestData) {
       pulpGroup.add(tubeMesh);
     });
 
-    // Create Pulp Chamber & Pulp Horn extensions inside the crown
     horns.forEach((hornVec) => {
-      const hornCurve = new THREE.CatmullRomCurve3([cervicalVec, consthornCenter, hornVec]);
+      const hornCurve = new THREE.CatmullRomCurve3([cervicalVec, hornCenter, hornVec]);
       const hornGeo = new THREE.TubeGeometry(hornCurve, 8, 0.048, 8, false);
       const hornMesh = new THREE.Mesh(hornGeo);
       hornMesh.name = `dental-pulp-horn-${fdi}`;
@@ -198,8 +193,7 @@ export function buildProceduralDentalNerves(manifestData) {
 }
 
 /**
- * Classifies all 7 anatomical sub-layers of an individual tooth (teeth/tooth-XX.glb)
- * and records exact sub-layer tags so Separate (Explode) has zero overlap.
+ * Classifies all 7 anatomical sub-layers of an individual tooth
  */
 export function classifySingleToothMeshes(rootObj, fdi) {
   rootObj.traverse(c => {
