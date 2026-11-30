@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Anatomical Layer Separation (Explode View) — Zero-Overlap 7-Layer Vectors
+   Anatomical Layer Separation (Explode View) — Clean 3-Tier Division (Enamel, Dentin, Nerve)
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -35,7 +35,6 @@ export function prepareExplodeOrigins(rootObj) {
     const mBox = new THREE.Box3().setFromObject(c);
     const mCenter = mBox.getCenter(new THREE.Vector3());
     const tType = c.userData.tissueType || 'maxilla';
-    const subLayer = c.userData.subLayer;
     const isUpper = c.userData.isUpperArch !== undefined
       ? c.userData.isUpperArch
       : (mCenter.y >= midY);
@@ -44,38 +43,31 @@ export function prepareExplodeOrigins(rootObj) {
     const worldDelta = new THREE.Vector3(0, 0, 0);
 
     if (APP_STATE.currentViewMode === 'tooth') {
-      // Precise 7-Layer Radial Separation for Single Tooth Internals
-      if (tType === 'enamel' || subLayer === 'enamel') {
-        worldDelta.set(-spanX * 1.35, spanY * 0.5, spanZ * 0.2);
-      } else if (subLayer === 'dentin-coronal') {
-        worldDelta.set(0, spanY * 0.35, spanZ * 0.4);
-      } else if (subLayer === 'dentin-radicular') {
-        worldDelta.set(0, -spanY * 0.35, -spanZ * 0.2);
-      } else if (subLayer === 'cementum') {
-        worldDelta.set(spanX * 0.9, -spanY * 0.45, -spanZ * 0.4);
-      } else if (subLayer === 'pdl') {
-        worldDelta.set(spanX * 1.3, 0, spanZ * 0.5);
-      } else if (tType === 'pulp' || subLayer === 'pulp-chamber' || subLayer === 'root-canal') {
-        worldDelta.set(spanX * 1.5, 0, spanZ * 0.6);
+      // Clean 3-Tier Single Tooth Separation: Enamel (Left), Dentin/Root (Center/Fixed), Pulp/Nerve (Right)
+      if (tType === 'enamel') {
+        worldDelta.set(-spanX * 1.2, spanY * 0.3, 0);
+      } else if (tType === 'pulp') {
+        worldDelta.set(spanX * 1.2, 0, spanZ * 0.4);
       } else {
+        // Dentin core stays anchored in the middle
         worldDelta.set(0, 0, 0);
       }
     } else {
-      // Jaw Mode: Clear separation tiers
+      // Jaw Mode
       if (tType === 'nerve_upper' || tType === 'nerve_lower' || tType === 'pulp') {
         worldDelta.set(0, dirY * spanY * 0.04, 0);
       } else if (tType === 'vessel_upper' || tType === 'vessel_lower') {
         worldDelta.set(0, dirY * spanY * 0.08, -spanZ * 0.14);
       } else if (tType === 'enamel') {
-        worldDelta.set(0, dirY * spanY * 0.32, spanZ * 0.55);
+        worldDelta.set(0, dirY * spanY * 0.3, spanZ * 0.5);
       } else if (tType === 'gums') {
-        worldDelta.set(0, dirY * spanY * 0.48, spanZ * 0.92);
+        worldDelta.set(0, dirY * spanY * 0.45, spanZ * 0.9);
       } else if (tType === 'maxilla') {
-        worldDelta.set(0, spanY * 0.68, -spanZ * 0.62);
+        worldDelta.set(0, spanY * 0.7, -spanZ * 0.6);
       } else if (tType === 'mandible') {
-        worldDelta.set(0, -spanY * 0.68, -spanZ * 0.62);
+        worldDelta.set(0, -spanY * 0.7, -spanZ * 0.6);
       } else if (tType === 'skull') {
-        worldDelta.set(0, spanY * 0.92, -spanZ * 1.02);
+        worldDelta.set(0, spanY * 0.95, -spanZ * 1.05);
       }
     }
 
