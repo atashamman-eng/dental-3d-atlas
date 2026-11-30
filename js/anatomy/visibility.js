@@ -6,18 +6,18 @@ import { APP_STATE } from '../data/config.js';
 import { ANATOMICAL_TISSUES } from '../data/tissues.js';
 import { createAnatomicalMaterial } from './materials.js';
 
-/**
- * Filters mesh visibility flags (userData.jawVisible) based on active jaw mode:
- * 'full'  = Both Upper & Lower Jaws
- * 'upper' = Strictly Upper Jaw (Maxilla, Upper Gums, Upper Teeth 11-28, Upper Nerves & Vessels)
- * 'lower' = Strictly Lower Jaw (Mandible, Lower Gums, Lower Teeth 31-48, Lower Nerves & Vessels)
- */
 export function applyJawRegionFilter(rootObj, mode) {
   if (!rootObj) return;
 
   rootObj.traverse(child => {
     if (!child.isMesh) {
       child.visible = true;
+      return;
+    }
+
+    if (child.userData.excludedSleeve) {
+      child.visible = false;
+      child.userData.jawVisible = false;
       return;
     }
 
@@ -49,10 +49,6 @@ export function applyJawRegionFilter(rootObj, mode) {
   });
 }
 
-/**
- * Applies physical materials, Legend layer checkboxes, X-Ray mode,
- * and active clipping planes to all meshes in the current 3D scene root.
- */
 export function applyMaterialsAndVisibility(onAfterUpdate) {
   const rootObj = APP_STATE.currentRoot;
   if (!rootObj) return;
@@ -63,12 +59,15 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
       return;
     }
 
+    if (child.userData.excludedSleeve) {
+      child.visible = false;
+      return;
+    }
+
     const tType = child.userData.tissueType || 'maxilla';
     const cfg = ANATOMICAL_TISSUES[tType] || ANATOMICAL_TISSUES.maxilla;
     const allowedByJawMode = child.userData.jawVisible !== false;
 
-    // Dental Pulp Nerves (Red): visible in single-tooth view, or in Jaw view when
-    // Pulp is checked AND (X-Ray mode is ON, or Jaw Nerves are ON, or Section/Explode is active)
     let isTissueVisible = Boolean(cfg && cfg.visible);
     if (tType === 'pulp' && APP_STATE.currentViewMode !== 'tooth') {
       const showInternalNerves = APP_STATE.isGhostMode
@@ -83,10 +82,10 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
     child.visible = Boolean(allowedByJawMode && isTissueVisible);
     if (!child.visible) return;
 
-    const hasUV = Boolean(
+    const hasVertexColors = Boolean(
       child.geometry &&
       child.geometry.attributes &&
-      child.geometry.attributes.uv
+      child.geometry.attributes.color
     );
 
     const isSelectedHighlight = Boolean(
@@ -99,8 +98,7 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
       tType,
       cfg,
       isSelectedHighlight,
-      hasUV,
-      child.userData.subLayer
+      hasVertexColors
     );
   });
 
