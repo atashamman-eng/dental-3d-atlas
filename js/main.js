@@ -8,7 +8,7 @@ import { ANATOMICAL_TISSUES } from './data/tissues.js';
 import { scene, renderer, clearCurrentModel } from './core/scene.js';
 import { camera, controls, fitCameraToObject, initResizeHandler } from './core/camera.js';
 import { setLoaderStatus, fetchManifest, loadSingleGLB } from './core/loader.js';
-import { classifyJawMesh, classifySingleToothMeshes } from './anatomy/classifier.js';
+import { classifyJawMesh, classifySingleToothMeshes, buildProceduralDentalNerves } from './anatomy/classifier.js';
 import { applyJawRegionFilter, applyMaterialsAndVisibility } from './anatomy/visibility.js';
 import {
   updateClippingPlanePosition,
@@ -49,7 +49,6 @@ import {
   buildTeethQuadrantGrids
 } from './ui/panels.js';
 
-// Initialize Telegram Mini-App viewport if running inside Telegram
 if (window.Telegram && window.Telegram.WebApp) {
   window.Telegram.WebApp.ready();
   window.Telegram.WebApp.expand();
@@ -57,9 +56,6 @@ if (window.Telegram && window.Telegram.WebApp) {
 
 const viewTitleEl = document.getElementById('view-title');
 
-/**
- * Updates the active visual state of the 4 bottom navigation buttons
- */
 function updateBottomNavActiveState(activeId) {
   ['btn-full', 'btn-upper', 'btn-lower', 'btn-teeth'].forEach(id => {
     const btn = document.getElementById(id);
@@ -70,7 +66,7 @@ function updateBottomNavActiveState(activeId) {
 }
 
 /**
- * Loads and caches the primary Jaw & Neurovascular 3D bundle (core.glb + neurovascular.glb)
+ * Loads and caches the primary Jaw bundle (core.glb + neurovascular.glb + procedural dental nerves)
  */
 async function ensureJawBundleLoaded() {
   if (APP_STATE.cachedJawGroup) {
@@ -78,7 +74,7 @@ async function ensureJawBundleLoaded() {
   }
 
   setLoaderStatus('⏳ Loading 3D Jaws, Gingiva & Teeth (core.glb)...', true);
-  await fetchManifest();
+  const manifestData = await fetchManifest();
 
   const coreScene = await loadSingleGLB('core.glb');
   coreScene.updateMatrixWorld(true);
@@ -99,7 +95,15 @@ async function ensureJawBundleLoaded() {
   jawGroup.name = 'DentalJawRootGroup';
   jawGroup.add(coreScene);
 
-  // Load Alveolar Nerves, Arteries & Veins (neurovascular.glb)
+  // Build 3D Red Dental Nerves (Root Canals & Pulp Chambers) for all 32 teeth
+  try {
+    const proceduralNerves = buildProceduralDentalNerves(manifestData);
+    jawGroup.add(proceduralNerves);
+  } catch (nerveErr) {
+    console.warn('Procedural dental nerves could not be generated:', nerveErr);
+  }
+
+  // Load Alveolar Nerves & Vessels (neurovascular.glb)
   try {
     setLoaderStatus('⏳ Loading Alveolar Nerves & Vessels (neurovascular.glb)...', true);
     const neuroScene = await loadSingleGLB('neurovascular.glb');
@@ -120,9 +124,6 @@ async function ensureJawBundleLoaded() {
   return jawGroup;
 }
 
-/**
- * Switches between 'full' (Full Jaw), 'upper' (Maxilla), and 'lower' (Mandible)
- */
 export async function switchJawView(mode = 'full') {
   try {
     closeAllDrawers();
@@ -136,7 +137,7 @@ export async function switchJawView(mode = 'full') {
     updateBottomNavActiveState(navMap[mode] || 'btn-full');
 
     const titleMap = {
-      full: '💀 Full Jaw & Nerves',
+      full: '💀 Full Jaw, Gums & Teeth',
       upper: '⬆️ Upper Jaw (Maxilla)',
       lower: '⬇️ Lower Jaw (Mandible)'
     };
@@ -164,9 +165,6 @@ export async function switchJawView(mode = 'full') {
   }
 }
 
-/**
- * Loads and displays the high-detail 3D internal anatomy of a single tooth (FDI 11–48)
- */
 export async function inspectSingleTooth(fdi) {
   const code = Number(fdi);
   if (!code) return;
@@ -182,7 +180,7 @@ export async function inspectSingleTooth(fdi) {
     updateFdiLabelsProjection();
 
     if (viewTitleEl) {
-      viewTitleEl.textContent = `🦷 Tooth ${code} (3D Internals)`;
+      viewTitleEl.textContent = `🦷 Tooth ${code} (7-Layer Internals)`;
     }
 
     let toothGroup = APP_STATE.cachedTeeth[code];
@@ -203,9 +201,7 @@ export async function inspectSingleTooth(fdi) {
     APP_STATE.currentRoot = toothGroup;
     scene.add(toothGroup);
 
-    // Ensure Enamel, Dentin & Pulp are visible when inspecting a single tooth
     ANATOMICAL_TISSUES.enamel.visible = true;
-    ANATOMICAL_TISSUES.dentin.visible = true;
     ANATOMICAL_TISSUES.pulp.visible = true;
     syncLegendUI();
 
@@ -228,10 +224,10 @@ export async function inspectSingleTooth(fdi) {
 }
 
 /**
- * Loads and toggles Masticatory Jaw Muscles (context.glb) with skull bones filtered out
+ * Loads and toggles Full Skull & Cranial Bones (context.glb)
  */
-async function toggleJawMuscles() {
-  const btn = document.getElementById('btn-muscles');
+async function toggleFullSkullContext() {
+  const btn = document.getElementById('btn-skull');
 
   try {
     if (APP_STATE.currentViewMode === 'tooth') {
@@ -241,7 +237,7 @@ async function toggleJawMuscles() {
     const jawGroup = await ensureJawBundleLoaded();
 
     if (!APP_STATE.areMusclesLoaded) {
-      setLoaderStatus('⏳ Loading Masticatory Jaw Muscles (context.glb)...', true);
+      setLoaderStatus('⏳ Loading Full Skull & Cranial Context (context.glb)...', true);
       const contextScene = await loadSingleGLB('context.glb');
       contextScene.updateMatrixWorld(true);
 
@@ -255,16 +251,16 @@ async function toggleJawMuscles() {
       APP_STATE.areMusclesLoaded = true;
       jawGroup.add(contextScene);
 
-      ANATOMICAL_TISSUES.muscle.visible = true;
+      ANATOMICAL_TISSUES.skull.visible = true;
       if (btn) btn.classList.add('active');
 
       applyJawRegionFilter(jawGroup, APP_STATE.currentViewMode);
       prepareExplodeOrigins(jawGroup);
       setLoaderStatus('', false);
     } else {
-      ANATOMICAL_TISSUES.muscle.visible = !ANATOMICAL_TISSUES.muscle.visible;
+      ANATOMICAL_TISSUES.skull.visible = !ANATOMICAL_TISSUES.skull.visible;
       if (btn) {
-        btn.classList.toggle('active', ANATOMICAL_TISSUES.muscle.visible);
+        btn.classList.toggle('active', ANATOMICAL_TISSUES.skull.visible);
       }
     }
 
@@ -272,15 +268,12 @@ async function toggleJawMuscles() {
     applyMaterialsAndVisibility(updateFdiLabelsProjection);
     applyExplodeTransform(updateFdiLabelsProjection);
   } catch (err) {
-    console.error('Error loading jaw muscles:', err);
-    setLoaderStatus(`❌ Could not load Jaw Muscles: ${err.message || err}`, true);
+    console.error('Error loading full skull:', err);
+    setLoaderStatus(`❌ Could not load Skull: ${err.message || err}`, true);
     setTimeout(() => setLoaderStatus('', false), 2500);
   }
 }
 
-/**
- * Resets Sectioning, Layer Separation, X-Ray mode, and re-frames the active 3D model
- */
 function resetCurrentView() {
   closeAllDrawers();
   resetSectionTool();
@@ -300,26 +293,20 @@ function resetCurrentView() {
   }
 }
 
-/**
- * Binds all UI buttons, drawers, and sliders to their corresponding module actions
- */
 function bindUIEvents() {
-  // Top Bar Controls
   document.getElementById('legend-toggle')?.addEventListener('click', toggleLegendDrawer);
   document.getElementById('ghost-toggle')?.addEventListener('click', toggleGhostMode);
   document.getElementById('fdi-toggle')?.addEventListener('click', () => {
     toggleFdiLabels(() => switchJawView('full'));
   });
 
-  // Secondary Tool Strip
   document.getElementById('btn-section')?.addEventListener('click', () => {
     toggleSectionPanel(updateFdiLabelsProjection);
   });
   document.getElementById('btn-explode')?.addEventListener('click', toggleExplodePanel);
-  document.getElementById('btn-muscles')?.addEventListener('click', toggleJawMuscles);
+  document.getElementById('btn-muscles')?.addEventListener('click', toggleFullSkullContext);
   document.getElementById('btn-reset')?.addEventListener('click', resetCurrentView);
 
-  // Cross-Section Axis & Slider Controls
   ['x', 'y', 'z'].forEach(axis => {
     document.getElementById(`ax-${axis}`)?.addEventListener('click', () => {
       setSectionAxis(axis, updateFdiLabelsProjection);
@@ -330,12 +317,10 @@ function bindUIEvents() {
     updateSectionSlider(e.target.value, updateFdiLabelsProjection);
   });
 
-  // Layer Separation (Explode) Slider
   document.getElementById('explode-slider')?.addEventListener('input', (e) => {
     updateExplodeSlider(e.target.value, updateFdiLabelsProjection);
   });
 
-  // Legend Drawer & Dissection Depth Presets
   document.getElementById('btn-show-all')?.addEventListener('click', showAllLayers);
   document.querySelectorAll('.dissect-btn').forEach(btn => {
     btn.addEventListener('click', () => {
@@ -344,21 +329,16 @@ function bindUIEvents() {
     });
   });
 
-  // FDI Teeth Selector Drawer
   document.getElementById('btn-close-teeth')?.addEventListener('click', () => {
     toggleTeethDrawer(false);
   });
 
-  // Primary Bottom Navigation
   document.getElementById('btn-full')?.addEventListener('click', () => switchJawView('full'));
   document.getElementById('btn-upper')?.addEventListener('click', () => switchJawView('upper'));
   document.getElementById('btn-lower')?.addEventListener('click', () => switchJawView('lower'));
   document.getElementById('btn-teeth')?.addEventListener('click', () => toggleTeethDrawer());
 }
 
-/**
- * Main WebGL Render Loop
- */
 function animate() {
   requestAnimationFrame(animate);
   controls.update();
@@ -366,9 +346,6 @@ function animate() {
   renderer.render(scene, camera);
 }
 
-/**
- * Bootstraps the 3D Dental Anatomy Application
- */
 function initApp() {
   buildLegendList();
   buildTeethQuadrantGrids(inspectSingleTooth);
