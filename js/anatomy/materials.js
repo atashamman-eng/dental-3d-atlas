@@ -58,10 +58,10 @@ function createGingivaStippleNormalMap() {
 const gingivaNormalMap = createGingivaStippleNormalMap();
 
 const SUBLAYER_COLORS = {
-  'dentin-coronal': '#EAD7B7',
-  'dentin-radicular': '#DEC397',
-  'cementum': '#CBB082',
-  'pdl': '#E5989B'
+  'dentin-coronal': '#F3E5AB',
+  'dentin-radicular': '#E4C385',
+  'cementum': '#D4B074',
+  'pdl': '#D9828B'
 };
 
 export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV, subLayer) {
@@ -70,23 +70,23 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
   let mat;
 
   if (tType === 'gums') {
+    // Natural Pink Vascularized Gingiva
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(baseColorHex),
-      roughness: 0.25,
+      color: new THREE.Color('#FF85A1'),
+      roughness: 0.28,
       metalness: 0.01,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.14,
-      sheen: 0.65,
-      sheenRoughness: 0.28,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.15,
+      sheen: 0.6,
       sheenColor: new THREE.Color('#ffb3c6'),
-      envMapIntensity: 1.25,
+      envMapIntensity: 1.2,
       side: THREE.DoubleSide,
       clippingPlanes: activePlanes,
       clipShadows: true
     });
     if (hasUV) {
       mat.normalMap = gingivaNormalMap;
-      mat.normalScale = new THREE.Vector2(0.15, 0.15);
+      mat.normalScale = new THREE.Vector2(0.14, 0.14);
     }
   } else if (tType === 'enamel') {
     mat = new THREE.MeshPhysicalMaterial({
@@ -142,7 +142,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       clipShadows: true
     });
   } else {
-    // Pure White for Jaw Bones & Skull
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#FFFFFF'),
       roughness: 0.46,
