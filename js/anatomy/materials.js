@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Physically-Based Anatomical Materials: Pink Gums, White Bone, Yellow/Red Nerves
+   Physically-Based Anatomical Materials: Natural Pink Gums, Pure White Bone
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -57,27 +57,19 @@ function createGingivaStippleNormalMap() {
 
 const gingivaNormalMap = createGingivaStippleNormalMap();
 
-const SUBLAYER_COLORS = {
-  'dentin-coronal': '#F3E5AB',
-  'dentin-radicular': '#E4C385',
-  'cementum': '#D4B074',
-  'pdl': '#D9828B'
-};
-
-export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV, subLayer) {
+export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV) {
   const activePlanes = APP_STATE.isSectionActive ? [clippingPlane] : [];
-  const baseColorHex = (subLayer && SUBLAYER_COLORS[subLayer]) ? SUBLAYER_COLORS[subLayer] : (cfg ? cfg.color : '#FFFFFF');
   let mat;
 
   if (tType === 'gums') {
-    // Natural Pink Vascularized Gingiva
+    // Natural Healthy Pink Gingiva
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color('#FF85A1'),
-      roughness: 0.28,
+      color: new THREE.Color('#FF758F'),
+      roughness: 0.3,
       metalness: 0.01,
-      clearcoat: 0.75,
+      clearcoat: 0.7,
       clearcoatRoughness: 0.15,
-      sheen: 0.6,
+      sheen: 0.5,
       sheenColor: new THREE.Color('#ffb3c6'),
       envMapIntensity: 1.2,
       side: THREE.DoubleSide,
@@ -90,7 +82,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
     }
   } else if (tType === 'enamel') {
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(baseColorHex),
+      color: new THREE.Color(cfg ? cfg.color : '#FAF8F0'),
       roughness: 0.14,
       metalness: 0.02,
       clearcoat: 0.92,
@@ -105,6 +97,15 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       mat.emissive.setHex(0x1f6feb);
       mat.emissiveIntensity = 0.45;
     }
+  } else if (tType === 'dentin') {
+    mat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color('#EAD7B7'),
+      roughness: 0.35,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+      clippingPlanes: activePlanes,
+      clipShadows: true
+    });
   } else if (tType === 'pulp') {
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#FF1744'),
@@ -119,7 +120,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
     });
   } else if (tType === 'nerve_upper' || tType === 'nerve_lower') {
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(baseColorHex),
+      color: new THREE.Color(cfg ? cfg.color : '#FFD600'),
       emissive: new THREE.Color('#FFA000'),
       emissiveIntensity: APP_STATE.isGhostMode ? 0.45 : 0.22,
       roughness: 0.24,
@@ -131,8 +132,8 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
     });
   } else if (tType === 'vessel_upper' || tType === 'vessel_lower') {
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(baseColorHex),
-      emissive: new THREE.Color(baseColorHex),
+      color: new THREE.Color(cfg ? cfg.color : '#E91E63'),
+      emissive: new THREE.Color(cfg ? cfg.color : '#E91E63'),
       emissiveIntensity: APP_STATE.isGhostMode ? 0.38 : 0.15,
       roughness: 0.26,
       metalness: 0.05,
@@ -142,6 +143,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       clipShadows: true
     });
   } else {
+    // Pure White for Bones & Skull
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#FFFFFF'),
       roughness: 0.46,
