@@ -7,9 +7,6 @@ import { APP_STATE } from '../data/config.js';
 
 export const clippingPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1000);
 
-/**
- * Procedural gingival stippling micro-texture for realistic pink gums
- */
 function createGingivaStippleNormalMap() {
   const size = 256;
   const canvas = document.createElement('canvas');
@@ -60,7 +57,6 @@ function createGingivaStippleNormalMap() {
 
 const gingivaNormalMap = createGingivaStippleNormalMap();
 
-// Distinct colors for single-tooth internal sub-layers during Separate (Explode)
 const SUBLAYER_COLORS = {
   'dentin-coronal': '#EAD7B7',
   'dentin-radicular': '#DEC397',
@@ -68,16 +64,12 @@ const SUBLAYER_COLORS = {
   'pdl': '#E5989B'
 };
 
-/**
- * Creates a physical material tailored to each anatomical tissue category
- */
 export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV, subLayer) {
   const activePlanes = APP_STATE.isSectionActive ? [clippingPlane] : [];
-  const baseColorHex = (subLayer && SUBLAYER_COLORS[subLayer]) ? SUBLAYER_COLORS[subLayer] : cfg.color;
+  const baseColorHex = (subLayer && SUBLAYER_COLORS[subLayer]) ? SUBLAYER_COLORS[subLayer] : (cfg ? cfg.color : '#FFFFFF');
   let mat;
 
   if (tType === 'gums') {
-    // Pink Vascularized Gingiva
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(baseColorHex),
       roughness: 0.25,
@@ -97,7 +89,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       mat.normalScale = new THREE.Vector2(0.15, 0.15);
     }
   } else if (tType === 'enamel') {
-    // Pearlescent White Tooth Enamel
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(baseColorHex),
       roughness: 0.14,
@@ -115,7 +106,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       mat.emissiveIntensity = 0.45;
     }
   } else if (tType === 'pulp') {
-    // Crimson Red Dental Nerves & Pulp Canals
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color('#FF1744'),
       emissive: new THREE.Color('#D50000'),
@@ -128,7 +118,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       clipShadows: true
     });
   } else if (tType === 'nerve_upper' || tType === 'nerve_lower') {
-    // Bright Yellow Jaw Nerves
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(baseColorHex),
       emissive: new THREE.Color('#FFA000'),
@@ -141,7 +130,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       clipShadows: true
     });
   } else if (tType === 'vessel_upper' || tType === 'vessel_lower') {
-    // Blood Vessels (Upper & Lower Jaws)
     mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color(baseColorHex),
       emissive: new THREE.Color(baseColorHex),
@@ -154,9 +142,9 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
       clipShadows: true
     });
   } else {
-    // White Jaw Bones (Maxilla, Mandible, Full Skull) & Root Dentin
+    // Pure White for Jaw Bones & Skull
     mat = new THREE.MeshPhysicalMaterial({
-      color: new THREE.Color(baseColorHex),
+      color: new THREE.Color('#FFFFFF'),
       roughness: 0.46,
       metalness: 0.01,
       clearcoat: 0.15,
@@ -172,10 +160,8 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasUV,
     }
   }
 
-  // X-Ray Mode: Make outer tissues (Gums, Enamel, Dentin, Bones) 15% translucent glass
-  // while keeping Nerves (Yellow), Dental Nerves (Red) & Vessels 100% solid and glowing
   if (APP_STATE.isGhostMode) {
-    if (cfg.isInternal) {
+    if (cfg && cfg.isInternal) {
       mat.transparent = false;
       mat.opacity = 1.0;
       mat.depthWrite = true;
