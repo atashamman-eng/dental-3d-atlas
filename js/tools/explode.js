@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Anatomical Layer Separation (Explode View) with Centered Neurovascular Core
+   Anatomical Layer Separation (Explode View) — Zero-Overlap Multi-Axis Vectors
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -7,8 +7,9 @@ import { APP_STATE } from '../data/config.js';
 import { updateCameraDistanceForExplode } from '../core/camera.js';
 
 /**
- * Computes and caches each mesh's original local position and its
- * world-to-local explosion vector so layers separate cleanly without drifting.
+ * Precomputes opposing 3D separation vectors so Teeth, Dentin, Gums,
+ * Jaw Bones (Maxilla/Mandible), Skull, and Nerves completely separate
+ * without any root-in-bone intersection.
  */
 export function prepareExplodeOrigins(rootObj) {
   if (!rootObj) return;
@@ -22,14 +23,14 @@ export function prepareExplodeOrigins(rootObj) {
   });
   if (rootBox.isEmpty()) return;
 
-  const rootCenter = rootBox.getCenter(new THREE.Vector3());
   const rootSize = rootBox.getSize(new THREE.Vector3());
   const spanX = Math.max(rootSize.x, 0.001);
   const spanY = Math.max(rootSize.y, 0.001);
   const spanZ = Math.max(rootSize.z, 0.001);
+  const midY = APP_STATE.occlusalPlaneY;
 
   rootObj.traverse(c => {
-    if (!c.isMesh || c.userData.excludedSkull) return;
+    if (!c.isMesh) return;
     c.frustumCulled = false;
 
     if (!c.userData.origLocalPos) {
@@ -39,40 +40,50 @@ export function prepareExplodeOrigins(rootObj) {
     const mBox = new THREE.Box3().setFromObject(c);
     const mCenter = mBox.getCenter(new THREE.Vector3());
     const tType = c.userData.tissueType || 'maxilla';
-    const isUpper = mCenter.y >= APP_STATE.occlusalPlaneY;
+    const subLayer = c.userData.subLayer;
+    const isUpper = c.userData.isUpperArch !== undefined
+      ? c.userData.isUpperArch
+      : (mCenter.y >= midY);
+    const dirY = isUpper ? 1 : -1;
 
     const worldDelta = new THREE.Vector3(0, 0, 0);
 
     if (APP_STATE.currentViewMode === 'tooth') {
-      // Single Tooth 3-Part Dissection: Enamel left-up, Dentin centered, Pulp right-forward
-      if (tType === 'enamel') {
-        worldDelta.set(-spanX * 0.65, spanY * 0.28, 0);
-      } else if (tType === 'pulp') {
-        worldDelta.set(spanX * 0.65, -spanY * 0.08, spanZ * 0.25);
+      // Single Tooth Mode: 7-layer sub-layer separation (Enamel Left, Dentin Center, Pulp Right)
+      if (tType === 'enamel' || subLayer === 'enamel') {
+        worldDelta.set(-spanX * 1.25, spanY * 0.45, 0);
+      } else if (tType === 'pulp' || subLayer === 'pulp-chamber' || subLayer === 'root-canal') {
+        worldDelta.set(spanX * 1.25, 0, spanZ * 0.45);
+      } else if (subLayer === 'cementum') {
+        worldDelta.set(0, -spanY * 0.55, -spanZ * 0.35);
+      } else if (subLayer === 'pdl') {
+        worldDelta.set(0, 0, spanZ * 0.65);
       } else {
+        // Dentin core anchored at center
         worldDelta.set(0, 0, 0);
       }
     } else {
-      // Full / Upper / Lower Jaw Separation: Nerves & Vessels stay anchored at center
-      if (tType === 'nerve' || tType === 'artery' || tType === 'vein' || tType === 'pulp') {
-        worldDelta.set(0, 0, 0);
-      } else if (tType === 'maxilla') {
-        worldDelta.set(0, spanY * 0.26, -spanZ * 0.08);
-      } else if (tType === 'mandible') {
-        worldDelta.set(0, -spanY * 0.26, -spanZ * 0.08);
+      // Jaw Mode: Opposing tiers so tooth roots pull 100% out of alveolar bone sockets
+      if (tType === 'nerve_upper' || tType === 'nerve_lower' || tType === 'pulp') {
+        worldDelta.set(0, dirY * spanY * 0.04, 0);
+      } else if (tType === 'vessel_upper' || tType === 'vessel_lower') {
+        worldDelta.set(0, dirY * spanY * 0.08, -spanZ * 0.14);
+      } else if (tType === 'enamel') {
+        worldDelta.set(0, dirY * spanY * 0.30, spanZ * 0.52);
       } else if (tType === 'gums') {
-        worldDelta.set(0, (isUpper ? 1 : -1) * spanY * 0.16, spanZ * 0.18);
-      } else if (tType === 'enamel' || tType === 'dentin') {
-        worldDelta.set(0, (isUpper ? 1 : -1) * spanY * 0.07, spanZ * 0.06);
-      } else if (tType === 'muscle') {
-        const sideSign = mCenter.x >= rootCenter.x ? 1 : -1;
-        worldDelta.set(sideSign * spanX * 0.16, 0, -spanZ * 0.1);
+        worldDelta.set(0, dirY * spanY * 0.45, spanZ * 0.88);
+      } else if (tType === 'maxilla') {
+        worldDelta.set(0, spanY * 0.65, -spanZ * 0.58);
+      } else if (tType === 'mandible') {
+        worldDelta.set(0, -spanY * 0.65, -spanZ * 0.58);
+      } else if (tType === 'skull') {
+        worldDelta.set(0, spanY * 0.90, -spanZ * 0.98);
       }
     }
 
-    // Convert world displacement vector into the mesh parent's local coordinate space
     const parentQuat = new THREE.Quaternion();
     const parentScale = new THREE.Vector3(1, 1, 1);
+
     if (c.parent) {
       c.parent.getWorldQuaternion(parentQuat).invert();
       c.parent.getWorldScale(parentScale);
@@ -92,9 +103,9 @@ export function prepareExplodeOrigins(rootObj) {
 }
 
 /**
- * Applies the current explode percentage (0 - 100%) to all meshes in the active model
+ * Applies the current explodeFactor (0 - 100%) to all meshes and adjusts camera framing
  */
-export function applyExplodeTransform(onUpdate) {
+export function applyExplodeTransform(onAfterUpdate) {
   const rootObj = APP_STATE.currentRoot;
   if (!rootObj) return;
 
@@ -110,25 +121,25 @@ export function applyExplodeTransform(onUpdate) {
 
   updateCameraDistanceForExplode();
 
-  if (typeof onUpdate === 'function') {
-    onUpdate();
+  if (typeof onAfterUpdate === 'function') {
+    onAfterUpdate();
   }
 }
 
 /**
- * Handles explode slider input updates
+ * Handles range slider input changes (0 - 100%)
  */
-export function updateExplodeSlider(val, onUpdate) {
+export function updateExplodeSlider(val, onAfterUpdate) {
   APP_STATE.explodeFactor = parseFloat(val) || 0;
   const valEl = document.getElementById('explode-val');
   if (valEl) {
     valEl.textContent = `${Math.round(APP_STATE.explodeFactor)}%`;
   }
-  applyExplodeTransform(onUpdate);
+  applyExplodeTransform(onAfterUpdate);
 }
 
 /**
- * Toggles the layer separation slider panel open/closed
+ * Toggles the Layer Separation slider panel open/closed
  */
 export function toggleExplodePanel() {
   const sectionPanel = document.getElementById('section-panel');
@@ -147,7 +158,7 @@ export function toggleExplodePanel() {
 /**
  * Resets layer separation back to 0%
  */
-export function resetExplodeTool(onUpdate) {
+export function resetExplodeTool(onAfterUpdate) {
   APP_STATE.explodeFactor = 0;
 
   const slider = document.getElementById('explode-slider');
@@ -160,5 +171,5 @@ export function resetExplodeTool(onUpdate) {
   if (panel) panel.classList.remove('open');
   if (btn) btn.classList.remove('active');
 
-  applyExplodeTransform(onUpdate);
+  applyExplodeTransform(onAfterUpdate);
 }
