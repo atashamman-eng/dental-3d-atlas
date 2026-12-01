@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Jaw Region Visibility Filter (Full / Upper / Lower) & Material Applicator
+   Jaw Region Visibility Filter & Internal Pulp Occlusion Guard
    ========================================================================== */
 
 import { APP_STATE } from '../data/config.js';
@@ -69,14 +69,17 @@ export function applyMaterialsAndVisibility(onAfterUpdate) {
     const allowedByJawMode = child.userData.jawVisible !== false;
 
     let isTissueVisible = Boolean(cfg && cfg.visible);
-    if (tType === 'pulp' && APP_STATE.currentViewMode !== 'tooth') {
-      const showInternalNerves = APP_STATE.isGhostMode
-        || ANATOMICAL_TISSUES.nerve_upper.visible
-        || ANATOMICAL_TISSUES.nerve_lower.visible
+
+    // When a tooth or jaw is completely opaque and closed (X-Ray OFF, Section OFF, Separate 0%),
+    // keep internal red pulp occluded inside the tooth so it never pokes through the outer surface.
+    if (tType === 'pulp') {
+      const showInternalPulp = APP_STATE.isGhostMode
         || APP_STATE.isSectionActive
-        || (APP_STATE.explodeFactor > 2)
-        || !ANATOMICAL_TISSUES.enamel.visible;
-      isTissueVisible = Boolean(ANATOMICAL_TISSUES.pulp.visible && showInternalNerves);
+        || (APP_STATE.explodeFactor > 1)
+        || !ANATOMICAL_TISSUES.enamel.visible
+        || (APP_STATE.currentViewMode !== 'tooth' && (ANATOMICAL_TISSUES.nerve_upper.visible || ANATOMICAL_TISSUES.nerve_lower.visible));
+
+      isTissueVisible = Boolean(ANATOMICAL_TISSUES.pulp.visible && showInternalPulp);
     }
 
     child.visible = Boolean(allowedByJawMode && isTissueVisible);
