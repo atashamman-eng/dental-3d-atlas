@@ -8,17 +8,32 @@
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Modular Stylesheets -->
-  <link rel="stylesheet" href="./css/base.css" />
-  <link rel="stylesheet" href="./css/hud.css" />
-  <link rel="stylesheet" href="./css/drawers.css" />
+  <!-- Modular Stylesheets (Cache-Busted) -->
+  <link rel="stylesheet" href="./css/base.css?v=6" />
+  <link rel="stylesheet" href="./css/hud.css?v=6" />
+  <link rel="stylesheet" href="./css/drawers.css?v=6" />
 
-  <!-- Three.js ES Module Import Map -->
+  <!-- Three.js & Local ES Modules Cache-Busted Import Map -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "./js/main.js": "./js/main.js?v=6",
+        "./js/data/config.js": "./js/data/config.js?v=6",
+        "./js/data/tissues.js": "./js/data/tissues.js?v=6",
+        "./js/data/teeth-db.js": "./js/data/teeth-db.js?v=6",
+        "./js/core/scene.js": "./js/core/scene.js?v=6",
+        "./js/core/camera.js": "./js/core/camera.js?v=6",
+        "./js/core/loader.js": "./js/core/loader.js?v=6",
+        "./js/anatomy/classifier.js": "./js/anatomy/classifier.js?v=6",
+        "./js/anatomy/materials.js": "./js/anatomy/materials.js?v=6",
+        "./js/anatomy/visibility.js": "./js/anatomy/visibility.js?v=6",
+        "./js/tools/section.js": "./js/tools/section.js?v=6",
+        "./js/tools/explode.js": "./js/tools/explode.js?v=6",
+        "./js/tools/fdi-labels.js": "./js/tools/fdi-labels.js?v=6",
+        "./js/tools/picker.js": "./js/tools/picker.js?v=6",
+        "./js/ui/panels.js": "./js/ui/panels.js?v=6"
       }
     }
   </script>
@@ -133,7 +148,7 @@
       eruda.init();
     }
 
-    function reportFatalError(title, detail) {
+    window.reportFatalError = function (title, detail) {
       var el = document.getElementById('loader');
       if (el) {
         el.classList.remove('hidden');
@@ -143,21 +158,26 @@
         el.innerHTML = '❌ <b>' + title + '</b><br><small>' + detail + '</small>';
       }
       console.error(title, detail);
-    }
+    };
 
     window.addEventListener('error', function (e) {
-      reportFatalError('JS Runtime Error', (e.message || 'Unknown error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || ''));
+      window.reportFatalError(
+        'JS Runtime Error',
+        (e.message || 'Unknown error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || '')
+      );
     });
 
     window.addEventListener('unhandledrejection', function (e) {
-      var reason = e.reason ? (e.reason.stack || e.reason.message || String(e.reason)) : 'Unknown promise rejection';
-      reportFatalError('Promise / Module Error', reason);
+      var reason = e.reason
+        ? (e.reason.stack || e.reason.message || String(e.reason))
+        : 'Unknown promise rejection';
+      window.reportFatalError('Promise / Module Error', reason);
     });
   </script>
 
-  <!-- Dynamic ES Module Loader with Full Syntax/Import Error Catching -->
+  <!-- Dynamic ES Module Loader with Cache-Busted Entry Point -->
   <script type="module">
-    import('./js/main.js').catch(err => {
+    import('./js/main.js?v=6').catch(err => {
       const msg = (err && (err.stack || err.message)) ? (err.stack || err.message) : String(err);
       if (window.reportFatalError) {
         window.reportFatalError('Module Load Failed', msg);
