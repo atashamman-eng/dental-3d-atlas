@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Three.js Scene, High-FPS Mobile WebGLRenderer & Studio Lighting Setup
+   Three.js Scene, Adaptive Quality WebGLRenderer & Studio Lighting Setup
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -18,8 +18,7 @@ export const renderer = new THREE.WebGLRenderer({
 });
 
 renderer.setSize(window.innerWidth, window.innerHeight);
-// Cap pixel ratio at 1.2 to prevent mobile GPU fragment overdraw lag on 900k-triangle X-Ray views
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.15));
 renderer.localClippingEnabled = true;
 renderer.shadowMap.enabled = false;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -28,6 +27,23 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 if (canvasContainer) {
   canvasContainer.appendChild(renderer.domElement);
+}
+
+/**
+ * Dynamically switches renderer pixel ratio:
+ * - High quality (up to 2.5x Retina) for Single Tooth inspection
+ * - Optimized quality (1.15x) for 900k-triangle Full/Upper/Lower Jaw views
+ */
+export function setRendererQuality(isHighQuality) {
+  const nativeRatio = window.devicePixelRatio || 1;
+  const targetRatio = isHighQuality
+    ? Math.min(nativeRatio, 2.5)
+    : Math.min(nativeRatio, 1.15);
+
+  if (renderer.getPixelRatio() !== targetRatio) {
+    renderer.setPixelRatio(targetRatio);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  }
 }
 
 // Clinical 3-Point Lighting Rig
@@ -50,9 +66,6 @@ const rimLight = new THREE.DirectionalLight(0xffffff, 0.55);
 rimLight.position.set(0, -12, -15);
 scene.add(rimLight);
 
-/**
- * Removes current active 3D root group from the scene before view switch
- */
 export function clearCurrentModel() {
   if (APP_STATE.currentRoot) {
     scene.remove(APP_STATE.currentRoot);
