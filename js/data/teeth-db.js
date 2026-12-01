@@ -9,17 +9,23 @@ export const QUADRANT_TEETH = {
   q4: [41, 42, 43, 44, 45, 46, 47, 48]
 };
 
-// Export aliases to guarantee compatibility across all UI & label modules
 export const FDI_QUADRANTS = QUADRANT_TEETH;
 export const TEETH_QUADRANTS = QUADRANT_TEETH;
+export const QUADRANTS = QUADRANT_TEETH;
 
-export const ALL_FDI_TEETH = [
+export const ALL_FDI_LIST = [
   11, 12, 13, 14, 15, 16, 17, 18,
   21, 22, 23, 24, 25, 26, 27, 28,
   31, 32, 33, 34, 35, 36, 37, 38,
   41, 42, 43, 44, 45, 46, 47, 48
 ];
-export const ALL_FDI_CODES = ALL_FDI_TEETH;
+
+export const ALL_FDI_TEETH = ALL_FDI_LIST;
+export const ALL_FDI_CODES = ALL_FDI_LIST;
+export const FDI_LIST = ALL_FDI_LIST;
+
+export const UPPER_FDI_LIST = [11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27, 28];
+export const LOWER_FDI_LIST = [31, 32, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48];
 
 export const TEETH_DB = {
   // Quadrant 1: Maxillary Right (11 - 18)
@@ -64,6 +70,7 @@ export const TEETH_DB = {
 };
 
 export const FDI_TEETH_DB = TEETH_DB;
+export const TOOTH_DB = TEETH_DB;
 
 export function getToothClinicalData(fdi) {
   const code = Number(fdi);
@@ -77,3 +84,5 @@ export function getToothClinicalData(fdi) {
 }
 
 export const getToothInfo = getToothClinicalData;
+export const getToothMeta = getToothClinicalData;
+export const getToothData = getToothClinicalData;
