@@ -1,39 +1,39 @@
 /* ==========================================================================
-   Anatomical Tissue Definitions, Realistic Colors & Dissection Presets
+   Anatomical Tissue Definitions, Scientific Histology Colors & Presets
    ========================================================================== */
 
 export const ANATOMICAL_TISSUES = {
   gums: {
     name: 'Gingiva (Gums / لثه‌ها)',
-    desc: 'Healthy vascularized gum mucosa (Pink • Default ON)',
-    color: '#FF6B9D',
+    desc: 'Healthy vascularized coral-pink mucosa (Default ON)',
+    color: '#F47B96',
     visible: true,
     isInternal: false
   },
   enamel: {
-    name: 'Teeth (Crowns & Roots / دندان‌ها)',
-    desc: 'Dental enamel crowns & root dentin structure (Default ON)',
+    name: 'Teeth (Enamel & Root Dentin / دندان‌ها)',
+    desc: 'Pearly white enamel crowns (#FAF8F0) & warm yellowish-ivory roots (#E6CF9E)',
     color: '#FAF8F0',
     visible: true,
     isInternal: false
   },
   maxilla: {
-    name: 'Upper Jaw Bone (Maxilla Only / فک بالا)',
-    desc: 'Strictly maxillary alveolar bone (White)',
-    color: '#FFFFFF',
+    name: 'Upper Jaw Bone (Maxilla / استخوان فک بالا)',
+    desc: 'Cortical maxillary alveolar bone (Scientific Bone Buff #EAE3D2)',
+    color: '#EAE3D2',
     visible: false,
     isInternal: false
   },
   mandible: {
-    name: 'Lower Jaw Bone (Mandible / فک پایین)',
-    desc: 'Mandibular body, ramus & lower alveolar sockets (White)',
-    color: '#FFFFFF',
+    name: 'Lower Jaw Bone (Mandible / استخوان فک پایین)',
+    desc: 'Cortical mandibular bone & alveolar sockets (#EAE3D2)',
+    color: '#EAE3D2',
     visible: false,
     isInternal: false
   },
   nerve_upper: {
     name: 'Upper Jaw Nerves (اعصاب فک بالا)',
-    desc: 'Superior alveolar & maxillary nerve branches (Yellow)',
+    desc: 'Superior alveolar & maxillary nerve plexus (Yellow)',
     color: '#FFD600',
     visible: false,
     isInternal: true
@@ -46,8 +46,8 @@ export const ANATOMICAL_TISSUES = {
     isInternal: true
   },
   pulp: {
-    name: 'Dental Nerves & Pulp (اعصاب دندان‌ها)',
-    desc: 'Internal tooth pulp chambers & root canal nerves (Red)',
+    name: 'Dental Pulp & Canals (پالپ و عصب دندان‌ها)',
+    desc: 'Internal pulp chambers & root canal nerves (Crimson Red)',
     color: '#FF1744',
     visible: true,
     isInternal: true
@@ -67,18 +67,17 @@ export const ANATOMICAL_TISSUES = {
     isInternal: true
   },
   skull: {
-    name: 'Full Skull & Cranial Bones (کل جمجمه)',
-    desc: 'Complete cranium, nasal, zygomatic & masticatory context',
-    color: '#EAECEF',
+    name: 'Full Skull & Cranial Bones (استخوان جمجمه)',
+    desc: 'Complete cranium, zygomatic & nasal bone context (#E4DDD0)',
+    color: '#E4DDD0',
     visible: false,
     isInternal: false
   }
 };
 
-// Aliases for internal or legacy references
 Object.defineProperties(ANATOMICAL_TISSUES, {
   dentin: {
-    get() { return { name: 'Dentin', visible: ANATOMICAL_TISSUES.enamel.visible, color: '#EAD7B7' }; },
+    get() { return { name: 'Dentin & Cementum', visible: ANATOMICAL_TISSUES.enamel.visible, color: '#E6CF9E' }; },
     enumerable: false
   },
   nerve: {
