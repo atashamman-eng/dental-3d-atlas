@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { APP_STATE } from './data/config.js';
 import { ANATOMICAL_TISSUES } from './data/tissues.js';
-import { scene, renderer, clearCurrentModel } from './core/scene.js';
+import { scene, renderer, clearCurrentModel, setRendererQuality } from './core/scene.js';
 import { camera, controls, fitCameraToObject, initResizeHandler } from './core/camera.js';
 import { setLoaderStatus, fetchManifest, loadSingleGLB } from './core/loader.js';
 import { classifyJawMesh, classifySingleToothMeshes, buildProceduralDentalNerves } from './anatomy/classifier.js';
@@ -65,9 +65,6 @@ function updateBottomNavActiveState(activeId) {
   });
 }
 
-/**
- * Loads and caches the primary Jaw bundle (core.glb + neurovascular.glb + procedural dental nerves)
- */
 async function ensureJawBundleLoaded() {
   if (APP_STATE.cachedJawGroup) {
     return APP_STATE.cachedJawGroup;
@@ -95,7 +92,6 @@ async function ensureJawBundleLoaded() {
   jawGroup.name = 'DentalJawRootGroup';
   jawGroup.add(coreScene);
 
-  // Build 3D Red Dental Nerves (Root Canals & Pulp Chambers) for all 32 teeth
   try {
     const proceduralNerves = buildProceduralDentalNerves(manifestData);
     jawGroup.add(proceduralNerves);
@@ -103,7 +99,6 @@ async function ensureJawBundleLoaded() {
     console.warn('Procedural dental nerves could not be generated:', nerveErr);
   }
 
-  // Load Alveolar Nerves & Vessels (neurovascular.glb)
   try {
     setLoaderStatus('⏳ Loading Alveolar Nerves & Vessels (neurovascular.glb)...', true);
     const neuroScene = await loadSingleGLB('neurovascular.glb');
@@ -127,6 +122,7 @@ async function ensureJawBundleLoaded() {
 export async function switchJawView(mode = 'full') {
   try {
     closeAllDrawers();
+    setRendererQuality(false); // Optimized FPS mode for Full/Upper/Lower Jaw
     APP_STATE.currentViewMode = mode;
     APP_STATE.activeFdiTooth = null;
     APP_STATE.selectedJawFdi = null;
@@ -171,6 +167,7 @@ export async function inspectSingleTooth(fdi) {
 
   try {
     closeAllDrawers();
+    setRendererQuality(true); // Maximum Retina quality for Single Tooth view
     APP_STATE.currentViewMode = 'tooth';
     APP_STATE.activeFdiTooth = code;
     APP_STATE.selectedJawFdi = code;
@@ -180,7 +177,7 @@ export async function inspectSingleTooth(fdi) {
     updateFdiLabelsProjection();
 
     if (viewTitleEl) {
-      viewTitleEl.textContent = `🦷 Tooth ${code} (7-Layer Internals)`;
+      viewTitleEl.textContent = `🦷 Tooth ${code} (3-Layer Internals)`;
     }
 
     let toothGroup = APP_STATE.cachedTeeth[code];
@@ -223,11 +220,8 @@ export async function inspectSingleTooth(fdi) {
   }
 }
 
-/**
- * Loads and toggles Full Skull & Cranial Bones (context.glb)
- */
 async function toggleFullSkullContext() {
-  const btn = document.getElementById('btn-skull');
+  const btn = document.getElementById('btn-muscles');
 
   try {
     if (APP_STATE.currentViewMode === 'tooth') {
