@@ -1,96 +1,97 @@
 /* ==========================================================================
-   FDI 32-Tooth Clinical Endodontic Database (All 4 Quadrants Ordered 1 -> 8)
+   3D Raycaster Picker & Clinical Metadata Banner Tool
    ========================================================================== */
 
-export const QUADRANT_TEETH = {
-  q1: [11, 12, 13, 14, 15, 16, 17, 18],
-  q2: [21, 22, 23, 24, 25, 26, 27, 28],
-  q3: [31, 32, 33, 34, 35, 36, 37, 38],
-  q4: [41, 42, 43, 44, 45, 46, 47, 48]
-};
+import * as THREE from 'three';
+import { APP_STATE } from '../data/config.js';
+import { camera, scene } from '../core/scene.js';
+import { TOOTH_CLINICAL_DB, getToothClinicalData } from '../data/teeth-db.js';
 
-export const FDI_QUADRANTS = QUADRANT_TEETH;
-export const TEETH_QUADRANTS = QUADRANT_TEETH;
-export const QUADRANTS = QUADRANT_TEETH;
-export const QUADRANT_LISTS = QUADRANT_TEETH;
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
 
-export const ALL_FDI_LIST = [
-  11, 12, 13, 14, 15, 16, 17, 18,
-  21, 22, 23, 24, 25, 26, 27, 28,
-  31, 32, 33, 34, 35, 36, 37, 38,
-  41, 42, 43, 44, 45, 46, 47, 48
-];
+let infoCardEl = null;
+let infoTitleEl = null;
+let infoMetaEl = null;
+let infoActionBtn = null;
+let currentPickedFdi = null;
 
-export const ALL_FDI_TEETH = ALL_FDI_LIST;
-export const ALL_FDI_CODES = ALL_FDI_LIST;
-export const FDI_LIST = ALL_FDI_LIST;
-export const FDI_NUMBERS = ALL_FDI_LIST;
+export function initRaycasterPicker(onInspectToothCallback) {
+  infoCardEl = document.getElementById('info-card');
+  infoTitleEl = document.getElementById('info-title');
+  infoMetaEl = document.getElementById('info-meta');
+  infoActionBtn = document.getElementById('info-action-btn');
 
-export const UPPER_FDI_LIST = [11, 12, 13, 14, 15, 16, 17, 18, 21, 22, 23, 24, 25, 26, 27, 28];
-export const LOWER_FDI_LIST = [31, 32, 33, 34, 35, 36, 37, 38, 41, 42, 43, 44, 45, 46, 47, 48];
+  if (infoActionBtn) {
+    infoActionBtn.addEventListener('click', () => {
+      if (currentPickedFdi && typeof onInspectToothCallback === 'function') {
+        onInspectToothCallback(currentPickedFdi);
+      }
+    });
+  }
 
-export const TOOTH_CLINICAL_DB = {
-  // Quadrant 1: Maxillary Right (11 - 18)
-  11: { name: 'Maxillary Right Central Incisor', roots: '1 Root', canals: '1 Canal', length: '23.5 mm', avgLength: '23.5 mm', len: '23.5 mm' },
-  12: { name: 'Maxillary Right Lateral Incisor', roots: '1 Root', canals: '1 Canal', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  13: { name: 'Maxillary Right Canine', roots: '1 Root', canals: '1 Canal', length: '26.5 mm', avgLength: '26.5 mm', len: '26.5 mm' },
-  14: { name: 'Maxillary Right 1st Premolar', roots: '2 Roots (Buccal/Palatal)', canals: '2 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  15: { name: 'Maxillary Right 2nd Premolar', roots: '1 Root', canals: '1–2 Canals', length: '21.5 mm', avgLength: '21.5 mm', len: '21.5 mm' },
-  16: { name: 'Maxillary Right 1st Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals (MB2)', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  17: { name: 'Maxillary Right 2nd Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals', length: '20.0 mm', avgLength: '20.0 mm', len: '20.0 mm' },
-  18: { name: 'Maxillary Right 3rd Molar', roots: '1–3 Roots (Fused)', canals: '1–4 Canals', length: '17.5 mm', avgLength: '17.5 mm', len: '17.5 mm' },
+  window.addEventListener('pointerdown', (event) => {
+    // Ignore clicks on HUD overlays or buttons
+    if (event.target.closest('.top-bar, .tool-strip, .slider-panel, .drawer, nav, button')) {
+      return;
+    }
 
-  // Quadrant 2: Maxillary Left (21 - 28)
-  21: { name: 'Maxillary Left Central Incisor', roots: '1 Root', canals: '1 Canal', length: '23.5 mm', avgLength: '23.5 mm', len: '23.5 mm' },
-  22: { name: 'Maxillary Left Lateral Incisor', roots: '1 Root', canals: '1 Canal', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  23: { name: 'Maxillary Left Canine', roots: '1 Root', canals: '1 Canal', length: '26.5 mm', avgLength: '26.5 mm', len: '26.5 mm' },
-  24: { name: 'Maxillary Left 1st Premolar', roots: '2 Roots (Buccal/Palatal)', canals: '2 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  25: { name: 'Maxillary Left 2nd Premolar', roots: '1 Root', canals: '1–2 Canals', length: '21.5 mm', avgLength: '21.5 mm', len: '21.5 mm' },
-  26: { name: 'Maxillary Left 1st Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals (MB2)', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  27: { name: 'Maxillary Left 2nd Molar', roots: '3 Roots (MB/DB/P)', canals: '3–4 Canals', length: '20.0 mm', avgLength: '20.0 mm', len: '20.0 mm' },
-  28: { name: 'Maxillary Left 3rd Molar', roots: '1–3 Roots (Fused)', canals: '1–4 Canals', length: '17.5 mm', avgLength: '17.5 mm', len: '17.5 mm' },
+    mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+    mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
 
-  // Quadrant 3: Mandibular Left (31 - 38)
-  31: { name: 'Mandibular Left Central Incisor', roots: '1 Root', canals: '1–2 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  32: { name: 'Mandibular Left Lateral Incisor', roots: '1 Root', canals: '1–2 Canals', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  33: { name: 'Mandibular Left Canine', roots: '1 Root', canals: '1 Canal', length: '25.5 mm', avgLength: '25.5 mm', len: '25.5 mm' },
-  34: { name: 'Mandibular Left 1st Premolar', roots: '1 Root', canals: '1–2 Canals', length: '21.5 mm', avgLength: '21.5 mm', len: '21.5 mm' },
-  35: { name: 'Mandibular Left 2nd Premolar', roots: '1 Root', canals: '1 Canal', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  36: { name: 'Mandibular Left 1st Molar', roots: '2 Roots (Mesial/Distal)', canals: '3–4 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  37: { name: 'Mandibular Left 2nd Molar', roots: '2 Roots (Mesial/Distal)', canals: '3 Canals', length: '20.0 mm', avgLength: '20.0 mm', len: '20.0 mm' },
-  38: { name: 'Mandibular Left 3rd Molar', roots: '1–2 Roots', canals: '1–3 Canals', length: '18.0 mm', avgLength: '18.0 mm', len: '18.0 mm' },
+    raycaster.setFromCamera(mouse, camera);
+    const rootObj = APP_STATE.currentRoot;
+    if (!rootObj) return;
 
-  // Quadrant 4: Mandibular Right (41 - 48)
-  41: { name: 'Mandibular Right Central Incisor', roots: '1 Root', canals: '1–2 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  42: { name: 'Mandibular Right Lateral Incisor', roots: '1 Root', canals: '1–2 Canals', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  43: { name: 'Mandibular Right Canine', roots: '1 Root', canals: '1 Canal', length: '25.5 mm', avgLength: '25.5 mm', len: '25.5 mm' },
-  44: { name: 'Mandibular Right 1st Premolar', roots: '1 Root', canals: '1–2 Canals', length: '21.5 mm', avgLength: '21.5 mm', len: '21.5 mm' },
-  45: { name: 'Mandibular Right 2nd Premolar', roots: '1 Root', canals: '1 Canal', length: '22.0 mm', avgLength: '22.0 mm', len: '22.0 mm' },
-  46: { name: 'Mandibular Right 1st Molar', roots: '2 Roots (Mesial/Distal)', canals: '3–4 Canals', length: '21.0 mm', avgLength: '21.0 mm', len: '21.0 mm' },
-  47: { name: 'Mandibular Right 2nd Molar', roots: '2 Roots (Mesial/Distal)', canals: '3 Canals', length: '20.0 mm', avgLength: '20.0 mm', len: '20.0 mm' },
-  48: { name: 'Mandibular Right 3rd Molar', roots: '1–2 Roots', canals: '1–3 Canals', length: '18.0 mm', avgLength: '18.0 mm', len: '18.0 mm' }
-};
+    const intersects = raycaster.intersectObject(rootObj, true);
+    if (intersects.length > 0) {
+      let targetMesh = null;
+      for (let i = 0; i < intersects.length; i++) {
+        if (intersects[i].object.isMesh && intersects[i].object.visible) {
+          targetMesh = intersects[i].object;
+          break;
+        }
+      }
 
-export const TEETH_DB = TOOTH_CLINICAL_DB;
-export const TEETH_CLINICAL_DB = TOOTH_CLINICAL_DB;
-export const FDI_TEETH_DB = TOOTH_CLINICAL_DB;
-export const TOOTH_DB = TOOTH_CLINICAL_DB;
-export const CLINICAL_TOOTH_DB = TOOTH_CLINICAL_DB;
-
-export function getToothClinicalData(fdi) {
-  const code = Number(fdi);
-  return TOOTH_CLINICAL_DB[code] || {
-    name: `Tooth ${code}`,
-    roots: 'Standard Root Anatomy',
-    canals: 'Standard Canal System',
-    length: '21.0 mm',
-    avgLength: '21.0 mm',
-    len: '21.0 mm'
-  };
+      if (targetMesh && targetMesh.userData) {
+        const fdi = targetMesh.userData.fdi;
+        if (fdi) {
+          currentPickedFdi = fdi;
+          APP_STATE.selectedJawFdi = fdi;
+          showClinicalToothBanner(fdi, false);
+          if (APP_STATE.currentViewMode !== 'tooth') {
+            // Trigger redraw to highlight selected tooth in jaw view
+            import('../anatomy/visibility.js').then(m => m.applyMaterialsAndVisibility());
+          }
+        }
+      }
+    }
+  });
 }
 
-export const getToothInfo = getToothClinicalData;
-export const getToothMeta = getToothClinicalData;
-export const getToothData = getToothClinicalData;
+export function showClinicalToothBanner(fdi, isInternalView = false) {
+  if (!infoCardEl || !infoTitleEl || !infoMetaEl) return;
+  const code = Number(fdi);
+  currentPickedFdi = code;
 
-export default TOOTH_CLINICAL_DB;
+  const data = getToothClinicalData(code);
+  const archName = code < 30 ? 'Maxillary' : 'Mandibular';
+  const sideName = (code % 10 <= 4) ? 'Right' : 'Left';
+
+  infoTitleEl.textContent = `Tooth ${code} • ${archName} ${sideName}`;
+  infoMetaEl.textContent = `${data.roots || '1 Root'} • ${data.canals || '1 Canal'} • Length: ${data.length || '21.0 mm'}`;
+
+  if (infoActionBtn) {
+    infoActionBtn.style.display = isInternalView ? 'none' : 'inline-flex';
+    infoActionBtn.textContent = isInternalView ? 'Viewing Internals' : '🔍 3D Internals';
+  }
+
+  infoCardEl.classList.add('visible');
+}
+
+export function hideClinicalToothBanner() {
+  if (infoCardEl) {
+    infoCardEl.classList.remove('visible');
+  }
+  currentPickedFdi = null;
+}
