@@ -4,8 +4,10 @@
 
 import * as THREE from 'three';
 import { APP_STATE } from '../data/config.js';
-import { camera, scene } from '../core/scene.js';
+import { camera } from '../core/camera.js';
 import { TOOTH_CLINICAL_DB, getToothClinicalData } from '../data/teeth-db.js';
+import { applyMaterialsAndVisibility } from '../anatomy/visibility.js';
+import { updateFdiLabelsProjection } from './fdi-labels.js';
 
 const raycaster = new THREE.Raycaster();
 const mouse = new THREE.Vector2();
@@ -31,8 +33,7 @@ export function initRaycasterPicker(onInspectToothCallback) {
   }
 
   window.addEventListener('pointerdown', (event) => {
-    // Ignore clicks on HUD overlays or buttons
-    if (event.target.closest('.top-bar, .tool-strip, .slider-panel, .drawer, nav, button')) {
+    if (event.target.closest('.top-bar, .tool-strip, .slider-panel, .drawer, nav, button, .info-card, .fdi-pin')) {
       return;
     }
 
@@ -55,13 +56,12 @@ export function initRaycasterPicker(onInspectToothCallback) {
 
       if (targetMesh && targetMesh.userData) {
         const fdi = targetMesh.userData.fdi;
-        if (fdi) {
+        if (fdi && TOOTH_CLINICAL_DB[fdi]) {
           currentPickedFdi = fdi;
           APP_STATE.selectedJawFdi = fdi;
-          showClinicalToothBanner(fdi, false);
+          showClinicalToothBanner(fdi, APP_STATE.currentViewMode === 'tooth');
           if (APP_STATE.currentViewMode !== 'tooth') {
-            // Trigger redraw to highlight selected tooth in jaw view
-            import('../anatomy/visibility.js').then(m => m.applyMaterialsAndVisibility());
+            applyMaterialsAndVisibility(updateFdiLabelsProjection);
           }
         }
       }
@@ -75,15 +75,11 @@ export function showClinicalToothBanner(fdi, isInternalView = false) {
   currentPickedFdi = code;
 
   const data = getToothClinicalData(code);
-  const archName = code < 30 ? 'Maxillary' : 'Mandibular';
-  const sideName = (code % 10 <= 4) ? 'Right' : 'Left';
-
-  infoTitleEl.textContent = `Tooth ${code} • ${archName} ${sideName}`;
-  infoMetaEl.textContent = `${data.roots || '1 Root'} • ${data.canals || '1 Canal'} • Length: ${data.length || '21.0 mm'}`;
+  infoTitleEl.textContent = `Tooth ${code} • ${data.name}`;
+  infoMetaEl.textContent = `${data.roots || '1 Root'} • ${data.canals || '1 Canal'} • Avg Length: ${data.length || '21.0 mm'}`;
 
   if (infoActionBtn) {
     infoActionBtn.style.display = isInternalView ? 'none' : 'inline-flex';
-    infoActionBtn.textContent = isInternalView ? 'Viewing Internals' : '🔍 3D Internals';
   }
 
   infoCardEl.classList.add('visible');
