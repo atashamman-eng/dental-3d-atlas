@@ -27,7 +27,7 @@
 
   <!-- Top Status & Quick Toggles Bar -->
   <header class="top-bar">
-    <div id="view-title" class="status-badge">💀 Full Jaw & Nerves</div>
+    <div id="view-title" class="status-badge">💀 Full Jaw, Gums & Teeth</div>
     <div class="top-actions">
       <button id="legend-toggle" class="action-btn" type="button">📋 Legend</button>
       <button id="ghost-toggle" class="action-btn" type="button">🩸 X-Ray</button>
@@ -55,7 +55,7 @@
     <div class="tool-group">
       <button id="btn-section" class="tool-pill" type="button">✂️ Section</button>
       <button id="btn-explode" class="tool-pill" type="button">💥 Separate</button>
-      <button id="btn-muscles" class="tool-pill" type="button">💪 Jaw Muscles</button>
+      <button id="btn-muscles" class="tool-pill" type="button">💀 Full Skull</button>
     </div>
     <div class="tool-group">
       <button id="btn-reset" class="tool-pill" type="button">🔄 Reset</button>
@@ -93,10 +93,10 @@
     </div>
     <div class="quad-title">Dissection Depth Presets</div>
     <div class="dissect-bar">
-      <button class="dissect-btn active" data-dissect="0" type="button">1. Full Jaw</button>
-      <button class="dissect-btn" data-dissect="1" type="button">2. No Gums</button>
-      <button class="dissect-btn" data-dissect="2" type="button">3. Roots & Nerves</button>
-      <button class="dissect-btn" data-dissect="3" type="button">4. Pulp & Nerves</button>
+      <button class="dissect-btn active" data-dissect="0" type="button">1. Gums & Teeth</button>
+      <button class="dissect-btn" data-dissect="1" type="button">2. Jaw Bones</button>
+      <button class="dissect-btn" data-dissect="2" type="button">3. Nerves (X-Ray)</button>
+      <button class="dissect-btn" data-dissect="3" type="button">4. Full Skull</button>
     </div>
     <div class="quad-title">Realistic Anatomical Tissues (Toggle Visibility)</div>
     <div id="legend-list" class="legend-list"></div>
@@ -108,13 +108,13 @@
       <span class="drawer-title">🦷 Select Individual Tooth (FDI 11–48)</span>
       <button id="btn-close-teeth" class="small-btn" type="button">✕ Close</button>
     </div>
-    <div class="quad-title">Upper Right — Maxilla (Q1: 18–11)</div>
+    <div class="quad-title">Upper Right — Maxilla (Q1: 11–18)</div>
     <div class="quad-grid" id="q1-grid"></div>
     <div class="quad-title">Upper Left — Maxilla (Q2: 21–28)</div>
     <div class="quad-grid" id="q2-grid"></div>
     <div class="quad-title">Lower Left — Mandible (Q3: 31–38)</div>
     <div class="quad-grid" id="q3-grid"></div>
-    <div class="quad-title">Lower Right — Mandible (Q4: 48–41)</div>
+    <div class="quad-title">Lower Right — Mandible (Q4: 41–48)</div>
     <div class="quad-grid" id="q4-grid"></div>
   </aside>
 
@@ -126,7 +126,43 @@
     <button id="btn-teeth" class="nav-btn" type="button">🦷 Teeth</button>
   </nav>
 
-  <!-- Main Application Entry Point -->
-  <script type="module" src="./js/main.js"></script>
+  <!-- Mobile Debug Console (Eruda) & Global Error Reporter -->
+  <script src="https://cdn.jsdelivr.net/npm/eruda"></script>
+  <script>
+    if (window.eruda) {
+      eruda.init();
+    }
+
+    function reportFatalError(title, detail) {
+      var el = document.getElementById('loader');
+      if (el) {
+        el.classList.remove('hidden');
+        el.style.display = 'block';
+        el.style.maxWidth = '92vw';
+        el.style.wordBreak = 'break-word';
+        el.innerHTML = '❌ <b>' + title + '</b><br><small>' + detail + '</small>';
+      }
+      console.error(title, detail);
+    }
+
+    window.addEventListener('error', function (e) {
+      reportFatalError('JS Runtime Error', (e.message || 'Unknown error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || ''));
+    });
+
+    window.addEventListener('unhandledrejection', function (e) {
+      var reason = e.reason ? (e.reason.stack || e.reason.message || String(e.reason)) : 'Unknown promise rejection';
+      reportFatalError('Promise / Module Error', reason);
+    });
+  </script>
+
+  <!-- Dynamic ES Module Loader with Full Syntax/Import Error Catching -->
+  <script type="module">
+    import('./js/main.js').catch(err => {
+      const msg = (err && (err.stack || err.message)) ? (err.stack || err.message) : String(err);
+      if (window.reportFatalError) {
+        window.reportFatalError('Module Load Failed', msg);
+      }
+    });
+  </script>
 </body>
 </html>
