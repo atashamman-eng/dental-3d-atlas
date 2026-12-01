@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Adaptive Anatomical Materials: Ultra-High Quality for Teeth, Fast for Jaw
+   Adaptive Anatomical Materials: Pure White Teeth (Crown & Root) & Fast X-Ray
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -22,13 +22,15 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
   const activePlanes = isSection ? [clippingPlane] : [];
   const isInternal = Boolean(cfg && cfg.isInternal);
 
-  // 1. SINGLE TOOTH VIEW: Ultra-High Quality MeshPhysicalMaterial (Full Clearcoat & Glass X-Ray)
+  // 1. SINGLE TOOTH VIEW: High-Quality Clean White Crown & Root + Vivid Red Pulp
   if (isToothMode) {
     let toothMat;
 
     if (tType === 'enamel') {
       toothMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#FAF8F0'),
+        color: new THREE.Color('#FFFFFF'),
+        emissive: new THREE.Color('#E8EEF5'),
+        emissiveIntensity: isGhost ? 0.15 : 0.06,
         roughness: 0.12,
         metalness: 0.02,
         clearcoat: 0.95,
@@ -39,13 +41,14 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
         clipShadows: true
       });
     } else if (tType === 'dentin') {
+      // Clean Pearl-White Root & Dentin (no yellow/brown tint)
       toothMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#E2BE78'),
-        emissive: new THREE.Color('#5C4314'),
-        emissiveIntensity: 0.12,
-        roughness: 0.32,
+        color: new THREE.Color('#F5F7FA'),
+        emissive: new THREE.Color('#DCE4EE'),
+        emissiveIntensity: isGhost ? 0.15 : 0.08,
+        roughness: 0.24,
         metalness: 0.01,
-        clearcoat: 0.35,
+        clearcoat: 0.45,
         side: THREE.DoubleSide,
         clippingPlanes: activePlanes,
         clipShadows: true
@@ -67,7 +70,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
 
     if (isGhost && tType !== 'pulp') {
       toothMat.transparent = true;
-      toothMat.opacity = 0.18;
+      toothMat.opacity = 0.20;
       toothMat.depthWrite = false;
     }
 
@@ -75,7 +78,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
     return toothMat;
   }
 
-  // 2. JAW VIEW (Full / Upper / Lower): Fast X-Ray Mode to eliminate lag
+  // 2. JAW VIEW (Full / Upper / Lower): Fast X-Ray Mode
   const renderSide = isSection ? THREE.DoubleSide : THREE.FrontSide;
 
   if (isGhost) {
@@ -99,9 +102,9 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       });
     } else {
       xrayMat = new THREE.MeshLambertMaterial({
-        color: new THREE.Color(tType === 'gums' ? '#FF85A2' : '#E8F0F8'),
+        color: new THREE.Color(tType === 'gums' ? '#FF85A2' : '#F2F6FA'),
         transparent: true,
-        opacity: 0.13,
+        opacity: 0.14,
         depthWrite: false,
         side: THREE.FrontSide,
         clippingPlanes: activePlanes
@@ -125,12 +128,13 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       side: renderSide,
       clippingPlanes: activePlanes
     });
-  } else if (tType === 'enamel') {
+  } else if (tType === 'enamel' || tType === 'dentin') {
     mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#FFFFFF'),
-      vertexColors: Boolean(hasVertexColors),
+      emissive: new THREE.Color('#EAEFF5'),
+      emissiveIntensity: 0.08,
       roughness: 0.16,
-      metalness: 0.04,
+      metalness: 0.03,
       side: renderSide,
       clippingPlanes: activePlanes
     });
