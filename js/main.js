@@ -5,10 +5,16 @@
 import * as THREE from 'three';
 import { APP_STATE } from './data/config.js';
 import { ANATOMICAL_TISSUES } from './data/tissues.js';
+import { ALL_FDI_LIST } from './data/teeth-db.js';
 import { scene, renderer, clearCurrentModel, setRendererQuality } from './core/scene.js';
 import { camera, controls, fitCameraToObject, initResizeHandler } from './core/camera.js';
 import { setLoaderStatus, fetchManifest, loadSingleGLB } from './core/loader.js';
-import { classifyJawMesh, classifySingleToothMeshes, buildProceduralDentalNerves } from './anatomy/classifier.js';
+import {
+  classifyJawMesh,
+  classifySingleToothMeshes,
+  buildProceduralDentalNerves,
+  injectSingleToothPulpIntoJaw
+} from './anatomy/classifier.js';
 import { applyJawRegionFilter, applyMaterialsAndVisibility } from './anatomy/visibility.js';
 import {
   updateClippingPlanePosition,
@@ -55,6 +61,7 @@ if (window.Telegram && window.Telegram.WebApp) {
 }
 
 const viewTitleEl = document.getElementById('view-title');
+let isStreamingJawPulps = false;
 
 function updateBottomNavActiveState(activeId) {
   ['btn-full', 'btn-upper', 'btn-lower', 'btn-teeth'].forEach(id => {
@@ -63,6 +70,66 @@ function updateBottomNavActiveState(activeId) {
       btn.classList.toggle('active', id === activeId);
     }
   });
+}
+
+/**
+ * Loads the single-tooth GLB model (or returns cached) and classifies its 3 layers
+ */
+async function ensureSingleToothLoaded(code) {
+  let toothGroup = APP_STATE.cachedTeeth[code];
+  if (!toothGroup) {
+    await fetchManifest();
+    const loadedTooth = await loadSingleGLB(`teeth/tooth-${code}.glb`);
+    loadedTooth.updateMatrixWorld(true);
+    classifySingleToothMeshes(loadedTooth, code);
+
+    toothGroup = new THREE.Group();
+    toothGroup.name = `Tooth_${code}_Group`;
+    toothGroup.add(loadedTooth);
+    APP_STATE.cachedTeeth[code] = toothGroup;
+  }
+
+  if (APP_STATE.cachedJawGroup) {
+    injectSingleToothPulpIntoJaw(toothGroup, code, APP_STATE.cachedJawGroup);
+  }
+
+  return toothGroup;
+}
+
+/**
+ * Quietly streams the exact 3D pulp chambers & root canals from teeth/tooth-XX.glb
+ * into the Full Jaw model in small non-blocking background batches so the Full Jaw
+ * has the exact same root canals and boxy pulp chambers as the Single Tooth section.
+ */
+async function streamExactToothPulpsIntoJaw(jawGroup) {
+  if (isStreamingJawPulps || !jawGroup) return;
+  isStreamingJawPulps = true;
+
+  const batchSize = 3;
+  for (let i = 0; i < ALL_FDI_LIST.length; i += batchSize) {
+    const batch = ALL_FDI_LIST.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(async (fdi) => {
+        try {
+          await ensureSingleToothLoaded(fdi);
+        } catch (e) {
+          // Ignore individual network hiccups; procedural fallback remains in place
+        }
+      })
+    );
+
+    if (APP_STATE.currentRoot === jawGroup) {
+      applyJawRegionFilter(jawGroup, APP_STATE.currentViewMode);
+      prepareExplodeOrigins(jawGroup);
+      applyMaterialsAndVisibility();
+      if (APP_STATE.explodeFactor > 0) {
+        applyExplodeTransform();
+      }
+    }
+
+    // Yield to browser render loop so FPS stays smooth
+    await new Promise(r => setTimeout(r, 45));
+  }
 }
 
 async function ensureJawBundleLoaded() {
@@ -116,13 +183,17 @@ async function ensureJawBundleLoaded() {
   }
 
   APP_STATE.cachedJawGroup = jawGroup;
+
+  // Start background streaming of exact 1:1 single-tooth pulp chambers & canals into the jaw
+  streamExactToothPulpsIntoJaw(jawGroup);
+
   return jawGroup;
 }
 
 export async function switchJawView(mode = 'full') {
   try {
     closeAllDrawers();
-    setRendererQuality(false); // Optimized FPS mode for Full/Upper/Lower Jaw
+    setRendererQuality(false);
     APP_STATE.currentViewMode = mode;
     APP_STATE.activeFdiTooth = null;
     APP_STATE.selectedJawFdi = null;
@@ -167,7 +238,7 @@ export async function inspectSingleTooth(fdi) {
 
   try {
     closeAllDrawers();
-    setRendererQuality(true); // Maximum Retina quality for Single Tooth view
+    setRendererQuality(true);
     APP_STATE.currentViewMode = 'tooth';
     APP_STATE.activeFdiTooth = code;
     APP_STATE.selectedJawFdi = code;
@@ -180,19 +251,10 @@ export async function inspectSingleTooth(fdi) {
       viewTitleEl.textContent = `🦷 Tooth ${code} (3-Layer Internals)`;
     }
 
-    let toothGroup = APP_STATE.cachedTeeth[code];
-    if (!toothGroup) {
+    if (!APP_STATE.cachedTeeth[code]) {
       setLoaderStatus(`⏳ Loading Tooth ${code} 3D Internals (Enamel, Dentin & Pulp)...`, true);
-      await fetchManifest();
-      const loadedTooth = await loadSingleGLB(`teeth/tooth-${code}.glb`);
-      loadedTooth.updateMatrixWorld(true);
-      classifySingleToothMeshes(loadedTooth, code);
-
-      toothGroup = new THREE.Group();
-      toothGroup.name = `Tooth_${code}_Group`;
-      toothGroup.add(loadedTooth);
-      APP_STATE.cachedTeeth[code] = toothGroup;
     }
+    const toothGroup = await ensureSingleToothLoaded(code);
 
     clearCurrentModel();
     APP_STATE.currentRoot = toothGroup;
