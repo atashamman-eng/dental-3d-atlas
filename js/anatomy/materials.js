@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cached Anatomical Materials & High-FPS X-Ray Shader Pipeline
+   Adaptive Anatomical Materials: Ultra-High Quality for Teeth, Fast for Jaw
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -9,24 +9,75 @@ export const clippingPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 1000);
 
 const materialCache = new Map();
 
-/**
- * Returns a cached, GPU-optimized material for each anatomical tissue
- * to avoid per-frame/per-click shader recompilation and X-Ray lag.
- */
 export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVertexColors) {
   const isGhost = Boolean(APP_STATE.isGhostMode);
   const isSection = Boolean(APP_STATE.isSectionActive);
-  const cacheKey = `${tType}|g:${isGhost}|s:${isSection}|h:${Boolean(isSelectedHighlight)}|vc:${Boolean(hasVertexColors)}`;
+  const isToothMode = (APP_STATE.currentViewMode === 'tooth');
 
+  const cacheKey = `${tType}|tm:${isToothMode}|g:${isGhost}|s:${isSection}|h:${Boolean(isSelectedHighlight)}|vc:${Boolean(hasVertexColors)}`;
   if (materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey);
   }
 
   const activePlanes = isSection ? [clippingPlane] : [];
-  const renderSide = isSection ? THREE.DoubleSide : THREE.FrontSide;
   const isInternal = Boolean(cfg && cfg.isInternal);
 
-  // Fast X-Ray Mode: Use lightweight single-pass Lambert shaders to eliminate mobile GPU lag
+  // 1. SINGLE TOOTH VIEW: Ultra-High Quality MeshPhysicalMaterial (Full Clearcoat & Glass X-Ray)
+  if (isToothMode) {
+    let toothMat;
+
+    if (tType === 'enamel') {
+      toothMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#FAF8F0'),
+        roughness: 0.12,
+        metalness: 0.02,
+        clearcoat: 0.95,
+        clearcoatRoughness: 0.06,
+        reflectivity: 0.95,
+        side: THREE.DoubleSide,
+        clippingPlanes: activePlanes,
+        clipShadows: true
+      });
+    } else if (tType === 'dentin') {
+      toothMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#E2BE78'),
+        emissive: new THREE.Color('#5C4314'),
+        emissiveIntensity: 0.12,
+        roughness: 0.32,
+        metalness: 0.01,
+        clearcoat: 0.35,
+        side: THREE.DoubleSide,
+        clippingPlanes: activePlanes,
+        clipShadows: true
+      });
+    } else {
+      // Vivid Crimson Pulp & Canals
+      toothMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color('#FF1744'),
+        emissive: new THREE.Color('#D50000'),
+        emissiveIntensity: isGhost ? 0.52 : 0.30,
+        roughness: 0.2,
+        metalness: 0.05,
+        clearcoat: 0.75,
+        side: THREE.DoubleSide,
+        clippingPlanes: activePlanes,
+        clipShadows: true
+      });
+    }
+
+    if (isGhost && tType !== 'pulp') {
+      toothMat.transparent = true;
+      toothMat.opacity = 0.18;
+      toothMat.depthWrite = false;
+    }
+
+    materialCache.set(cacheKey, toothMat);
+    return toothMat;
+  }
+
+  // 2. JAW VIEW (Full / Upper / Lower): Fast X-Ray Mode to eliminate lag
+  const renderSide = isSection ? THREE.DoubleSide : THREE.FrontSide;
+
   if (isGhost) {
     let xrayMat;
     if (isInternal) {
@@ -61,7 +112,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
     return xrayMat;
   }
 
-  // Normal Solid Render Mode
+  // 3. JAW VIEW: Normal Solid Render Mode
   let mat;
 
   if (tType === 'gums') {
@@ -87,16 +138,6 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       mat.emissive.setHex(0x1f6feb);
       mat.emissiveIntensity = 0.45;
     }
-  } else if (tType === 'dentin') {
-    mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#E2BE78'),
-      emissive: new THREE.Color('#5C4314'),
-      emissiveIntensity: 0.12,
-      roughness: 0.36,
-      metalness: 0.02,
-      side: renderSide,
-      clippingPlanes: activePlanes
-    });
   } else if (tType === 'pulp') {
     mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#FF1744'),
