@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Adaptive Anatomical Materials: Pure White Teeth (Crown & Root) & Fast X-Ray
+   Scientific Histological Materials: Enamel, Root Dentin, Cortical Bone & Gums
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -22,46 +22,48 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
   const activePlanes = isSection ? [clippingPlane] : [];
   const isInternal = Boolean(cfg && cfg.isInternal);
 
-  // 1. SINGLE TOOTH VIEW: High-Quality Clean White Crown & Root + Vivid Red Pulp
+  // 1. SINGLE TOOTH VIEW: High-Precision Physical Shaders
   if (isToothMode) {
     let toothMat;
 
     if (tType === 'enamel') {
+      // Scientific Dental Enamel (96% mineral hydroxyapatite: translucent pearly off-white #FAF8F0)
       toothMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#FFFFFF'),
-        emissive: new THREE.Color('#E8EEF5'),
-        emissiveIntensity: isGhost ? 0.15 : 0.06,
-        roughness: 0.12,
+        color: new THREE.Color('#FAF8F0'),
+        emissive: new THREE.Color('#EAE6D8'),
+        emissiveIntensity: isGhost ? 0.12 : 0.05,
+        roughness: 0.13,
         metalness: 0.02,
-        clearcoat: 0.95,
-        clearcoatRoughness: 0.06,
+        clearcoat: 0.94,
+        clearcoatRoughness: 0.07,
         reflectivity: 0.95,
         side: THREE.DoubleSide,
         clippingPlanes: activePlanes,
         clipShadows: true
       });
     } else if (tType === 'dentin') {
-      // Clean Pearl-White Root & Dentin (no yellow/brown tint)
+      // Scientific Root Dentin & Cementum (70% mineral, 20% Type-I collagen: warm yellowish-ivory #E6CF9E)
       toothMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color('#F5F7FA'),
-        emissive: new THREE.Color('#DCE4EE'),
-        emissiveIntensity: isGhost ? 0.15 : 0.08,
-        roughness: 0.24,
+        color: new THREE.Color('#E6CF9E'),
+        emissive: new THREE.Color('#4A3814'),
+        emissiveIntensity: isGhost ? 0.12 : 0.08,
+        roughness: 0.34,
         metalness: 0.01,
-        clearcoat: 0.45,
+        clearcoat: 0.28,
+        clearcoatRoughness: 0.22,
         side: THREE.DoubleSide,
         clippingPlanes: activePlanes,
         clipShadows: true
       });
     } else {
-      // Vivid Crimson Pulp & Canals
+      // Vivid Crimson Pulp Chamber & Root Canals
       toothMat = new THREE.MeshPhysicalMaterial({
         color: new THREE.Color('#FF1744'),
-        emissive: new THREE.Color('#D50000'),
-        emissiveIntensity: isGhost ? 0.52 : 0.30,
-        roughness: 0.2,
+        emissive: new THREE.Color('#C50000'),
+        emissiveIntensity: isGhost ? 0.48 : 0.28,
+        roughness: 0.22,
         metalness: 0.05,
-        clearcoat: 0.75,
+        clearcoat: 0.65,
         side: THREE.DoubleSide,
         clippingPlanes: activePlanes,
         clipShadows: true
@@ -78,7 +80,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
     return toothMat;
   }
 
-  // 2. JAW VIEW (Full / Upper / Lower): Fast X-Ray Mode
+  // 2. JAW VIEW (Full / Upper / Lower): Fast Lightweight X-Ray Mode
   const renderSide = isSection ? THREE.DoubleSide : THREE.FrontSide;
 
   if (isGhost) {
@@ -102,7 +104,7 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       });
     } else {
       xrayMat = new THREE.MeshLambertMaterial({
-        color: new THREE.Color(tType === 'gums' ? '#FF85A2' : '#F2F6FA'),
+        color: new THREE.Color(tType === 'gums' ? '#F47B96' : '#EAE3D2'),
         transparent: true,
         opacity: 0.14,
         depthWrite: false,
@@ -115,25 +117,26 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
     return xrayMat;
   }
 
-  // 3. JAW VIEW: Normal Solid Render Mode
+  // 3. JAW VIEW: Normal Solid Render Mode (Scientific Histological Colors)
   let mat;
 
   if (tType === 'gums') {
+    // Healthy Vascularized Coral-Pink Gingiva
     mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#FF85A2'),
-      emissive: new THREE.Color('#FF4D79'),
-      emissiveIntensity: 0.16,
+      color: new THREE.Color('#F47B96'),
+      emissive: new THREE.Color('#D84B6E'),
+      emissiveIntensity: 0.14,
       roughness: 0.32,
       metalness: 0.02,
       side: renderSide,
       clippingPlanes: activePlanes
     });
-  } else if (tType === 'enamel' || tType === 'dentin') {
+  } else if (tType === 'enamel') {
+    // Pearly White Crown (#FAF8F0) + Scientific Yellowish-Ivory Root (#E6CF9E) via Vertex Colors
     mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#FFFFFF'),
-      emissive: new THREE.Color('#EAEFF5'),
-      emissiveIntensity: 0.08,
-      roughness: 0.16,
+      vertexColors: Boolean(hasVertexColors),
+      roughness: 0.17,
       metalness: 0.03,
       side: renderSide,
       clippingPlanes: activePlanes
@@ -142,11 +145,21 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       mat.emissive.setHex(0x1f6feb);
       mat.emissiveIntensity = 0.45;
     }
+  } else if (tType === 'dentin') {
+    mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color('#E6CF9E'),
+      emissive: new THREE.Color('#3D2E10'),
+      emissiveIntensity: 0.08,
+      roughness: 0.34,
+      metalness: 0.01,
+      side: renderSide,
+      clippingPlanes: activePlanes
+    });
   } else if (tType === 'pulp') {
     mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color('#FF1744'),
-      emissive: new THREE.Color('#D50000'),
-      emissiveIntensity: 0.32,
+      emissive: new THREE.Color('#C50000'),
+      emissiveIntensity: 0.30,
       roughness: 0.25,
       metalness: 0.05,
       side: renderSide,
@@ -174,11 +187,12 @@ export function createAnatomicalMaterial(tType, cfg, isSelectedHighlight, hasVer
       clippingPlanes: activePlanes
     });
   } else {
+    // Scientific Cortical Alveolar Bone & Cranium (Matte Limestone Bone Buff #EAE3D2)
     mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#FFFDF9'),
-      emissive: new THREE.Color('#E8E4DC'),
-      emissiveIntensity: 0.12,
-      roughness: 0.44,
+      color: new THREE.Color('#EAE3D2'),
+      emissive: new THREE.Color('#3A3428'),
+      emissiveIntensity: 0.10,
+      roughness: 0.50,
       metalness: 0.01,
       side: renderSide,
       clippingPlanes: activePlanes
