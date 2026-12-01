@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Anatomical Classifier, Full-Cavity Pulp Cushion & Barb-Free Canal Fusion
+   Scientific Classifier, Compact Boxy Pulp & Exact Single-Tooth-to-Jaw Sync
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -36,6 +36,57 @@ export function ensureMeshNormals(mesh) {
   if (!geo || !geo.attributes || !geo.attributes.position) return;
   if (geo.attributes.normal) return;
   geo.computeVertexNormals();
+}
+
+/**
+ * Paints scientific Enamel Crown (#FAF8F0) vs. Root Dentin/Cementum (#E6CF9E)
+ * onto combined tooth meshes in core.glb using anatomical CEJ landmarks.
+ */
+function applyCrownRootVertexColors(mesh, fdi, midY) {
+  const geo = mesh.geometry;
+  if (!geo || !geo.attributes || !geo.attributes.position) return;
+  if (geo.attributes.color) return;
+
+  const posAttr = geo.attributes.position;
+  const count = posAttr.count;
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const bbox = geo.boundingBox;
+
+  const isUpper = fdi ? (fdi < 30) : (((bbox.min.y + bbox.max.y) * 0.5) >= midY);
+  let cervicalY = isUpper
+    ? (bbox.min.y + (bbox.max.y - bbox.min.y) * 0.42)
+    : (bbox.min.y + (bbox.max.y - bbox.min.y) * 0.58);
+
+  const manifestData = APP_STATE.manifestData;
+  if (fdi && manifestData) {
+    const enamelBounds = manifestData.meshes?.[`enamel-${fdi}`]?.bounds;
+    const lmCervical = manifestData.teeth?.[String(fdi)]?.landmarks?.['cervical-line'];
+    if (enamelBounds) {
+      cervicalY = isUpper ? enamelBounds[1][1] : enamelBounds[0][1];
+    } else if (lmCervical) {
+      cervicalY = lmCervical[1];
+    }
+  }
+
+  // Scientific Enamel (#FAF8F0) -> Scientific Root Dentin/Cementum (#E6CF9E)
+  const crownR = 0.98, crownG = 0.97, crownB = 0.94;
+  const rootR = 0.90, rootG = 0.81, rootB = 0.62;
+  const invSpan = 1.0 / 0.24;
+
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const vy = posAttr.getY(i);
+    const signedDist = isUpper ? (vy - cervicalY) : (cervicalY - vy);
+    let t = (signedDist + 0.12) * invSpan;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+
+    colors[i * 3] = crownR + (rootR - crownR) * t;
+    colors[i * 3 + 1] = crownG + (rootG - crownG) * t;
+    colors[i * 3 + 2] = crownB + (rootB - crownB) * t;
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
 export function classifyJawMesh(mesh, sourceFile, midY) {
@@ -98,6 +149,7 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
     if (mesh.userData.isUpperArch === undefined) {
       mesh.userData.isUpperArch = (centerY >= midY);
     }
+    applyCrownRootVertexColors(mesh, fdi, midY);
     return 'enamel';
   }
 
@@ -132,11 +184,6 @@ function createCurvedTubeMesh(points, radius, tubularSegments, radialSegments, t
   return mesh;
 }
 
-/**
- * Builds a custom variable-radius (tapered) tube geometry along a 3D curve.
- * Used both in Single Tooth canal bridges and in Full Jaw root canals so
- * Full Jaw root canals match the slender, tapered anatomy of Single Teeth.
- */
 function createSeamlessTaperedTubeGeometry(curve, tubularSegments, radialSegments, startRadius, midRadius, endRadius) {
   const frames = curve.computeFrenetFrames(tubularSegments, false);
   const numRings = tubularSegments + 1;
@@ -198,8 +245,9 @@ function createSeamlessTaperedTubeGeometry(curve, tubularSegments, radialSegment
 }
 
 /**
- * Builds Full Jaw Alveolar Nerve Plexus + Single-Tooth-Matched Tapered Root Canals
- * and Full-Sized Organic Rounded Pulp Chambers for all 32 teeth.
+ * Builds Full Jaw Alveolar Nerve Plexus + Compact, Small, Boxy-Anatomical
+ * Pulp Chambers & Slender Canals (which are then upgraded 1:1 with the exact
+ * single-tooth 3D pulp & canal meshes in the background).
  */
 export function buildProceduralDentalNerves(manifestData) {
   const nerveGroup = new THREE.Group();
@@ -254,14 +302,14 @@ export function buildProceduralDentalNerves(manifestData) {
         cfg.psaLoop,
         ...plexusNodes.map(n => n.plexusPt)
       ];
-      nerveGroup.add(createCurvedTubeMesh(mainArchPoints, 0.044, 44, 8, 'nerve_upper', true));
+      nerveGroup.add(createCurvedTubeMesh(mainArchPoints, 0.040, 44, 8, 'nerve_upper', true));
 
       if (plexusNodes.length >= 5) {
         const premolarTarget = plexusNodes[3].plexusPt.clone().lerp(plexusNodes[4].plexusPt, 0.5);
         const msaMid = cfg.msaOrigin.clone().lerp(premolarTarget, 0.5);
         msaMid.x += cfg.signX * 0.24;
         msaMid.z += 0.18;
-        nerveGroup.add(createCurvedTubeMesh([cfg.trunkOrigin, cfg.msaOrigin, msaMid, premolarTarget], 0.036, 18, 8, 'nerve_upper', true));
+        nerveGroup.add(createCurvedTubeMesh([cfg.trunkOrigin, cfg.msaOrigin, msaMid, premolarTarget], 0.032, 18, 8, 'nerve_upper', true));
       }
 
       if (plexusNodes.length >= 7) {
@@ -270,7 +318,7 @@ export function buildProceduralDentalNerves(manifestData) {
         const asaMid1 = cfg.asaOrigin.clone().lerp(canineNode, 0.5);
         asaMid1.x += cfg.signX * 0.18;
         asaMid1.z += 0.22;
-        nerveGroup.add(createCurvedTubeMesh([cfg.asaOrigin, asaMid1, canineNode, incisorNode], 0.038, 20, 8, 'nerve_upper', true));
+        nerveGroup.add(createCurvedTubeMesh([cfg.asaOrigin, asaMid1, canineNode, incisorNode], 0.034, 20, 8, 'nerve_upper', true));
       }
 
       plexusNodes.forEach(({ fdi, tData, plexusPt }) => {
@@ -288,29 +336,30 @@ export function buildProceduralDentalNerves(manifestData) {
 
         foramina.forEach((foramenVec, rIdx) => {
           const c1 = plexusPt.clone().lerp(foramenVec, 0.35)
-            .addScaledVector(buccal, 0.12)
-            .addScaledVector(mesial, (rIdx % 2 === 0 ? 1 : -1) * 0.07);
+            .addScaledVector(buccal, 0.11)
+            .addScaledVector(mesial, (rIdx % 2 === 0 ? 1 : -1) * 0.06);
           const c2 = plexusPt.clone().lerp(foramenVec, 0.72)
-            .addScaledVector(buccal, -0.04);
+            .addScaledVector(buccal, -0.03);
 
-          nerveGroup.add(createCurvedTubeMesh([plexusPt, c1, c2, foramenVec], 0.026, 10, 6, 'nerve_upper', true, fdi));
+          nerveGroup.add(createCurvedTubeMesh([plexusPt, c1, c2, foramenVec], 0.022, 10, 6, 'nerve_upper', true, fdi));
         });
       });
     }
   });
 
-  // Create a shared rounded-box (super-ellipsoid) unit geometry for Full Jaw pulp chambers
-  const sharedCushionGeo = new THREE.BoxGeometry(1, 1, 1, 8, 8, 8);
-  const cPos = sharedCushionGeo.attributes.position;
-  for (let i = 0; i < cPos.count; i++) {
-    const x = cPos.getX(i) * 2;
-    const y = cPos.getY(i) * 2;
-    const z = cPos.getZ(i) * 2;
-    const pNorm = Math.pow(Math.abs(x), 3.6) + Math.pow(Math.abs(y), 3.6) + Math.pow(Math.abs(z), 3.6);
-    const scale = pNorm > 1e-6 ? Math.pow(pNorm, -1 / 3.6) : 1.0;
-    cPos.setXYZ(i, x * scale * 0.5, y * scale * 0.5, z * scale * 0.5);
+  // Compact boxy-with-soft-edges unit geometry (matches Single-Tooth boxy pulp chambers)
+  const sharedBoxyPulpGeo = new THREE.BoxGeometry(1, 1, 1, 6, 6, 6);
+  const bPos = sharedBoxyPulpGeo.attributes.position;
+  for (let i = 0; i < bPos.count; i++) {
+    const x = bPos.getX(i) * 2;
+    const y = bPos.getY(i) * 2;
+    const z = bPos.getZ(i) * 2;
+    const m3 = Math.max(Math.abs(x), Math.abs(y), Math.abs(z));
+    const p6 = Math.pow(Math.pow(Math.abs(x), 6) + Math.pow(Math.abs(y), 6) + Math.pow(Math.abs(z), 6), 1 / 6);
+    const bevel = p6 > 1e-6 ? THREE.MathUtils.lerp(1.0, m3 / p6, 0.45) : 1.0;
+    bPos.setXYZ(i, x * bevel * 0.5, y * bevel * 0.5, z * bevel * 0.5);
   }
-  sharedCushionGeo.computeVertexNormals();
+  sharedBoxyPulpGeo.computeVertexNormals();
 
   Object.entries(manifestData.teeth).forEach(([fdiStr, toothData]) => {
     const fdi = parseInt(fdiStr, 10);
@@ -328,36 +377,6 @@ export function buildProceduralDentalNerves(manifestData) {
     const buccal = new THREE.Vector3(...(toothData.frame?.buccal || [0, 0, 1])).normalize();
     const mesial = new THREE.Vector3(...(toothData.frame?.mesial || [1, 0, 0])).normalize();
 
-    const chamberBounds = manifestData.meshes?.[`pulp-chamber-${fdi}`]?.bounds;
-    let chamberCenter = cervicalVec.clone().addScaledVector(axisVec, 0.24);
-    let chamberSize = new THREE.Vector3(
-      toothNumberInQuad >= 6 ? 0.36 : (toothNumberInQuad >= 4 ? 0.26 : 0.20),
-      0.38,
-      toothNumberInQuad >= 6 ? 0.36 : (toothNumberInQuad >= 4 ? 0.28 : 0.20)
-    );
-
-    if (chamberBounds) {
-      const minB = new THREE.Vector3(...chamberBounds[0]);
-      const maxB = new THREE.Vector3(...chamberBounds[1]);
-      chamberCenter = minB.clone().add(maxB).multiplyScalar(0.5);
-      chamberSize = maxB.clone().sub(minB);
-    }
-
-    // Full-sized organic rounded pulp chamber matching Single-Tooth anatomy
-    const chamberMesh = new THREE.Mesh(sharedCushionGeo);
-    chamberMesh.position.copy(chamberCenter);
-    chamberMesh.scale.set(
-      Math.max(chamberSize.x * 1.18, 0.18),
-      Math.max(chamberSize.y * 1.22, 0.26),
-      Math.max(chamberSize.z * 1.18, 0.18)
-    );
-    chamberMesh.name = `dental-pulp-chamber-${fdi}`;
-    chamberMesh.userData.tissueType = 'pulp';
-    chamberMesh.userData.fdi = fdi;
-    chamberMesh.userData.isUpperArch = isUpper;
-    chamberMesh.frustumCulled = false;
-    nerveGroup.add(chamberMesh);
-
     const foraminaEntries = Object.entries(lm)
       .filter(([k]) => k.startsWith('apical-foramen'));
 
@@ -365,6 +384,7 @@ export function buildProceduralDentalNerves(manifestData) {
       foraminaEntries.push(['apical-foramen-single', apex]);
     }
 
+    // Lower jaw yellow feeder branches (part of nerve_lower, always kept)
     if (!isUpper) {
       foraminaEntries.forEach(([, pt], rIdx) => {
         const foramenVec = new THREE.Vector3(...pt);
@@ -374,18 +394,54 @@ export function buildProceduralDentalNerves(manifestData) {
           foramenVec.z - 0.14
         );
         const mid1 = trunkPt.clone().lerp(foramenVec, 0.38)
-          .addScaledVector(buccal, 0.09)
-          .addScaledVector(mesial, (rIdx % 2 === 0 ? 1 : -1) * 0.06);
+          .addScaledVector(buccal, 0.08)
+          .addScaledVector(mesial, (rIdx % 2 === 0 ? 1 : -1) * 0.05);
         const mid2 = trunkPt.clone().lerp(foramenVec, 0.74)
-          .addScaledVector(buccal, -0.04);
+          .addScaledVector(buccal, -0.03);
 
-        nerveGroup.add(createCurvedTubeMesh([trunkPt, mid1, mid2, foramenVec], 0.026, 10, 6, 'nerve_lower', false, fdi));
+        nerveGroup.add(createCurvedTubeMesh([trunkPt, mid1, mid2, foramenVec], 0.022, 10, 6, 'nerve_lower', false, fdi));
       });
     }
 
-    // Tapered, organically curved Root Canals matching the Single-Tooth root canals
+    // Subgroup for this tooth's red pulp & root canals (gets replaced 1:1 by exact tooth-XX.glb pulp meshes!)
+    const toothPulpSlot = new THREE.Group();
+    toothPulpSlot.name = `JawToothPulpSlot_${fdi}`;
+    toothPulpSlot.userData.fdi = fdi;
+
+    const chamberBounds = manifestData.meshes?.[`pulp-chamber-${fdi}`]?.bounds;
+    let chamberCenter = cervicalVec.clone().addScaledVector(axisVec, 0.20);
+    let chamberSize = new THREE.Vector3(
+      toothNumberInQuad >= 6 ? 0.24 : (toothNumberInQuad >= 4 ? 0.16 : 0.12),
+      0.24,
+      toothNumberInQuad >= 6 ? 0.24 : (toothNumberInQuad >= 4 ? 0.18 : 0.12)
+    );
+
+    if (chamberBounds) {
+      const minB = new THREE.Vector3(...chamberBounds[0]);
+      const maxB = new THREE.Vector3(...chamberBounds[1]);
+      chamberCenter = minB.clone().add(maxB).multiplyScalar(0.5);
+      chamberSize = maxB.clone().sub(minB);
+    }
+
+    // Compact, small boxy-rounded pulp chamber (0.72x scale — never bulky!)
+    const chamberMesh = new THREE.Mesh(sharedBoxyPulpGeo);
+    chamberMesh.position.copy(chamberCenter);
+    chamberMesh.scale.set(
+      Math.clamp ? THREE.MathUtils.clamp(chamberSize.x * 0.72, 0.10, 0.25) : Math.max(chamberSize.x * 0.72, 0.10),
+      THREE.MathUtils.clamp(chamberSize.y * 0.74, 0.12, 0.26),
+      THREE.MathUtils.clamp(chamberSize.z * 0.72, 0.10, 0.25)
+    );
+    chamberMesh.name = `dental-pulp-chamber-${fdi}`;
+    chamberMesh.userData.tissueType = 'pulp';
+    chamberMesh.userData.fdi = fdi;
+    chamberMesh.userData.isUpperArch = isUpper;
+    chamberMesh.frustumCulled = false;
+    toothPulpSlot.add(chamberMesh);
+
     foraminaEntries.forEach(([key, pt], rIdx) => {
-      const foramenVec = new THREE.Vector3(...pt);
+      const rawForamenVec = new THREE.Vector3(...pt);
+      // Retract apex slightly toward cervical line so it never pokes out of root tip
+      const foramenVec = rawForamenVec.clone().lerp(cervicalVec, 0.07);
       const canalSuffix = key.replace('apical-foramen-', '');
       const canalBounds = manifestData.meshes?.[`canal-${canalSuffix}-${fdi}`]?.bounds;
 
@@ -399,18 +455,18 @@ export function buildProceduralDentalNerves(manifestData) {
       }
 
       let midCanalPt = foramenVec.clone().lerp(cervicalVec, 0.46)
-        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.11 : 0.05)
-        .addScaledVector(mesial, (rIdx % 2 === 0 ? -1 : 1) * 0.035);
+        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.08 : 0.04)
+        .addScaledVector(mesial, (rIdx % 2 === 0 ? -1 : 1) * 0.025);
 
       if (canalBounds) {
         const cMin = new THREE.Vector3(...canalBounds[0]);
         const cMax = new THREE.Vector3(...canalBounds[1]);
         const cMid = cMin.clone().add(cMax).multiplyScalar(0.5);
-        midCanalPt.lerp(cMid, 0.65);
+        midCanalPt.lerp(cMid, 0.70);
       }
 
-      const orificePt = cervicalVec.clone().lerp(chamberCenter, 0.45)
-        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.065 : 0.015);
+      const orificePt = cervicalVec.clone().lerp(chamberCenter, 0.48)
+        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.045 : 0.01);
 
       const canalCurve = new THREE.CatmullRomCurve3(
         [foramenVec, midCanalPt, orificePt, chamberCenter],
@@ -419,31 +475,103 @@ export function buildProceduralDentalNerves(manifestData) {
         0.5
       );
 
-      // Tapered profile: pointed 0.015 at apex -> 0.034 mid-root -> 0.052 at pulp chamber
-      const startR = 0.015;
-      const midR = toothNumberInQuad >= 6 ? 0.033 : 0.038;
-      const endR = toothNumberInQuad >= 6 ? 0.050 : 0.056;
-
-      const canalGeo = createSeamlessTaperedTubeGeometry(canalCurve, 16, 8, startR, midR, endR);
+      // Slender single-tooth-matched canal radii
+      const canalGeo = createSeamlessTaperedTubeGeometry(canalCurve, 14, 8, 0.011, 0.024, 0.035);
       const canalMesh = new THREE.Mesh(canalGeo);
       canalMesh.name = `dental-tapered-canal-${fdi}-${rIdx}`;
       canalMesh.userData.tissueType = 'pulp';
       canalMesh.userData.fdi = fdi;
       canalMesh.userData.isUpperArch = isUpper;
       canalMesh.frustumCulled = false;
-      nerveGroup.add(canalMesh);
+      toothPulpSlot.add(canalMesh);
     });
+
+    nerveGroup.add(toothPulpSlot);
   });
 
   return nerveGroup;
 }
 
 /**
- * Volume-preserving Super-Ellipsoid (L_4 rounded cushion) Pulp Chamber Expander.
- * Completely fills 100% of the internal pulp chamber cavity inside the tooth
- * while rounding off sharp 90-degree cube corners.
+ * Extracts and clones the EXACT 3D Pulp Chamber, Root Canals, and Bridges from a
+ * processed single-tooth model (teeth/tooth-XX.glb) and injects them 1:1 into
+ * the Full Jaw's ProceduralDentalNervesGroup so the Jaw View displays the exact
+ * same root canals and boxy pulp chambers as the Single Tooth View!
  */
-function softenAndFillPulpChamberGeometry(chamberMesh, isUpper) {
+export function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
+  if (!singleToothRoot || !jawGroup) return;
+  const code = Number(fdi);
+  const nerveGroup = jawGroup.getObjectByName('ProceduralDentalNervesGroup');
+  if (!nerveGroup) return;
+
+  const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
+  if (!slot || slot.userData.isExactSingleToothPulp) return;
+
+  singleToothRoot.updateMatrixWorld(true);
+
+  // Measure full tooth bounding box in single-tooth GLB vs core.glb tooth mesh for exact alignment
+  const singleToothBox = new THREE.Box3();
+  singleToothRoot.traverse(c => {
+    if (c.isMesh && !c.userData.excludedSleeve) {
+      singleToothBox.expandByObject(c);
+    }
+  });
+
+  const coreToothBox = new THREE.Box3();
+  jawGroup.traverse(c => {
+    if (c.isMesh && c.userData.fdi === code && c.userData.tissueType === 'enamel') {
+      coreToothBox.expandByObject(c);
+    }
+  });
+
+  const offset = new THREE.Vector3(0, 0, 0);
+  if (!singleToothBox.isEmpty() && !coreToothBox.isEmpty()) {
+    const sCenter = singleToothBox.getCenter(new THREE.Vector3());
+    const cCenter = coreToothBox.getCenter(new THREE.Vector3());
+    if (sCenter.distanceTo(cCenter) > 0.005) {
+      offset.subVectors(cCenter, sCenter);
+    }
+  }
+
+  const exactMeshes = [];
+  singleToothRoot.traverse(c => {
+    if (c.isMesh && c.userData.tissueType === 'pulp' && !c.userData.excludedSleeve) {
+      const clonedGeo = c.geometry.clone();
+      clonedGeo.applyMatrix4(c.matrixWorld);
+      if (offset.lengthSq() > 1e-6) {
+        clonedGeo.translate(offset.x, offset.y, offset.z);
+      }
+      clonedGeo.computeBoundingBox();
+      clonedGeo.computeBoundingSphere();
+
+      const clonedMesh = new THREE.Mesh(clonedGeo);
+      clonedMesh.name = `exact-jaw-${c.name || code}`;
+      clonedMesh.userData.tissueType = 'pulp';
+      clonedMesh.userData.fdi = code;
+      clonedMesh.userData.isUpperArch = (code < 30);
+      clonedMesh.frustumCulled = false;
+      exactMeshes.push(clonedMesh);
+    }
+  });
+
+  if (exactMeshes.length === 0) return;
+
+  // Replace procedural placeholder in slot with the exact 3D single-tooth pulp & canals
+  while (slot.children.length > 0) {
+    const oldChild = slot.children[0];
+    slot.remove(oldChild);
+  }
+
+  exactMeshes.forEach(m => slot.add(m));
+  slot.userData.isExactSingleToothPulp = true;
+}
+
+/**
+ * Compact, anatomical boxy-with-soft-edges Pulp Chamber Refiner.
+ * Keeps the pulp chamber compact (0.94x of its natural bounds so it NEVER pokes
+ * out of the side of the root) while gently beveling the sharp 90-degree edges.
+ */
+function refineCompactBoxyPulpChamber(chamberMesh) {
   const geo = chamberMesh?.geometry;
   const posAttr = geo?.attributes?.position;
   if (!posAttr || posAttr.count === 0) return;
@@ -459,10 +587,8 @@ function softenAndFillPulpChamberGeometry(chamberMesh, isUpper) {
   const hy = Math.max((bbox.max.y - bbox.min.y) * 0.5, 1e-4);
   const hz = Math.max((bbox.max.z - bbox.min.z) * 0.5, 1e-4);
 
-  // Expand to completely fill the hollow dentin pulp cavity wall-to-wall
-  const fillScaleXZ = 1.24;
-  const fillScaleY = 1.30;
-  const coronalShiftY = (isUpper ? -0.10 : 0.10) * hy;
+  // Keep strictly within 0.94 of original bounds so it never pokes through the root wall
+  const safeScale = 0.94;
 
   const count = posAttr.count;
   const newPos = new Float32Array(count * 3);
@@ -473,17 +599,20 @@ function softenAndFillPulpChamberGeometry(chamberMesh, isUpper) {
     const ny = (posAttr.getY(i) - cy) / hy;
     const nz = (posAttr.getZ(i) - cz) / hz;
 
-    // Super-ellipsoid (p = 3.8) keeps flat walls full-width while rounding only the corners
+    // High-order super-ellipsoid (p = 5.5) with 38% blend preserves the boxy anatomical silhouette
     const m3 = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz));
-    const pNorm = Math.pow(Math.pow(Math.abs(nx), 3.8) + Math.pow(Math.abs(ny), 3.8) + Math.pow(Math.abs(nz), 3.8), 1 / 3.8);
-    const cushionFactor = pNorm > 1e-5 ? (m3 / pNorm) : 1.0;
+    const pNorm = Math.pow(
+      Math.pow(Math.abs(nx), 5.5) + Math.pow(Math.abs(ny), 5.5) + Math.pow(Math.abs(nz), 5.5),
+      1 / 5.5
+    );
+    const bevelFactor = pNorm > 1e-5 ? THREE.MathUtils.lerp(1.0, m3 / pNorm, 0.38) : 1.0;
 
-    const sx = nx * cushionFactor * fillScaleXZ;
-    const sy = ny * cushionFactor * fillScaleY;
-    const sz = nz * cushionFactor * fillScaleXZ;
+    const sx = nx * bevelFactor * safeScale;
+    const sy = ny * bevelFactor * safeScale;
+    const sz = nz * bevelFactor * safeScale;
 
     newPos[i * 3] = cx + sx * hx;
-    newPos[i * 3 + 1] = cy + sy * hy + coronalShiftY;
+    newPos[i * 3 + 1] = cy + sy * hy;
     newPos[i * 3 + 2] = cz + sz * hz;
 
     const gx = sx / hx;
@@ -502,9 +631,6 @@ function softenAndFillPulpChamberGeometry(chamberMesh, isUpper) {
   geo.computeBoundingSphere();
 }
 
-/**
- * Splits a canal mesh into connected 3D triangle islands using fast spatial Union-Find.
- */
 function extractCanalIslands(canalMesh) {
   const geo = canalMesh.geometry;
   const posAttr = geo?.attributes?.position;
@@ -585,15 +711,15 @@ function extractCanalIslands(canalMesh) {
 }
 
 /**
- * Classifies single-tooth meshes into 3 clean layers (Enamel, Dentin, Pulp),
- * expands the pulp chamber to fill 100% of the pulp cavity, tucks in any protruding
- * canal tips/barbs, and smoothly fuses all canals into the pulp chamber.
+ * Classifies single-tooth meshes into 3 clean layers:
+ * 1. Enamel (Pearly White Crown)
+ * 2. Dentin & Cementum (Scientific Yellowish-Ivory Root & Core — keeping Cementum visible so roots have full thickness)
+ * 3. Pulp (Compact boxy pulp chamber + retracted apical tips + barb-free canal bridges)
  */
 export function classifySingleToothMeshes(rootObj, fdi) {
   const isUpper = Number(fdi) < 30;
   let chamberMesh = null;
   const canalMeshes = [];
-  const dentinBox = new THREE.Box3();
 
   rootObj.updateMatrixWorld(true);
 
@@ -617,20 +743,20 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       chamberMesh = c;
     } else if (/enamel/.test(meshName) || /enamel/.test(tag)) {
       c.userData.tissueType = 'enamel';
-    } else if (/pdl|cementum/.test(meshName) || /pdl|cementum/.test(tag)) {
+    } else if (/pdl/.test(meshName) || /pdl/.test(tag)) {
+      // Hide only outer periodontal ligament (PDL); keep Cementum visible as part of Dentin root!
       c.userData.tissueType = 'dentin';
       c.userData.excludedSleeve = true;
       c.visible = false;
     } else {
       c.userData.tissueType = 'dentin';
-      dentinBox.expandByObject(c);
     }
   });
 
   if (!chamberMesh) return;
 
-  // 1. Expand and soften the pulp chamber to fill 100% of the tooth's internal pulp cavity
-  softenAndFillPulpChamberGeometry(chamberMesh, isUpper);
+  // 1. Refine pulp chamber: keep its compact boxy shape while gently softening sharp 90-deg edges
+  refineCompactBoxyPulpChamber(chamberMesh);
 
   if (canalMeshes.length === 0 || !chamberMesh.parent) return;
 
@@ -640,7 +766,7 @@ export function classifySingleToothMeshes(rootObj, fdi) {
   const chamberBox = new THREE.Box3().setFromObject(chamberMesh);
   const chamberCenterWorld = chamberBox.getCenter(new THREE.Vector3());
 
-  // 2. Process each canal mesh: remove any sticking-out horizontal barbs and fuse into pulp chamber
+  // 2. Process each canal mesh: retract apical tips inside root, eliminate sideways barbs, and bridge to pulp
   canalMeshes.forEach((canalMesh, idx) => {
     const posAttr = canalMesh.geometry?.attributes?.position;
     if (!posAttr || posAttr.count === 0) return;
@@ -693,14 +819,17 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       const coronalY = isUpper ? isl.minY : isl.maxY;
       const apicalY = isUpper ? isl.maxY : isl.minY;
 
-      // Sample intact canal trunk above any sharp horizontal coronal L-bend/barb
-      const hookCutoffBand = Math.max(Math.min(islSpanY * 0.16, 0.13), 0.04);
-      const neck1Band = Math.max(Math.min(islSpanY * 0.28, 0.22), 0.08);
-      const neck2Band = Math.max(Math.min(islSpanY * 0.42, 0.34), 0.13);
+      // Any vertex in the coronal 27% (below neck1Band) is pulled inside the smooth bridge
+      const lowerBarbBand = Math.max(Math.min(islSpanY * 0.27, 0.22), 0.07);
+      const neck1Band = Math.max(Math.min(islSpanY * 0.34, 0.28), 0.10);
+      const neck2Band = Math.max(Math.min(islSpanY * 0.48, 0.40), 0.16);
+      const apicalRetractBand = Math.max(islSpanY * 0.22, 0.12);
 
-      const hookVerts = [];
+      const lowerBarbVerts = [];
       const neck1Verts = [];
       const neck2Verts = [];
+      const apicalVerts = [];
+      const subApicalVerts = [];
 
       for (let k = 0; k < isl.indices.length; k++) {
         const vIdx = isl.indices[k];
@@ -708,19 +837,14 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         const dyCoronal = Math.abs(v.y - coronalY);
         const dyApical = Math.abs(v.y - apicalY);
 
-        // Tuck in extreme apical tip vertices slightly so red canals never poke out of the root apex
-        if (!dentinBox.isEmpty() && dyApical <= islSpanY * 0.06) {
-          const rootLimitY = isUpper ? (dentinBox.max.y - 0.03) : (dentinBox.min.y + 0.03);
-          if ((isUpper && v.y > rootLimitY) || (!isUpper && v.y < rootLimitY)) {
-            v.y = rootLimitY;
-            const localV = canalMesh.worldToLocal(v.clone());
-            posAttr.setXYZ(vIdx, localV.x, localV.y, localV.z);
-            modifiedCanalGeo = true;
-          }
+        if (dyApical <= apicalRetractBand) {
+          apicalVerts.push({ vIdx, v, dyApical });
+        } else if (dyApical <= apicalRetractBand * 1.6) {
+          subApicalVerts.push(v);
         }
 
-        if (dyCoronal <= hookCutoffBand) {
-          hookVerts.push({ vIdx, v, dyCoronal });
+        if (dyCoronal <= lowerBarbBand) {
+          lowerBarbVerts.push({ vIdx, v, dyCoronal });
         } else if (dyCoronal <= neck1Band) {
           neck1Verts.push(v);
         } else if (dyCoronal <= neck2Band) {
@@ -728,15 +852,37 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         }
       }
 
-      if (hookVerts.length === 0 && neck1Verts.length === 0) return;
+      // A. Retract and taper the apical 22% of the canal inward so red tips NEVER poke out of the root apex
+      if (apicalVerts.length > 0) {
+        const subApexCenter = new THREE.Vector3();
+        if (subApicalVerts.length > 0) {
+          subApicalVerts.forEach(v => subApexCenter.add(v));
+          subApexCenter.divideScalar(subApicalVerts.length);
+        } else {
+          subApexCenter.copy(chamberCenterWorld);
+        }
+
+        apicalVerts.forEach(({ vIdx, v, dyApical }) => {
+          // uApex = 1 at very tip, 0 at boundary of apicalRetractBand
+          const uApex = 1.0 - (dyApical / Math.max(apicalRetractBand, 1e-4));
+          // Pull tip inward toward subApexCenter and shrink radius at the apex
+          const pullFactor = uApex * 0.38;
+          v.lerp(subApexCenter, pullFactor);
+          const localV = canalMesh.worldToLocal(v.clone());
+          posAttr.setXYZ(vIdx, localV.x, localV.y, localV.z);
+          modifiedCanalGeo = true;
+        });
+      }
+
+      if (lowerBarbVerts.length === 0 && neck1Verts.length === 0) return;
 
       const neck1World = new THREE.Vector3();
       if (neck1Verts.length > 0) {
         neck1Verts.forEach(v => neck1World.add(v));
         neck1World.divideScalar(neck1Verts.length);
       } else {
-        hookVerts.forEach(h => neck1World.add(h.v));
-        neck1World.divideScalar(hookVerts.length);
+        lowerBarbVerts.forEach(h => neck1World.add(h.v));
+        neck1World.divideScalar(lowerBarbVerts.length);
       }
 
       const neck2World = new THREE.Vector3();
@@ -754,8 +900,7 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         incomingDir.set(0, isUpper ? -1 : 1, 0);
       }
 
-      // Measure canal radius on the clean cylindrical trunk (neck1Verts) above the hook
-      const sampleForRadius = neck1Verts.length >= 4 ? neck1Verts : hookVerts.map(h => h.v);
+      const sampleForRadius = neck1Verts.length >= 4 ? neck1Verts : lowerBarbVerts.map(h => h.v);
       let sumRadius = 0;
       const diff = new THREE.Vector3();
 
@@ -768,35 +913,34 @@ export function classifySingleToothMeshes(rootObj, fdi) {
 
       const measuredRadius = sampleForRadius.length > 0
         ? (sumRadius / sampleForRadius.length)
-        : 0.038;
-      const canalRadius = THREE.MathUtils.clamp(measuredRadius, 0.030, 0.052);
+        : 0.034;
+      const canalRadius = THREE.MathUtils.clamp(measuredRadius, 0.026, 0.044);
 
-      // Compute smooth curve from intact trunk (neck2 -> neck1) directly into the expanded pulp chamber
-      const startInsideNeckWorld = neck2World.clone().lerp(neck1World, 0.45);
-      const distToChamber = neck1World.distanceTo(chamberCenterWorld);
+      const startInsideNeckWorld = neck2World.clone().lerp(neck1World, 0.50);
 
-      const cleanTipWorld = neck1World.clone().addScaledVector(
-        incomingDir,
-        Math.min(distToChamber * 0.28, 0.14)
+      const midBridgeWorld = new THREE.Vector3(
+        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.35),
+        THREE.MathUtils.lerp(neck1World.y, chamberCenterWorld.y, 0.42),
+        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.35)
       );
 
       const furcationEntryWorld = new THREE.Vector3(
-        THREE.MathUtils.lerp(cleanTipWorld.x, chamberCenterWorld.x, 0.46),
-        THREE.MathUtils.lerp(cleanTipWorld.y, chamberCenterWorld.y, 0.50),
-        THREE.MathUtils.lerp(cleanTipWorld.z, chamberCenterWorld.z, 0.46)
+        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.65),
+        THREE.MathUtils.lerp(neck1World.y, chamberCenterWorld.y, 0.75),
+        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.65)
       );
 
       const deepCoreWorld = new THREE.Vector3(
-        THREE.MathUtils.lerp(cleanTipWorld.x, chamberCenterWorld.x, 0.84),
+        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.88),
         chamberCenterWorld.y,
-        THREE.MathUtils.lerp(cleanTipWorld.z, chamberCenterWorld.z, 0.84)
+        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.88)
       );
 
-      // Pull any sharp sideways L-hook/barb vertices (dyCoronal <= hookCutoffBand)
-      // smoothly onto the bridge curve centerline so NO sharp thorn sticks out!
-      hookVerts.forEach(({ vIdx, dyCoronal }) => {
-        const uHook = 1.0 - (dyCoronal / Math.max(hookCutoffBand, 1e-4));
-        const targetWorld = neck1World.clone().lerp(cleanTipWorld, uHook * 0.85);
+      // B. Collapse ALL canal vertices below neck1Band (0%..27%) onto the bridge curve centerline
+      // so no horizontal L-bend or thorn (like in Tooth 27) can ever poke out to the side!
+      lowerBarbVerts.forEach(({ vIdx, dyCoronal }) => {
+        const uBarb = 1.0 - (dyCoronal / Math.max(lowerBarbBand, 1e-4));
+        const targetWorld = neck1World.clone().lerp(midBridgeWorld, uBarb * 0.90);
         const targetLocal = canalMesh.worldToLocal(targetWorld);
         posAttr.setXYZ(vIdx, targetLocal.x, targetLocal.y, targetLocal.z);
         modifiedCanalGeo = true;
@@ -805,7 +949,7 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       const localPts = [
         parentObj.worldToLocal(startInsideNeckWorld),
         parentObj.worldToLocal(neck1World.clone()),
-        parentObj.worldToLocal(cleanTipWorld),
+        parentObj.worldToLocal(midBridgeWorld),
         parentObj.worldToLocal(furcationEntryWorld),
         parentObj.worldToLocal(deepCoreWorld)
       ];
@@ -813,11 +957,11 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       const bridgeCurve = new THREE.CatmullRomCurve3(localPts, false, 'centripetal', 0.5);
       const bridgeGeo = createSeamlessTaperedTubeGeometry(
         bridgeCurve,
-        18,
-        12,
-        canalRadius * 0.96,
-        canalRadius * 1.06,
-        Math.max(canalRadius * 1.38, 0.058)
+        16,
+        10,
+        canalRadius * 0.94,
+        canalRadius * 1.00,
+        canalRadius * 1.15
       );
 
       const bridgeMesh = new THREE.Mesh(bridgeGeo);
