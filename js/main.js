@@ -12,8 +12,7 @@ import { setLoaderStatus, fetchManifest, loadSingleGLB } from './core/loader.js'
 import {
   classifyJawMesh,
   classifySingleToothMeshes,
-  buildProceduralDentalNerves,
-  injectSingleToothPulpIntoJaw
+  buildProceduralDentalNerves
 } from './anatomy/classifier.js';
 import { applyJawRegionFilter, applyMaterialsAndVisibility } from './anatomy/visibility.js';
 import {
@@ -62,6 +61,7 @@ if (window.Telegram && window.Telegram.WebApp) {
 
 const viewTitleEl = document.getElementById('view-title');
 let isStreamingJawPulps = false;
+const injectedJawPulpFdis = new Set();
 
 function updateBottomNavActiveState(activeId) {
   ['btn-full', 'btn-upper', 'btn-lower', 'btn-teeth'].forEach(id => {
@@ -73,8 +73,62 @@ function updateBottomNavActiveState(activeId) {
 }
 
 /**
- * Loads the single-tooth GLB model (or returns cached) and classifies its 3 layers
+ * Copies the exact 3D Pulp Chamber & Root Canals from a single-tooth GLB
+ * directly into the Full Jaw model in their native anatomical world coordinates
+ * (without shifting them to the center of the mouth).
  */
+function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
+  if (!singleToothRoot || !jawGroup) return;
+  const code = Number(fdi);
+  if (injectedJawPulpFdis.has(code)) return;
+
+  const nerveGroup = jawGroup.getObjectByName('ProceduralDentalNervesGroup');
+  if (!nerveGroup) return;
+
+  singleToothRoot.updateMatrixWorld(true);
+
+  const exactMeshes = [];
+  singleToothRoot.traverse(c => {
+    if (c.isMesh && c.userData.tissueType === 'pulp' && !c.userData.excludedSleeve) {
+      const clonedGeo = c.geometry.clone();
+      clonedGeo.applyMatrix4(c.matrixWorld);
+      clonedGeo.computeBoundingBox();
+      clonedGeo.computeBoundingSphere();
+
+      const clonedMesh = new THREE.Mesh(clonedGeo);
+      clonedMesh.name = `exact-jaw-pulp-${code}-${exactMeshes.length}`;
+      clonedMesh.userData.tissueType = 'pulp';
+      clonedMesh.userData.fdi = code;
+      clonedMesh.userData.isUpperArch = (code < 30);
+      clonedMesh.frustumCulled = false;
+      exactMeshes.push(clonedMesh);
+    }
+  });
+
+  if (exactMeshes.length === 0) return;
+
+  const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
+  if (slot) {
+    while (slot.children.length > 0) {
+      slot.remove(slot.children[0]);
+    }
+    exactMeshes.forEach(m => slot.add(m));
+  } else {
+    const toRemove = [];
+    nerveGroup.traverse(c => {
+      if (c.isMesh && c.userData.fdi === code && c.userData.tissueType === 'pulp') {
+        toRemove.push(c);
+      }
+    });
+    toRemove.forEach(c => {
+      if (c.parent) c.parent.remove(c);
+    });
+    exactMeshes.forEach(m => nerveGroup.add(m));
+  }
+
+  injectedJawPulpFdis.add(code);
+}
+
 async function ensureSingleToothLoaded(code) {
   let toothGroup = APP_STATE.cachedTeeth[code];
   if (!toothGroup) {
@@ -96,16 +150,11 @@ async function ensureSingleToothLoaded(code) {
   return toothGroup;
 }
 
-/**
- * Quietly streams the exact 3D pulp chambers & root canals from teeth/tooth-XX.glb
- * into the Full Jaw model in small non-blocking background batches so the Full Jaw
- * has the exact same root canals and boxy pulp chambers as the Single Tooth section.
- */
 async function streamExactToothPulpsIntoJaw(jawGroup) {
   if (isStreamingJawPulps || !jawGroup) return;
   isStreamingJawPulps = true;
 
-  const batchSize = 3;
+  const batchSize = 4;
   for (let i = 0; i < ALL_FDI_LIST.length; i += batchSize) {
     const batch = ALL_FDI_LIST.slice(i, i + batchSize);
     await Promise.all(
@@ -113,7 +162,7 @@ async function streamExactToothPulpsIntoJaw(jawGroup) {
         try {
           await ensureSingleToothLoaded(fdi);
         } catch (e) {
-          // Ignore individual network hiccups; procedural fallback remains in place
+          // Keep procedural fallback if single GLB fails
         }
       })
     );
@@ -127,8 +176,7 @@ async function streamExactToothPulpsIntoJaw(jawGroup) {
       }
     }
 
-    // Yield to browser render loop so FPS stays smooth
-    await new Promise(r => setTimeout(r, 45));
+    await new Promise(r => setTimeout(r, 40));
   }
 }
 
@@ -183,8 +231,6 @@ async function ensureJawBundleLoaded() {
   }
 
   APP_STATE.cachedJawGroup = jawGroup;
-
-  // Start background streaming of exact 1:1 single-tooth pulp chambers & canals into the jaw
   streamExactToothPulpsIntoJaw(jawGroup);
 
   return jawGroup;
