@@ -73,27 +73,65 @@ function updateBottomNavActiveState(activeId) {
 }
 
 /**
- * Computes the exact target world bounding box for a given tooth FDI inside the Full Jaw
- * using manifest.json bounds (pulp-chamber-XX or enamel-XX / dentin-XX) so a single-tooth
- * pulp centered at (0,0,0) is translated accurately into its real socket in the jaw.
+ * Physically removes any stray red/pulp/box artifact sitting in the empty oral cavity
+ * center (origin 0,0,0) or any oversized bounding-box mesh in the jaw view.
+ */
+function purgeCenterRedCubeArtifacts(jawGroup) {
+  if (!jawGroup) return;
+  jawGroup.updateMatrixWorld(true);
+
+  const toRemove = [];
+  jawGroup.traverse(c => {
+    if (!c.isMesh) return;
+    const tType = c.userData.tissueType;
+
+    // Check any internal/red mesh or untagged box mesh
+    if (tType === 'pulp' || tType === 'vessel_upper' || tType === 'vessel_lower' || /pulp|chamber|canal|box|cube/i.test(c.name || '')) {
+      const box = new THREE.Box3().setFromObject(c);
+      if (box.isEmpty()) return;
+
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+
+      // 1. No real tooth pulp sits inside the empty central oral cavity (|x| < 0.75 and |z| < 0.55)
+      // (Anterior incisors sit forward at z > 0.95; molars sit laterally at |x| > 1.15)
+      const isInEmptyMouthCenter = (Math.abs(center.x) < 0.78 && center.z < 0.65 && center.z > -0.95);
+
+      // 2. No single tooth pulp chamber or canal is wider than 0.65 units in X or Z
+      const isOversizedCube = (tType === 'pulp' && (size.x > 0.65 || size.z > 0.65));
+
+      if (isInEmptyMouthCenter || isOversizedCube) {
+        c.visible = false;
+        c.userData.excludedSleeve = true;
+        toRemove.push(c);
+      }
+    }
+  });
+
+  toRemove.forEach(m => {
+    if (m.parent) m.parent.remove(m);
+  });
+}
+
+/**
+ * Computes the exact target world position for a tooth FDI inside the Full Jaw.
  */
 function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox) {
   const manifestData = APP_STATE.manifestData;
   const isUpper = code < 30;
-  let targetCenter = null;
-  let scaleRatio = 1.0;
 
   if (manifestData) {
     const chamberBounds = manifestData.meshes?.[`pulp-chamber-${code}`]?.bounds;
     if (chamberBounds && !singleChamberBox.isEmpty()) {
       const minB = new THREE.Vector3(...chamberBounds[0]);
       const maxB = new THREE.Vector3(...chamberBounds[1]);
-      targetCenter = minB.clone().add(maxB).multiplyScalar(0.5);
+      const targetCenter = minB.clone().add(maxB).multiplyScalar(0.5);
 
       const targetSize = maxB.clone().sub(minB);
       const sourceSize = singleChamberBox.getSize(new THREE.Vector3());
+      let scaleRatio = 1.0;
       if (sourceSize.y > 1e-4 && targetSize.y > 1e-4) {
-        scaleRatio = THREE.MathUtils.clamp(targetSize.y / sourceSize.y, 0.65, 1.35);
+        scaleRatio = THREE.MathUtils.clamp(targetSize.y / sourceSize.y, 0.65, 1.25);
       }
       return {
         sourceRefCenter: singleChamberBox.getCenter(new THREE.Vector3()),
@@ -108,7 +146,7 @@ function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox)
     if (cervical) {
       const cervicalVec = new THREE.Vector3(...cervical);
       const axisVec = new THREE.Vector3(...(tData?.frame?.axis || [0, isUpper ? -1 : 1, 0])).normalize();
-      targetCenter = cervicalVec.clone().addScaledVector(axisVec, 0.20);
+      const targetCenter = cervicalVec.clone().addScaledVector(axisVec, 0.20);
       const refBox = !singleChamberBox.isEmpty() ? singleChamberBox : singleFullPulpBox;
       return {
         sourceRefCenter: refBox.getCenter(new THREE.Vector3()),
@@ -118,13 +156,24 @@ function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox)
     }
   }
 
+  // Fallback to computed 3D FDI tooth anchor if manifest entry was missing
+  const anchor = APP_STATE.fdiToothAnchors?.[code];
+  if (anchor) {
+    const refBox = !singleChamberBox.isEmpty() ? singleChamberBox : singleFullPulpBox;
+    return {
+      sourceRefCenter: refBox.getCenter(new THREE.Vector3()),
+      targetCenter: anchor.clone(),
+      scaleRatio: 1.0
+    };
+  }
+
   return null;
 }
 
 /**
  * Clones the exact 3D Pulp Chamber, Root Canals, and Bridges from a single-tooth GLB,
- * transforms them from local (0,0,0) coordinates to the tooth's true 3D socket in the jaw,
- * and replaces the procedural placeholder slot for that tooth.
+ * translates them to the tooth's true dental-arch socket, and discards any mesh that
+ * would land in the center of the mouth (0,0,0).
  */
 function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
   if (!singleToothRoot || !jawGroup) return;
@@ -142,6 +191,11 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
 
   singleToothRoot.traverse(c => {
     if (c.isMesh && c.userData.tissueType === 'pulp' && !c.userData.excludedSleeve) {
+      const b = new THREE.Box3().setFromObject(c);
+      const s = b.getSize(new THREE.Vector3());
+      // Skip any corrupted oversized bounding-box mesh inside the tooth GLB
+      if (s.x > 0.65 || s.z > 0.65) return;
+
       sourcePulpMeshes.push(c);
       singleFullPulpBox.expandByObject(c);
       const mName = (c.name || '').toLowerCase();
@@ -158,15 +212,20 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
 
   const { sourceRefCenter, targetCenter, scaleRatio } = alignInfo;
 
-  // Guard: only inject if targetCenter is a valid non-origin dental arch coordinate
-  const needTranslation = sourceRefCenter.distanceTo(targetCenter) > 0.05;
+  // Strict guard: never place any tooth pulp inside the empty central oral cavity (0,0,0)
+  if (Math.abs(targetCenter.x) < 0.75 && targetCenter.z < 0.65) {
+    return;
+  }
+
+  // Check if the single-tooth GLB is already in world jaw coordinates or centered at local (0,0,0)
+  const isCenteredAtOrigin = sourceRefCenter.distanceTo(targetCenter) > 0.25;
 
   const exactMeshes = [];
   sourcePulpMeshes.forEach((c, idx) => {
     const clonedGeo = c.geometry.clone();
     clonedGeo.applyMatrix4(c.matrixWorld);
 
-    if (needTranslation) {
+    if (isCenteredAtOrigin) {
       clonedGeo.translate(-sourceRefCenter.x, -sourceRefCenter.y, -sourceRefCenter.z);
       if (Math.abs(scaleRatio - 1.0) > 0.02) {
         clonedGeo.scale(scaleRatio, scaleRatio, scaleRatio);
@@ -177,6 +236,12 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
     clonedGeo.computeBoundingBox();
     clonedGeo.computeBoundingSphere();
 
+    // Final safety check on transformed geometry position
+    const finalCenter = clonedGeo.boundingBox.getCenter(new THREE.Vector3());
+    if (Math.abs(finalCenter.x) < 0.75 && finalCenter.z < 0.65) {
+      return;
+    }
+
     const clonedMesh = new THREE.Mesh(clonedGeo);
     clonedMesh.name = `exact-jaw-pulp-${code}-${idx}`;
     clonedMesh.userData.tissueType = 'pulp';
@@ -186,24 +251,14 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
     exactMeshes.push(clonedMesh);
   });
 
-  // Replace the procedural placeholder inside JawToothPulpSlot_${code}
+  if (exactMeshes.length === 0) return;
+
   const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
   if (slot) {
     while (slot.children.length > 0) {
       slot.remove(slot.children[0]);
     }
     exactMeshes.forEach(m => slot.add(m));
-  } else {
-    const toRemove = [];
-    nerveGroup.traverse(c => {
-      if (c.isMesh && c.userData.fdi === code && c.userData.tissueType === 'pulp') {
-        toRemove.push(c);
-      }
-    });
-    toRemove.forEach(c => {
-      if (c.parent) c.parent.remove(c);
-    });
-    exactMeshes.forEach(m => nerveGroup.add(m));
   }
 
   injectedJawPulpFdis.add(code);
@@ -231,40 +286,40 @@ async function ensureSingleToothLoaded(code) {
 }
 
 /**
- * Streams all 32 single-tooth pulp chambers and root canals into the Full Jaw model
+ * Loads all 32 single-tooth pulp chambers and root canals into the Full Jaw model
+ * while showing a clear progress loading indicator, then purges any center artifact.
  */
-async function streamExactToothPulpsIntoJaw(jawGroup) {
+async function loadAllExactToothPulpsWithIndicator(jawGroup) {
   if (isStreamingJawPulps || !jawGroup) return;
   isStreamingJawPulps = true;
 
-  const batchSize = 4;
-  for (let i = 0; i < ALL_FDI_LIST.length; i += batchSize) {
+  let loadedCount = 0;
+  const totalTeeth = ALL_FDI_LIST.length;
+  const batchSize = 8;
+
+  for (let i = 0; i < totalTeeth; i += batchSize) {
     const batch = ALL_FDI_LIST.slice(i, i + batchSize);
+    setLoaderStatus(`⏳ Loading 3D Dental Pulps & Root Canals (${loadedCount} / ${totalTeeth})...`, true);
+
     await Promise.all(
       batch.map(async (fdi) => {
         try {
           await ensureSingleToothLoaded(fdi);
         } catch (e) {
-          // Procedural fallback remains if a single tooth GLB fails
+          // Fallback remains in place if a file fails
+        } finally {
+          loadedCount++;
         }
       })
     );
-
-    if (APP_STATE.currentRoot === jawGroup) {
-      applyJawRegionFilter(jawGroup, APP_STATE.currentViewMode);
-      prepareExplodeOrigins(jawGroup);
-      applyMaterialsAndVisibility();
-      if (APP_STATE.explodeFactor > 0) {
-        applyExplodeTransform();
-      }
-    }
-
-    await new Promise(r => setTimeout(r, 35));
   }
+
+  purgeCenterRedCubeArtifacts(jawGroup);
 }
 
 async function ensureJawBundleLoaded() {
   if (APP_STATE.cachedJawGroup) {
+    purgeCenterRedCubeArtifacts(APP_STATE.cachedJawGroup);
     return APP_STATE.cachedJawGroup;
   }
 
@@ -314,7 +369,9 @@ async function ensureJawBundleLoaded() {
   }
 
   APP_STATE.cachedJawGroup = jawGroup;
-  streamExactToothPulpsIntoJaw(jawGroup);
+
+  // Load all 32 exact tooth pulps with a loading indicator & remove any center red cube
+  await loadAllExactToothPulpsWithIndicator(jawGroup);
 
   return jawGroup;
 }
@@ -342,6 +399,7 @@ export async function switchJawView(mode = 'full') {
     }
 
     const jawGroup = await ensureJawBundleLoaded();
+    purgeCenterRedCubeArtifacts(jawGroup);
 
     clearCurrentModel();
     APP_STATE.currentRoot = jawGroup;
