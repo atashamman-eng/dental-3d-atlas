@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Scientific Classifier, Full Upper/Lower Alveolar Nerve Plexus & Pulp Fusion
+   Scientific Classifier, Full-Length Root Canals & Seamless Canal-to-Pulp Fusion
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -111,7 +111,6 @@ export function classifyJawMesh(mesh, sourceFile, midY) {
   }
 
   if (sourceFile === 'neurovascular') {
-    // Filter out non-dental cranial nerves and schematic straight-stick lines
     if (
       /ophthalmic|facial[-_](nerve|temporal|zygomatic|buccal|marginal|cervical)|glossopharyngeal|vagus|hypoglossal|mandibular[-_]canal/.test(tag) ||
       /(anterior|middle|posterior)[-_]superior[-_]alveolar[-_]nerve|greater[-_]palatine[-_]nerve|nasopalatine[-_]nerve/.test(tag)
@@ -245,46 +244,68 @@ function createSeamlessTaperedTubeGeometry(curve, tubularSegments, radialSegment
 }
 
 /**
- * Extracts all root apex foramen points for a tooth from manifest.json landmarks,
- * plus their average centroid (since manifest.json uses 'apical-foramen-*', not 'apex').
+ * Extracts all root apex foramen entries ([key, Vector3]) and their centroid
+ * for a tooth from manifest.json landmarks and canal mesh bounds.
  */
-function getToothForaminaAndApex(toothData, isUpper) {
+function getToothForaminaEntries(fdi, toothData, manifestData, isUpper) {
   const lm = toothData?.landmarks || {};
-  const foramina = Object.entries(lm)
+  const entries = Object.entries(lm)
     .filter(([k]) => k.startsWith('apical-foramen'))
-    .map(([, pt]) => new THREE.Vector3(...pt));
+    .map(([k, pt]) => [k, new THREE.Vector3(...pt)]);
 
-  if (foramina.length === 0 && lm.apex) {
-    foramina.push(new THREE.Vector3(...lm.apex));
+  if (entries.length === 0 && lm.apex) {
+    entries.push(['apical-foramen-single', new THREE.Vector3(...lm.apex)]);
   }
 
-  if (foramina.length === 0) {
+  // Also check manifestData.meshes for any canal-*-fdi bounds not covered
+  if (manifestData?.meshes) {
+    const suffixRegex = new RegExp(`^canal-(.+)-${fdi}$`, 'i');
+    Object.entries(manifestData.meshes).forEach(([mKey, mMeta]) => {
+      const match = mKey.match(suffixRegex);
+      if (match && mMeta?.bounds) {
+        const suffix = match[1];
+        const expectedKey = `apical-foramen-${suffix}`;
+        if (!entries.some(([k]) => k === expectedKey)) {
+          const minB = new THREE.Vector3(...mMeta.bounds[0]);
+          const maxB = new THREE.Vector3(...mMeta.bounds[1]);
+          const apexPt = new THREE.Vector3(
+            (minB.x + maxB.x) * 0.5,
+            isUpper ? maxB.y : minB.y,
+            (minB.z + maxB.z) * 0.5
+          );
+          entries.push([expectedKey, apexPt]);
+        }
+      }
+    });
+  }
+
+  if (entries.length === 0) {
     const fallbackOrigin = lm['cervical-line'] || toothData?.frame?.origin;
     if (fallbackOrigin) {
-      foramina.push(
+      entries.push([
+        'apical-foramen-single',
         new THREE.Vector3(...fallbackOrigin).add(new THREE.Vector3(0, isUpper ? 1.05 : -1.05, 0))
-      );
+      ]);
     }
   }
 
-  if (foramina.length === 0) {
-    return { foramina: [], apexCenter: null };
+  if (entries.length === 0) {
+    return { entries: [], foramina: [], apexCenter: null };
   }
 
+  const foramina = entries.map(([, vec]) => vec);
   const apexCenter = new THREE.Vector3();
   foramina.forEach(f => apexCenter.add(f));
   apexCenter.divideScalar(foramina.length);
 
-  return { foramina, apexCenter };
+  return { entries, foramina, apexCenter };
 }
 
 /**
  * Builds:
- * 1. Complete, curved Upper Jaw Superior Alveolar Nerve Plexus (PSA, MSA, ASA)
- *    connecting the maxillary nerve trunks smoothly to every upper tooth root (11-28).
- * 2. Complete, continuous Lower Jaw Inferior Alveolar Nerve Trunk (Mandibular Canal)
- *    connecting the mandibular nerve trunks smoothly to every lower tooth root (31-48).
- * 3. Compact, small boxy-rounded Pulp Chambers & slender tapered Root Canals.
+ * 1. Complete Upper Jaw Superior Alveolar Nerve Plexus (PSA, MSA, ASA)
+ * 2. Complete Lower Jaw Inferior Alveolar Nerve Trunk (Mandibular Canal)
+ * 3. Full-length, complete Root Canals and Compact Boxy Pulp Chambers for all 32 teeth
  */
 export function buildProceduralDentalNerves(manifestData) {
   const nerveGroup = new THREE.Group();
@@ -294,7 +315,7 @@ export function buildProceduralDentalNerves(manifestData) {
     return nerveGroup;
   }
 
-  // 1. UPPER JAW: Complete Superior Alveolar Nerve Plexus (Right 18..11 & Left 28..21)
+  // 1. UPPER JAW: Complete Superior Alveolar Nerve Plexus (18..11 & 28..21)
   const upperSides = [
     {
       side: 'right',
@@ -325,7 +346,7 @@ export function buildProceduralDentalNerves(manifestData) {
       const tData = manifestData.teeth[String(fdi)];
       if (!tData) return;
 
-      const { foramina, apexCenter } = getToothForaminaAndApex(tData, true);
+      const { foramina, apexCenter } = getToothForaminaEntries(fdi, tData, manifestData, true);
       if (!apexCenter) return;
 
       const waveY = 0.38 + Math.sin(idx * 0.75) * 0.05;
@@ -340,7 +361,6 @@ export function buildProceduralDentalNerves(manifestData) {
     if (plexusNodes.length > 0) {
       upperFrontPlexusNodes.push(plexusNodes[plexusNodes.length - 1].plexusPt);
 
-      // Continuous Superior Dental Plexus Arch running above all 8 teeth in the quadrant
       const mainArchPoints = [
         cfg.trunkOrigin,
         cfg.psaControl,
@@ -348,7 +368,6 @@ export function buildProceduralDentalNerves(manifestData) {
       ];
       nerveGroup.add(createCurvedTubeMesh(mainArchPoints, 0.038, 52, 8, 'nerve_upper', true));
 
-      // Curved Middle Superior Alveolar (MSA) branch into premolar region
       if (plexusNodes.length >= 5) {
         const premolarTarget = plexusNodes[3].plexusPt.clone().lerp(plexusNodes[4].plexusPt, 0.5);
         const msaMid = cfg.msaOrigin.clone().lerp(premolarTarget, 0.52);
@@ -359,7 +378,6 @@ export function buildProceduralDentalNerves(manifestData) {
         );
       }
 
-      // Curved Anterior Superior Alveolar (ASA) branch sweeping down to canine & incisors
       if (plexusNodes.length >= 7) {
         const canineNode = plexusNodes[5].plexusPt;
         const lateralNode = plexusNodes[6].plexusPt;
@@ -379,7 +397,6 @@ export function buildProceduralDentalNerves(manifestData) {
         );
       }
 
-      // Smooth S-curved feeder branches from the plexus arch into EVERY upper tooth root apex
       plexusNodes.forEach(({ fdi, tData, foramina, plexusPt }) => {
         const buccal = new THREE.Vector3(...(tData.frame?.buccal || [cfg.signX, 0, 0])).normalize();
         const mesial = new THREE.Vector3(...(tData.frame?.mesial || [0, 0, 1])).normalize();
@@ -392,14 +409,13 @@ export function buildProceduralDentalNerves(manifestData) {
             .addScaledVector(buccal, -0.02);
 
           nerveGroup.add(
-            createCurvedTubeMesh([plexusPt, c1, c2, foramenVec], 0.022, 12, 6, 'nerve_upper', true, fdi)
+            createCurvedTubeMesh([plexusPt, c1, c2, foramenVec], 0.024, 12, 6, 'nerve_upper', true, fdi)
           );
         });
       });
     }
   });
 
-  // Connect Right (11) and Left (21) Superior Dental Plexus across the anterior midline
   if (upperFrontPlexusNodes.length === 2) {
     const midPt = upperFrontPlexusNodes[0].clone().lerp(upperFrontPlexusNodes[1], 0.5);
     midPt.y += 0.05;
@@ -416,7 +432,7 @@ export function buildProceduralDentalNerves(manifestData) {
     );
   }
 
-  // 2. LOWER JAW: Continuous Inferior Alveolar Nerve Trunk (Mandibular Canal) + Root Feeders
+  // 2. LOWER JAW: Continuous Inferior Alveolar Nerve Trunk + Root Feeders
   const lowerSides = [
     {
       side: 'right',
@@ -443,7 +459,7 @@ export function buildProceduralDentalNerves(manifestData) {
       const tData = manifestData.teeth[String(fdi)];
       if (!tData) return;
 
-      const { foramina, apexCenter } = getToothForaminaAndApex(tData, false);
+      const { foramina, apexCenter } = getToothForaminaEntries(fdi, tData, manifestData, false);
       if (!apexCenter) return;
 
       const depthBelowApex = 0.34 + Math.sin(idx * 0.65) * 0.04;
@@ -458,7 +474,6 @@ export function buildProceduralDentalNerves(manifestData) {
     if (canalNodes.length > 0) {
       lowerFrontCanalNodes.push(canalNodes[canalNodes.length - 1].canalPt);
 
-      // Continuous Inferior Alveolar Nerve Trunk running through the mandible below all 8 teeth
       const mandibularTrunkPts = [
         cfg.ramusEntry,
         cfg.angleTurn,
@@ -466,7 +481,6 @@ export function buildProceduralDentalNerves(manifestData) {
       ];
       nerveGroup.add(createCurvedTubeMesh(mandibularTrunkPts, 0.042, 52, 8, 'nerve_lower', false));
 
-      // Smooth S-curved feeder branches rising from the mandibular trunk into every lower tooth root apex
       canalNodes.forEach(({ fdi, tData, foramina, canalPt }) => {
         const buccal = new THREE.Vector3(...(tData.frame?.buccal || [cfg.signX, 0, 1])).normalize();
         const mesial = new THREE.Vector3(...(tData.frame?.mesial || [1, 0, 0])).normalize();
@@ -479,14 +493,13 @@ export function buildProceduralDentalNerves(manifestData) {
             .addScaledVector(buccal, -0.02);
 
           nerveGroup.add(
-            createCurvedTubeMesh([canalPt, mid1, mid2, foramenVec], 0.022, 10, 6, 'nerve_lower', false, fdi)
+            createCurvedTubeMesh([canalPt, mid1, mid2, foramenVec], 0.024, 10, 6, 'nerve_lower', false, fdi)
           );
         });
       });
     }
   });
 
-  // Connect Right (41) and Left (31) Inferior Alveolar Incisive Nerve across the lower midline
   if (lowerFrontCanalNodes.length === 2) {
     const midLowerPt = lowerFrontCanalNodes[0].clone().lerp(lowerFrontCanalNodes[1], 0.5);
     midLowerPt.y -= 0.03;
@@ -503,7 +516,7 @@ export function buildProceduralDentalNerves(manifestData) {
     );
   }
 
-  // 3. INTERNAL DENTAL PULP CHAMBERS & ROOT CANALS (Compact Boxy Chambers + Tapered Canals)
+  // 3. INTERNAL DENTAL PULP CHAMBERS & FULL-LENGTH ROOT CANALS IN JAW
   const sharedBoxyPulpGeo = new THREE.BoxGeometry(1, 1, 1, 6, 6, 6);
   const bPos = sharedBoxyPulpGeo.attributes.position;
   for (let i = 0; i < bPos.count; i++) {
@@ -532,7 +545,7 @@ export function buildProceduralDentalNerves(manifestData) {
     const buccal = new THREE.Vector3(...(toothData.frame?.buccal || [0, 0, 1])).normalize();
     const mesial = new THREE.Vector3(...(toothData.frame?.mesial || [1, 0, 0])).normalize();
 
-    const { foramina } = getToothForaminaAndApex(toothData, isUpper);
+    const { entries: foraminaEntries } = getToothForaminaEntries(fdi, toothData, manifestData, isUpper);
 
     const toothPulpSlot = new THREE.Group();
     toothPulpSlot.name = `JawToothPulpSlot_${fdi}`;
@@ -541,9 +554,9 @@ export function buildProceduralDentalNerves(manifestData) {
     const chamberBounds = manifestData.meshes?.[`pulp-chamber-${fdi}`]?.bounds;
     let chamberCenter = cervicalVec.clone().addScaledVector(axisVec, 0.20);
     let chamberSize = new THREE.Vector3(
-      toothNumberInQuad >= 6 ? 0.22 : (toothNumberInQuad >= 4 ? 0.15 : 0.11),
-      0.22,
-      toothNumberInQuad >= 6 ? 0.22 : (toothNumberInQuad >= 4 ? 0.16 : 0.11)
+      toothNumberInQuad >= 6 ? 0.24 : (toothNumberInQuad >= 4 ? 0.16 : 0.12),
+      0.24,
+      toothNumberInQuad >= 6 ? 0.24 : (toothNumberInQuad >= 4 ? 0.17 : 0.12)
     );
 
     if (chamberBounds) {
@@ -556,9 +569,9 @@ export function buildProceduralDentalNerves(manifestData) {
     const chamberMesh = new THREE.Mesh(sharedBoxyPulpGeo);
     chamberMesh.position.copy(chamberCenter);
     chamberMesh.scale.set(
-      THREE.MathUtils.clamp(chamberSize.x * 0.72, 0.09, 0.24),
-      THREE.MathUtils.clamp(chamberSize.y * 0.74, 0.11, 0.25),
-      THREE.MathUtils.clamp(chamberSize.z * 0.72, 0.09, 0.24)
+      THREE.MathUtils.clamp(chamberSize.x * 0.88, 0.11, 0.26),
+      THREE.MathUtils.clamp(chamberSize.y * 0.90, 0.13, 0.28),
+      THREE.MathUtils.clamp(chamberSize.z * 0.88, 0.11, 0.26)
     );
     chamberMesh.name = `dental-pulp-chamber-${fdi}`;
     chamberMesh.userData.tissueType = 'pulp';
@@ -567,8 +580,10 @@ export function buildProceduralDentalNerves(manifestData) {
     chamberMesh.frustumCulled = false;
     toothPulpSlot.add(chamberMesh);
 
-    foramina.forEach((rawForamenVec, rIdx) => {
-      const foramenVec = rawForamenVec.clone().lerp(cervicalVec, 0.07);
+    // Full-length root canals starting directly at foramenVec (0% retraction!) through canalBounds into chamberCenter
+    foraminaEntries.forEach(([key, foramenVec], rIdx) => {
+      const canalSuffix = key.replace('apical-foramen-', '');
+      const canalBounds = manifestData.meshes?.[`canal-${canalSuffix}-${fdi}`]?.bounds;
 
       const radialDir = foramenVec.clone().sub(cervicalVec);
       radialDir.y = 0;
@@ -579,21 +594,32 @@ export function buildProceduralDentalNerves(manifestData) {
         radialDir.copy(buccal);
       }
 
-      const midCanalPt = foramenVec.clone().lerp(cervicalVec, 0.46)
-        .addScaledVector(radialDir, foramina.length > 1 ? 0.08 : 0.04)
-        .addScaledVector(mesial, (rIdx % 2 === 0 ? -1 : 1) * 0.025);
+      let midCanalPt = foramenVec.clone().lerp(cervicalVec, 0.48)
+        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.09 : 0.04)
+        .addScaledVector(mesial, (rIdx % 2 === 0 ? -1 : 1) * 0.03);
 
-      const orificePt = cervicalVec.clone().lerp(chamberCenter, 0.48)
-        .addScaledVector(radialDir, foramina.length > 1 ? 0.045 : 0.01);
+      if (canalBounds) {
+        const cMin = new THREE.Vector3(...canalBounds[0]);
+        const cMax = new THREE.Vector3(...canalBounds[1]);
+        const cMid = cMin.clone().add(cMax).multiplyScalar(0.5);
+        midCanalPt.lerp(cMid, 0.72);
+      }
+
+      const orificePt = cervicalVec.clone().lerp(chamberCenter, 0.45)
+        .addScaledVector(radialDir, foraminaEntries.length > 1 ? 0.055 : 0.015);
 
       const canalCurve = new THREE.CatmullRomCurve3(
-        [foramenVec, midCanalPt, orificePt, chamberCenter],
+        [foramenVec.clone(), midCanalPt, orificePt, chamberCenter.clone()],
         false,
         'centripetal',
         0.5
       );
 
-      const canalGeo = createSeamlessTaperedTubeGeometry(canalCurve, 14, 8, 0.011, 0.024, 0.035);
+      const startR = 0.022;
+      const midR = toothNumberInQuad >= 6 ? 0.038 : 0.042;
+      const endR = toothNumberInQuad >= 6 ? 0.052 : 0.056;
+
+      const canalGeo = createSeamlessTaperedTubeGeometry(canalCurve, 18, 10, startR, midR, endR);
       const canalMesh = new THREE.Mesh(canalGeo);
       canalMesh.name = `dental-tapered-canal-${fdi}-${rIdx}`;
       canalMesh.userData.tissueType = 'pulp';
@@ -610,7 +636,7 @@ export function buildProceduralDentalNerves(manifestData) {
 }
 
 /**
- * Compact, anatomical boxy-with-soft-edges Pulp Chamber Refiner.
+ * Refines the pulp chamber into a full-cavity boxy cushion with softly beveled corners.
  */
 function refineCompactBoxyPulpChamber(chamberMesh) {
   const geo = chamberMesh?.geometry;
@@ -628,7 +654,7 @@ function refineCompactBoxyPulpChamber(chamberMesh) {
   const hy = Math.max((bbox.max.y - bbox.min.y) * 0.5, 1e-4);
   const hz = Math.max((bbox.max.z - bbox.min.z) * 0.5, 1e-4);
 
-  const safeScale = 0.94;
+  const fillScale = 1.02;
   const count = posAttr.count;
   const newPos = new Float32Array(count * 3);
   const newNorm = new Float32Array(count * 3);
@@ -640,14 +666,14 @@ function refineCompactBoxyPulpChamber(chamberMesh) {
 
     const m3 = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz));
     const pNorm = Math.pow(
-      Math.pow(Math.abs(nx), 5.5) + Math.pow(Math.abs(ny), 5.5) + Math.pow(Math.abs(nz), 5.5),
-      1 / 5.5
+      Math.pow(Math.abs(nx), 5.0) + Math.pow(Math.abs(ny), 5.0) + Math.pow(Math.abs(nz), 5.0),
+      1 / 5.0
     );
-    const bevelFactor = pNorm > 1e-5 ? THREE.MathUtils.lerp(1.0, m3 / pNorm, 0.38) : 1.0;
+    const bevelFactor = pNorm > 1e-5 ? THREE.MathUtils.lerp(1.0, m3 / pNorm, 0.42) : 1.0;
 
-    const sx = nx * bevelFactor * safeScale;
-    const sy = ny * bevelFactor * safeScale;
-    const sz = nz * bevelFactor * safeScale;
+    const sx = nx * bevelFactor * fillScale;
+    const sy = ny * bevelFactor * fillScale;
+    const sz = nz * bevelFactor * fillScale;
 
     newPos[i * 3] = cx + sx * hx;
     newPos[i * 3 + 1] = cy + sy * hy;
@@ -748,6 +774,11 @@ function extractCanalIslands(canalMesh) {
   };
 }
 
+/**
+ * Classifies single-tooth meshes, preserves 100% of every root canal's full length
+ * from root apex to coronal opening, and connects the coronal end of every root canal
+ * seamlessly into the pulp chamber without any protruding barbs or gaps.
+ */
 export function classifySingleToothMeshes(rootObj, fdi) {
   const isUpper = Number(fdi) < 30;
   let chamberMesh = null;
@@ -795,7 +826,6 @@ export function classifySingleToothMeshes(rootObj, fdi) {
 
   const chamberBox = new THREE.Box3().setFromObject(chamberMesh);
   const chamberCenterWorld = chamberBox.getCenter(new THREE.Vector3());
-  const isMultiCanalTooth = canalMeshes.length >= 2 || [14, 15, 16, 17, 18, 24, 25, 26, 27, 28, 36, 37, 38, 46, 47, 48].includes(Number(fdi));
 
   canalMeshes.forEach((canalMesh, idx) => {
     const posAttr = canalMesh.geometry?.attributes?.position;
@@ -820,13 +850,13 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       activeCanalIslands.push(islands[0]);
     } else {
       islands.forEach(isl => {
+        const islSpan = isl.maxY - isl.minY;
         const distFromApex = isUpper
           ? (meshMaxY - isl.maxY)
           : (isl.minY - meshMinY);
 
-        if (distFromApex < meshSpanY * 0.42) {
-          activeCanalIslands.push(isl);
-        } else {
+        // Collapse ONLY tiny disconnected coronal roof pegs (never real root canals!)
+        if (distFromApex > meshSpanY * 0.55 && islSpan < meshSpanY * 0.35) {
           isl.indices.forEach(vIdx => {
             posAttr.setXYZ(
               vIdx,
@@ -836,6 +866,8 @@ export function classifySingleToothMeshes(rootObj, fdi) {
             );
           });
           modifiedCanalGeo = true;
+        } else {
+          activeCanalIslands.push(isl);
         }
       });
 
@@ -844,21 +876,21 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       }
     }
 
+    // For EVERY active canal island, keep 100% of its root length and connect its coronal end to the pulp chamber
     activeCanalIslands.forEach((isl, islIdx) => {
       const islSpanY = Math.max(isl.maxY - isl.minY, 0.08);
       const coronalY = isUpper ? isl.minY : isl.maxY;
       const apicalY = isUpper ? isl.maxY : isl.minY;
 
-      const lowerBarbBand = Math.max(Math.min(islSpanY * 0.27, 0.22), 0.07);
-      const neck1Band = Math.max(Math.min(islSpanY * 0.34, 0.28), 0.10);
-      const neck2Band = Math.max(Math.min(islSpanY * 0.48, 0.40), 0.16);
-      const apicalRetractBand = Math.max(islSpanY * 0.22, 0.12);
+      const tipBand = Math.max(Math.min(islSpanY * 0.10, 0.08), 0.025);
+      const neck1Band = Math.max(Math.min(islSpanY * 0.24, 0.19), 0.06);
+      const neck2Band = Math.max(Math.min(islSpanY * 0.38, 0.31), 0.11);
+      const apexTipBand = Math.max(islSpanY * 0.06, 0.03);
 
-      const lowerBarbVerts = [];
+      const tipVerts = [];
       const neck1Verts = [];
       const neck2Verts = [];
-      const apicalVerts = [];
-      const subApicalVerts = [];
+      const apexTipVerts = [];
 
       for (let k = 0; k < isl.indices.length; k++) {
         const vIdx = isl.indices[k];
@@ -866,14 +898,12 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         const dyCoronal = Math.abs(v.y - coronalY);
         const dyApical = Math.abs(v.y - apicalY);
 
-        if (dyApical <= apicalRetractBand) {
-          apicalVerts.push({ vIdx, v, dyApical });
-        } else if (dyApical <= apicalRetractBand * 1.6) {
-          subApicalVerts.push(v);
+        if (dyApical <= apexTipBand) {
+          apexTipVerts.push({ vIdx, v, dyApical });
         }
 
-        if (dyCoronal <= lowerBarbBand) {
-          lowerBarbVerts.push({ vIdx, v, dyCoronal });
+        if (dyCoronal <= tipBand) {
+          tipVerts.push({ vIdx, v, dyCoronal });
         } else if (dyCoronal <= neck1Band) {
           neck1Verts.push(v);
         } else if (dyCoronal <= neck2Band) {
@@ -881,37 +911,35 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         }
       }
 
-      // Retract apical 22% inward so red tips never poke through the root apex
-      if (apicalVerts.length > 0) {
-        const subApexCenter = new THREE.Vector3();
-        if (subApicalVerts.length > 0) {
-          subApicalVerts.forEach(v => subApexCenter.add(v));
-          subApexCenter.divideScalar(subApicalVerts.length);
-        } else {
-          subApexCenter.copy(chamberCenterWorld);
-        }
+      // Gently taper only the extreme 6% apical tip radially around its own tip centroid
+      // (preserving 100% of the canal's length all the way to the root apex!)
+      if (apexTipVerts.length >= 2) {
+        const apexCentroid = new THREE.Vector3();
+        apexTipVerts.forEach(a => apexCentroid.add(a.v));
+        apexCentroid.divideScalar(apexTipVerts.length);
 
-        apicalVerts.forEach(({ vIdx, v, dyApical }) => {
-          const uApex = 1.0 - (dyApical / Math.max(apicalRetractBand, 1e-4));
-          v.lerp(subApexCenter, uApex * 0.38);
+        apexTipVerts.forEach(({ vIdx, v, dyApical }) => {
+          const uTip = 1.0 - (dyApical / Math.max(apexTipBand, 1e-4));
+          v.x = THREE.MathUtils.lerp(v.x, apexCentroid.x, uTip * 0.35);
+          v.z = THREE.MathUtils.lerp(v.z, apexCentroid.z, uTip * 0.35);
           const localV = canalMesh.worldToLocal(v.clone());
           posAttr.setXYZ(vIdx, localV.x, localV.y, localV.z);
           modifiedCanalGeo = true;
         });
       }
 
-      // Single-canal anterior teeth are already seamlessly connected in the GLB
-      if (!isMultiCanalTooth) return;
+      if (tipVerts.length === 0) return;
 
-      if (lowerBarbVerts.length === 0 && neck1Verts.length === 0) return;
+      const tipWorld = new THREE.Vector3();
+      tipVerts.forEach(t => tipWorld.add(t.v));
+      tipWorld.divideScalar(tipVerts.length);
 
       const neck1World = new THREE.Vector3();
       if (neck1Verts.length > 0) {
         neck1Verts.forEach(v => neck1World.add(v));
         neck1World.divideScalar(neck1Verts.length);
       } else {
-        lowerBarbVerts.forEach(h => neck1World.add(h.v));
-        neck1World.divideScalar(lowerBarbVerts.length);
+        neck1World.copy(tipWorld).add(new THREE.Vector3(0, isUpper ? 0.10 : -0.10, 0));
       }
 
       const neck2World = new THREE.Vector3();
@@ -919,22 +947,24 @@ export function classifySingleToothMeshes(rootObj, fdi) {
         neck2Verts.forEach(v => neck2World.add(v));
         neck2World.divideScalar(neck2Verts.length);
       } else {
-        neck2World.copy(neck1World).add(new THREE.Vector3(0, isUpper ? 0.14 : -0.14, 0));
+        neck2World.copy(neck1World).add(new THREE.Vector3(0, isUpper ? 0.12 : -0.12, 0));
       }
 
-      const incomingDir = neck1World.clone().sub(neck2World);
+      const incomingDir = tipWorld.clone().sub(neck1World);
       if (incomingDir.lengthSq() > 1e-6) {
         incomingDir.normalize();
       } else {
         incomingDir.set(0, isUpper ? -1 : 1, 0);
       }
 
-      const sampleForRadius = neck1Verts.length >= 4 ? neck1Verts : lowerBarbVerts.map(h => h.v);
+      // Measure canal radius at neck1World
+      const sampleForRadius = neck1Verts.length >= 4 ? neck1Verts : tipVerts.map(t => t.v);
+      const sampleCenter = neck1Verts.length >= 4 ? neck1World : tipWorld;
       let sumRadius = 0;
       const diff = new THREE.Vector3();
 
       sampleForRadius.forEach(v => {
-        diff.copy(v).sub(neck1World);
+        diff.copy(v).sub(sampleCenter);
         const along = diff.dot(incomingDir);
         const perpSq = Math.max(0, diff.lengthSq() - along * along);
         sumRadius += Math.sqrt(perpSq);
@@ -942,41 +972,47 @@ export function classifySingleToothMeshes(rootObj, fdi) {
 
       const measuredRadius = sampleForRadius.length > 0
         ? (sumRadius / sampleForRadius.length)
-        : 0.034;
-      const canalRadius = THREE.MathUtils.clamp(measuredRadius, 0.026, 0.044);
+        : 0.038;
+      const canalRadius = THREE.MathUtils.clamp(measuredRadius, 0.030, 0.052);
 
-      const startInsideNeckWorld = neck2World.clone().lerp(neck1World, 0.50);
+      // Radially clamp any sticking-out coronal bevel lip strictly inside the cylinder of the bridge
+      // (preserving the full 3D cylinder thickness without collapsing vertices to a 1D line!)
+      const maxLipRadius = canalRadius * 0.90;
+      tipVerts.forEach(({ vIdx, v, dyCoronal }) => {
+        const u = 1.0 - (dyCoronal / Math.max(tipBand, 1e-4));
+        const axisPt = neck1World.clone().lerp(tipWorld, u);
+        const radialVec = v.clone().sub(axisPt);
+        radialVec.y = 0;
+        const rLen = radialVec.length();
+        if (rLen > maxLipRadius) {
+          radialVec.multiplyScalar(maxLipRadius / rLen);
+          v.x = axisPt.x + radialVec.x;
+          v.z = axisPt.z + radialVec.z;
+          const localV = canalMesh.worldToLocal(v.clone());
+          posAttr.setXYZ(vIdx, localV.x, localV.y, localV.z);
+          modifiedCanalGeo = true;
+        }
+      });
 
-      const midBridgeWorld = new THREE.Vector3(
-        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.35),
-        THREE.MathUtils.lerp(neck1World.y, chamberCenterWorld.y, 0.42),
-        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.35)
-      );
+      // Route bridge directly through neck1World -> tipWorld -> furcationEntryWorld -> chamberCenterWorld
+      const startInsideNeckWorld = neck2World.clone().lerp(neck1World, 0.45);
 
       const furcationEntryWorld = new THREE.Vector3(
-        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.65),
-        THREE.MathUtils.lerp(neck1World.y, chamberCenterWorld.y, 0.75),
-        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.65)
+        THREE.MathUtils.lerp(tipWorld.x, chamberCenterWorld.x, 0.48),
+        THREE.MathUtils.lerp(tipWorld.y, chamberCenterWorld.y, 0.52),
+        THREE.MathUtils.lerp(tipWorld.z, chamberCenterWorld.z, 0.48)
       );
 
       const deepCoreWorld = new THREE.Vector3(
-        THREE.MathUtils.lerp(neck1World.x, chamberCenterWorld.x, 0.88),
+        THREE.MathUtils.lerp(tipWorld.x, chamberCenterWorld.x, 0.85),
         chamberCenterWorld.y,
-        THREE.MathUtils.lerp(neck1World.z, chamberCenterWorld.z, 0.88)
+        THREE.MathUtils.lerp(tipWorld.z, chamberCenterWorld.z, 0.85)
       );
-
-      lowerBarbVerts.forEach(({ vIdx, dyCoronal }) => {
-        const uBarb = 1.0 - (dyCoronal / Math.max(lowerBarbBand, 1e-4));
-        const targetWorld = neck1World.clone().lerp(midBridgeWorld, uBarb * 0.90);
-        const targetLocal = canalMesh.worldToLocal(targetWorld);
-        posAttr.setXYZ(vIdx, targetLocal.x, targetLocal.y, targetLocal.z);
-        modifiedCanalGeo = true;
-      });
 
       const localPts = [
         parentObj.worldToLocal(startInsideNeckWorld),
         parentObj.worldToLocal(neck1World.clone()),
-        parentObj.worldToLocal(midBridgeWorld),
+        parentObj.worldToLocal(tipWorld.clone()),
         parentObj.worldToLocal(furcationEntryWorld),
         parentObj.worldToLocal(deepCoreWorld)
       ];
@@ -984,11 +1020,11 @@ export function classifySingleToothMeshes(rootObj, fdi) {
       const bridgeCurve = new THREE.CatmullRomCurve3(localPts, false, 'centripetal', 0.5);
       const bridgeGeo = createSeamlessTaperedTubeGeometry(
         bridgeCurve,
-        16,
-        10,
-        canalRadius * 0.94,
-        canalRadius * 1.00,
-        canalRadius * 1.15
+        18,
+        12,
+        canalRadius * 1.02,
+        canalRadius * 1.14,
+        Math.max(canalRadius * 1.36, 0.056)
       );
 
       const bridgeMesh = new THREE.Mesh(bridgeGeo);
