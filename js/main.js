@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { APP_STATE } from './data/config.js';
 import { ANATOMICAL_TISSUES } from './data/tissues.js';
+import { ALL_FDI_LIST } from './data/teeth-db.js';
 import { scene, renderer, clearCurrentModel, setRendererQuality } from './core/scene.js';
 import { camera, controls, fitCameraToObject, initResizeHandler } from './core/camera.js';
 import { setLoaderStatus, fetchManifest, loadSingleGLB } from './core/loader.js';
@@ -59,6 +60,8 @@ if (window.Telegram && window.Telegram.WebApp) {
 }
 
 const viewTitleEl = document.getElementById('view-title');
+let isStreamingJawPulps = false;
+const injectedJawPulpFdis = new Set();
 
 function updateBottomNavActiveState(activeId) {
   ['btn-full', 'btn-upper', 'btn-lower', 'btn-teeth'].forEach(id => {
@@ -67,6 +70,143 @@ function updateBottomNavActiveState(activeId) {
       btn.classList.toggle('active', id === activeId);
     }
   });
+}
+
+/**
+ * Computes the exact target world bounding box for a given tooth FDI inside the Full Jaw
+ * using manifest.json bounds (pulp-chamber-XX or enamel-XX / dentin-XX) so a single-tooth
+ * pulp centered at (0,0,0) is translated accurately into its real socket in the jaw.
+ */
+function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox) {
+  const manifestData = APP_STATE.manifestData;
+  const isUpper = code < 30;
+  let targetCenter = null;
+  let scaleRatio = 1.0;
+
+  if (manifestData) {
+    const chamberBounds = manifestData.meshes?.[`pulp-chamber-${code}`]?.bounds;
+    if (chamberBounds && !singleChamberBox.isEmpty()) {
+      const minB = new THREE.Vector3(...chamberBounds[0]);
+      const maxB = new THREE.Vector3(...chamberBounds[1]);
+      targetCenter = minB.clone().add(maxB).multiplyScalar(0.5);
+
+      const targetSize = maxB.clone().sub(minB);
+      const sourceSize = singleChamberBox.getSize(new THREE.Vector3());
+      if (sourceSize.y > 1e-4 && targetSize.y > 1e-4) {
+        scaleRatio = THREE.MathUtils.clamp(targetSize.y / sourceSize.y, 0.65, 1.35);
+      }
+      return {
+        sourceRefCenter: singleChamberBox.getCenter(new THREE.Vector3()),
+        targetCenter,
+        scaleRatio
+      };
+    }
+
+    const tData = manifestData.teeth?.[String(code)];
+    const lm = tData?.landmarks;
+    const cervical = lm?.['cervical-line'] || tData?.frame?.origin;
+    if (cervical) {
+      const cervicalVec = new THREE.Vector3(...cervical);
+      const axisVec = new THREE.Vector3(...(tData?.frame?.axis || [0, isUpper ? -1 : 1, 0])).normalize();
+      targetCenter = cervicalVec.clone().addScaledVector(axisVec, 0.20);
+      const refBox = !singleChamberBox.isEmpty() ? singleChamberBox : singleFullPulpBox;
+      return {
+        sourceRefCenter: refBox.getCenter(new THREE.Vector3()),
+        targetCenter,
+        scaleRatio: 1.0
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Clones the exact 3D Pulp Chamber, Root Canals, and Bridges from a single-tooth GLB,
+ * transforms them from local (0,0,0) coordinates to the tooth's true 3D socket in the jaw,
+ * and replaces the procedural placeholder slot for that tooth.
+ */
+function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
+  if (!singleToothRoot || !jawGroup) return;
+  const code = Number(fdi);
+  if (injectedJawPulpFdis.has(code)) return;
+
+  const nerveGroup = jawGroup.getObjectByName('ProceduralDentalNervesGroup');
+  if (!nerveGroup) return;
+
+  singleToothRoot.updateMatrixWorld(true);
+
+  const singleChamberBox = new THREE.Box3();
+  const singleFullPulpBox = new THREE.Box3();
+  const sourcePulpMeshes = [];
+
+  singleToothRoot.traverse(c => {
+    if (c.isMesh && c.userData.tissueType === 'pulp' && !c.userData.excludedSleeve) {
+      sourcePulpMeshes.push(c);
+      singleFullPulpBox.expandByObject(c);
+      const mName = (c.name || '').toLowerCase();
+      if (/chamber/.test(mName) && !/bridge/.test(mName)) {
+        singleChamberBox.expandByObject(c);
+      }
+    }
+  });
+
+  if (sourcePulpMeshes.length === 0 || singleFullPulpBox.isEmpty()) return;
+
+  const alignInfo = getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox);
+  if (!alignInfo || !alignInfo.targetCenter) return;
+
+  const { sourceRefCenter, targetCenter, scaleRatio } = alignInfo;
+
+  // Guard: only inject if targetCenter is a valid non-origin dental arch coordinate
+  const needTranslation = sourceRefCenter.distanceTo(targetCenter) > 0.05;
+
+  const exactMeshes = [];
+  sourcePulpMeshes.forEach((c, idx) => {
+    const clonedGeo = c.geometry.clone();
+    clonedGeo.applyMatrix4(c.matrixWorld);
+
+    if (needTranslation) {
+      clonedGeo.translate(-sourceRefCenter.x, -sourceRefCenter.y, -sourceRefCenter.z);
+      if (Math.abs(scaleRatio - 1.0) > 0.02) {
+        clonedGeo.scale(scaleRatio, scaleRatio, scaleRatio);
+      }
+      clonedGeo.translate(targetCenter.x, targetCenter.y, targetCenter.z);
+    }
+
+    clonedGeo.computeBoundingBox();
+    clonedGeo.computeBoundingSphere();
+
+    const clonedMesh = new THREE.Mesh(clonedGeo);
+    clonedMesh.name = `exact-jaw-pulp-${code}-${idx}`;
+    clonedMesh.userData.tissueType = 'pulp';
+    clonedMesh.userData.fdi = code;
+    clonedMesh.userData.isUpperArch = (code < 30);
+    clonedMesh.frustumCulled = false;
+    exactMeshes.push(clonedMesh);
+  });
+
+  // Replace the procedural placeholder inside JawToothPulpSlot_${code}
+  const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
+  if (slot) {
+    while (slot.children.length > 0) {
+      slot.remove(slot.children[0]);
+    }
+    exactMeshes.forEach(m => slot.add(m));
+  } else {
+    const toRemove = [];
+    nerveGroup.traverse(c => {
+      if (c.isMesh && c.userData.fdi === code && c.userData.tissueType === 'pulp') {
+        toRemove.push(c);
+      }
+    });
+    toRemove.forEach(c => {
+      if (c.parent) c.parent.remove(c);
+    });
+    exactMeshes.forEach(m => nerveGroup.add(m));
+  }
+
+  injectedJawPulpFdis.add(code);
 }
 
 async function ensureSingleToothLoaded(code) {
@@ -82,7 +222,45 @@ async function ensureSingleToothLoaded(code) {
     toothGroup.add(loadedTooth);
     APP_STATE.cachedTeeth[code] = toothGroup;
   }
+
+  if (APP_STATE.cachedJawGroup) {
+    injectSingleToothPulpIntoJaw(toothGroup, code, APP_STATE.cachedJawGroup);
+  }
+
   return toothGroup;
+}
+
+/**
+ * Streams all 32 single-tooth pulp chambers and root canals into the Full Jaw model
+ */
+async function streamExactToothPulpsIntoJaw(jawGroup) {
+  if (isStreamingJawPulps || !jawGroup) return;
+  isStreamingJawPulps = true;
+
+  const batchSize = 4;
+  for (let i = 0; i < ALL_FDI_LIST.length; i += batchSize) {
+    const batch = ALL_FDI_LIST.slice(i, i + batchSize);
+    await Promise.all(
+      batch.map(async (fdi) => {
+        try {
+          await ensureSingleToothLoaded(fdi);
+        } catch (e) {
+          // Procedural fallback remains if a single tooth GLB fails
+        }
+      })
+    );
+
+    if (APP_STATE.currentRoot === jawGroup) {
+      applyJawRegionFilter(jawGroup, APP_STATE.currentViewMode);
+      prepareExplodeOrigins(jawGroup);
+      applyMaterialsAndVisibility();
+      if (APP_STATE.explodeFactor > 0) {
+        applyExplodeTransform();
+      }
+    }
+
+    await new Promise(r => setTimeout(r, 35));
+  }
 }
 
 async function ensureJawBundleLoaded() {
@@ -113,7 +291,6 @@ async function ensureJawBundleLoaded() {
   jawGroup.add(coreScene);
 
   try {
-    setLoaderStatus('⏳ Building 3D Dental Pulp Chambers & Root Canals...', true);
     const proceduralNerves = buildProceduralDentalNerves(manifestData);
     jawGroup.add(proceduralNerves);
   } catch (nerveErr) {
@@ -137,6 +314,8 @@ async function ensureJawBundleLoaded() {
   }
 
   APP_STATE.cachedJawGroup = jawGroup;
+  streamExactToothPulpsIntoJaw(jawGroup);
+
   return jawGroup;
 }
 
