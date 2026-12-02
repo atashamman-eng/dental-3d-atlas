@@ -73,9 +73,9 @@ function updateBottomNavActiveState(activeId) {
 }
 
 /**
- * Copies the exact 3D Pulp Chamber & Root Canals from a single-tooth GLB
- * directly into the Full Jaw model in their native anatomical world coordinates
- * (without shifting them to the center of the mouth).
+ * Injects the exact 3D Pulp Chamber, Root Canals, and Bridges from a single-tooth GLB
+ * into the Full Jaw model while keeping the full-length apical root canal connections
+ * so no root canal in the jaw ever looks cut off or incomplete.
  */
 function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
   if (!singleToothRoot || !jawGroup) return;
@@ -109,20 +109,12 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
 
   const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
   if (slot) {
-    while (slot.children.length > 0) {
-      slot.remove(slot.children[0]);
-    }
+    // Remove only the procedural boxy chamber placeholder; keep the procedural full-length
+    // tapered root canal core inside the slot so the root canal reaches 100% to the yellow nerve apex!
+    const oldChambers = slot.children.filter(ch => ch.name && ch.name.startsWith('dental-pulp-chamber-'));
+    oldChambers.forEach(ch => slot.remove(ch));
     exactMeshes.forEach(m => slot.add(m));
   } else {
-    const toRemove = [];
-    nerveGroup.traverse(c => {
-      if (c.isMesh && c.userData.fdi === code && c.userData.tissueType === 'pulp') {
-        toRemove.push(c);
-      }
-    });
-    toRemove.forEach(c => {
-      if (c.parent) c.parent.remove(c);
-    });
     exactMeshes.forEach(m => nerveGroup.add(m));
   }
 
