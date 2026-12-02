@@ -82,7 +82,6 @@ async function ensureSingleToothLoaded(code) {
     toothGroup.add(loadedTooth);
     APP_STATE.cachedTeeth[code] = toothGroup;
   }
-
   return toothGroup;
 }
 
@@ -114,7 +113,7 @@ async function ensureJawBundleLoaded() {
   jawGroup.add(coreScene);
 
   try {
-    setLoaderStatus('⏳ Generating 3D Pulp Chambers & Root Canal Nerves...', true);
+    setLoaderStatus('⏳ Building 3D Dental Pulp Chambers & Root Canals...', true);
     const proceduralNerves = buildProceduralDentalNerves(manifestData);
     jawGroup.add(proceduralNerves);
   } catch (nerveErr) {
@@ -301,4 +300,68 @@ function resetCurrentView() {
 }
 
 function bindUIEvents() {
-  document.getElementById('legend-toggle')?.addEventListener('click', toggleLegendDrawer
+  document.getElementById('legend-toggle')?.addEventListener('click', toggleLegendDrawer);
+  document.getElementById('ghost-toggle')?.addEventListener('click', toggleGhostMode);
+  document.getElementById('fdi-toggle')?.addEventListener('click', () => {
+    toggleFdiLabels(() => switchJawView('full'));
+  });
+
+  document.getElementById('btn-section')?.addEventListener('click', () => {
+    toggleSectionPanel(updateFdiLabelsProjection);
+  });
+  document.getElementById('btn-explode')?.addEventListener('click', toggleExplodePanel);
+  document.getElementById('btn-muscles')?.addEventListener('click', toggleFullSkullContext);
+  document.getElementById('btn-reset')?.addEventListener('click', resetCurrentView);
+
+  ['x', 'y', 'z'].forEach(axis => {
+    document.getElementById(`ax-${axis}`)?.addEventListener('click', () => {
+      setSectionAxis(axis, updateFdiLabelsProjection);
+    });
+  });
+  document.getElementById('ax-flip')?.addEventListener('click', flipSectionPlane);
+  document.getElementById('section-slider')?.addEventListener('input', (e) => {
+    updateSectionSlider(e.target.value, updateFdiLabelsProjection);
+  });
+
+  document.getElementById('explode-slider')?.addEventListener('input', (e) => {
+    updateExplodeSlider(e.target.value, updateFdiLabelsProjection);
+  });
+
+  document.getElementById('btn-show-all')?.addEventListener('click', showAllLayers);
+  document.querySelectorAll('.dissect-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const level = Number(btn.getAttribute('data-dissect') || 0);
+      setDissectLevel(level);
+    });
+  });
+
+  document.getElementById('btn-close-teeth')?.addEventListener('click', () => {
+    toggleTeethDrawer(false);
+  });
+
+  document.getElementById('btn-full')?.addEventListener('click', () => switchJawView('full'));
+  document.getElementById('btn-upper')?.addEventListener('click', () => switchJawView('upper'));
+  document.getElementById('btn-lower')?.addEventListener('click', () => switchJawView('lower'));
+  document.getElementById('btn-teeth')?.addEventListener('click', () => toggleTeethDrawer());
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  updateFdiLabelsProjection();
+  renderer.render(scene, camera);
+}
+
+function initApp() {
+  buildLegendList();
+  buildTeethQuadrantGrids(inspectSingleTooth);
+  setFdiBadgeClickHandler(inspectSingleTooth);
+  initRaycasterPicker(inspectSingleTooth);
+  initResizeHandler(updateFdiLabelsProjection);
+  bindUIEvents();
+
+  animate();
+  switchJawView('full');
+}
+
+initApp();
