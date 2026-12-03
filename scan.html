@@ -1,0 +1,605 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Dental Scan Viewer</title>
+
+  <!-- Telegram Mini-App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+  <!-- Three.js Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --bg-dark: #0b0f17;
+      --panel-bg: rgba(18, 24, 36, 0.88);
+      --border-col: rgba(255, 255, 255, 0.12);
+      --accent: #2f81f7;
+      --accent-glow: rgba(47, 129, 247, 0.35);
+      --text-main: #f0f6fc;
+      --text-muted: #8b949e;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body, html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg-dark);
+      color: var(--text-main);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+    }
+
+    .top-bar {
+      position: fixed;
+      top: 10px;
+      left: 10px;
+      right: 10px;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .status-badge {
+      pointer-events: auto;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col);
+      padding: 8px 13px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 54vw;
+    }
+
+    .top-actions {
+      pointer-events: auto;
+      display: flex;
+      gap: 6px;
+    }
+
+    .action-btn {
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col);
+      color: var(--text-main);
+      padding: 8px 12px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .action-btn.primary {
+      background: var(--accent);
+      border-color: #58a6ff;
+      box-shadow: 0 0 12px var(--accent-glow);
+    }
+
+    .info-card {
+      position: fixed;
+      top: 56px;
+      left: 10px;
+      right: 10px;
+      z-index: 18;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col);
+      border-radius: 14px;
+      padding: 9px 14px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .info-card.visible {
+      display: flex;
+    }
+
+    .info-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      overflow: hidden;
+    }
+
+    .info-text strong {
+      font-size: 13px;
+      color: #58a6ff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .info-text span {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .upload-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(11, 15, 23, 0.80);
+      backdrop-filter: blur(8px);
+      transition: opacity 0.25s ease;
+    }
+
+    .upload-overlay.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .upload-card {
+      width: 100%;
+      max-width: 380px;
+      background: rgba(20, 27, 41, 0.96);
+      border: 1px dashed rgba(88, 166, 255, 0.45);
+      border-radius: 22px;
+      padding: 26px 20px;
+      text-align: center;
+      box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
+    }
+
+    .upload-icon {
+      font-size: 42px;
+      margin-bottom: 10px;
+    }
+
+    .upload-card h2 {
+      font-size: 17px;
+      margin-bottom: 8px;
+      color: #ffffff;
+    }
+
+    .upload-card p {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.55;
+      margin-bottom: 18px;
+    }
+
+    .upload-btn-main {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 13px 18px;
+      background: linear-gradient(135deg, #2f81f7, #1f6feb);
+      color: #fff;
+      font-size: 13.5px;
+      font-weight: 700;
+      border: none;
+      border-radius: 14px;
+      cursor: pointer;
+      box-shadow: 0 6px 18px rgba(47, 129, 247, 0.35);
+      margin-bottom: 10px;
+    }
+
+    .upload-btn-demo {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, 0.06);
+      color: #c9d1d9;
+      font-size: 12px;
+      font-weight: 600;
+      border: 1px solid var(--border-col);
+      border-radius: 12px;
+      cursor: pointer;
+    }
+
+    .loader-box {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 40;
+      background: rgba(15, 22, 34, 0.95);
+      border: 1px solid rgba(88, 166, 255, 0.35);
+      padding: 14px 20px;
+      border-radius: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      text-align: center;
+      display: none;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+    }
+
+    .bottom-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 12px;
+      right: 12px;
+      z-index: 18;
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+      pointer-events: none;
+    }
+
+    .tool-pill {
+      pointer-events: auto;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col);
+      color: var(--text-main);
+      padding: 9px 15px;
+      border-radius: 14px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <input id="file-input" type="file" accept=".stl,.ply,.obj,.stml" style="display:none" />
+
+  <!-- Top Bar -->
+  <header class="top-bar">
+    <div class="status-badge">🦷 3D Dental Scan Viewer</div>
+    <div class="top-actions">
+      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan</button>
+    </div>
+  </header>
+
+  <!-- Loaded Scan Metadata -->
+  <section id="info-card" class="info-card">
+    <div class="info-text">
+      <strong id="scan-filename">Dental_Scan.stl</strong>
+      <span id="scan-metrics">Triangles: 0 • Size: 0 × 0 × 0 mm</span>
+    </div>
+  </section>
+
+  <!-- Initial File Picker Card -->
+  <div id="upload-overlay" class="upload-overlay">
+    <div class="upload-card">
+      <div class="upload-icon">🦷</div>
+      <h2>3D Intraoral Scan Viewer</h2>
+      <p id="upload-desc">
+        Select your 3D dental scan file (<b>.STL</b>, <b>.PLY</b>, or <b>.OBJ</b>) to render it directly on your device with zero upload delay.
+      </p>
+      <button id="btn-pick-main" class="upload-btn-main" type="button">
+        📂 Select Scan File (.STL / .PLY / .OBJ)
+      </button>
+      <button id="btn-load-demo" class="upload-btn-demo" type="button">
+        🧪 Load Sample Dental Arch Scan
+      </button>
+    </div>
+  </div>
+
+  <div id="loader" class="loader-box">⏳ Rendering 3D Dental Scan...</div>
+  <main id="canvas-container"></main>
+
+  <!-- Minimal Orientation & Camera Reset Controls -->
+  <section class="bottom-bar">
+    <button id="btn-rotate-axis" class="tool-pill" type="button">↻ Rotate Orientation</button>
+    <button id="btn-reset" class="tool-pill" type="button">🔄 Reset Camera</button>
+  </section>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+    import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+    import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+
+    if (window.Telegram && window.Telegram.WebApp) {
+      const tg = window.Telegram.WebApp;
+      tg.ready();
+      tg.expand();
+      if (typeof tg.disableVerticalSwipes === 'function') {
+        tg.disableVerticalSwipes();
+      }
+    }
+
+    // Show filename hint if opened from bot's file button
+    const urlParams = new URLSearchParams(window.location.search);
+    const hintedFile = urlParams.get('file');
+    if (hintedFile) {
+      const descEl = document.getElementById('upload-desc');
+      if (descEl) {
+        descEl.innerHTML = `File <b>${hintedFile}</b> detected.<br/>Tap below to open it from your device storage for instant 3D rendering:`;
+      }
+    }
+
+    const container = document.getElementById('canvas-container');
+    const loaderEl = document.getElementById('loader');
+    const uploadOverlay = document.getElementById('upload-overlay');
+    const fileInput = document.getElementById('file-input');
+    const infoCard = document.getElementById('info-card');
+    const scanFilenameEl = document.getElementById('scan-filename');
+    const scanMetricsEl = document.getElementById('scan-metrics');
+
+    function setLoader(msg, show = true) {
+      loaderEl.textContent = msg;
+      loaderEl.style.display = show ? 'block' : 'none';
+    }
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0b0f17);
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    container.appendChild(renderer.domElement);
+
+    // Telegram WebView Multi-Touch Guard
+    const domEl = renderer.domElement;
+    domEl.style.touchAction = 'none';
+    const activePointers = new Set();
+    domEl.addEventListener('pointerdown', (e) => {
+      if (activePointers.size >= 2 && !activePointers.has(e.pointerId)) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      activePointers.add(e.pointerId);
+    }, true);
+    const clearPtr = (e) => activePointers.delete(e.pointerId);
+    window.addEventListener('pointerup', clearPtr, true);
+    window.addEventListener('pointercancel', clearPtr, true);
+
+    const camera = new THREE.PerspectiveCamera(38, window.innerWidth / Math.max(window.innerHeight, 1), 0.1, 2000);
+    camera.position.set(0, 25, 90);
+
+    const controls = new OrbitControls(camera, domEl);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+
+    // Dental CAD Studio Lighting
+    scene.add(new THREE.AmbientLight(0xffffff, 0.85));
+    const hemiLight = new THREE.HemisphereLight(0xffffff, 0x223046, 0.75);
+    hemiLight.position.set(0, 50, 0);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfffcf5, 1.45);
+    keyLight.position.set(35, 50, 45);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xdbe9ff, 0.80);
+    fillLight.position.set(-40, 20, 35);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffffff, 0.60);
+    rimLight.position.set(0, -35, -45);
+    scene.add(rimLight);
+
+    let currentScanMesh = null;
+
+    function createDefaultDentalCastMaterial(geometry) {
+      const hasVertexColors = Boolean(geometry && geometry.attributes && geometry.attributes.color);
+      return new THREE.MeshStandardMaterial({
+        color: new THREE.Color('#EAE1D3'),
+        vertexColors: hasVertexColors,
+        emissive: new THREE.Color('#2B261E'),
+        emissiveIntensity: 0.08,
+        roughness: 0.45,
+        metalness: 0.02,
+        side: THREE.DoubleSide
+      });
+    }
+
+    function fitCameraToScan() {
+      if (!currentScanMesh) return;
+      const box = new THREE.Box3().setFromObject(currentScanMesh);
+      if (box.isEmpty()) return;
+
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z) || 1;
+
+      const aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+      const portraitBoost = aspect < 0.75 ? 1.28 : 1.0;
+      const dist = maxDim * 1.65 * portraitBoost;
+
+      controls.target.copy(center);
+      camera.position.set(center.x, center.y + maxDim * 0.25, center.z + dist);
+      camera.near = Math.max(maxDim / 500, 0.01);
+      camera.far = Math.max(maxDim * 100, 1000);
+      camera.updateProjectionMatrix();
+      controls.update();
+    }
+
+    function mountScanGeometry(geometry, fileName) {
+      if (currentScanMesh) {
+        scene.remove(currentScanMesh);
+        if (currentScanMesh.geometry) currentScanMesh.geometry.dispose();
+        if (currentScanMesh.material) currentScanMesh.material.dispose();
+      }
+
+      if (!geometry.attributes.normal) {
+        geometry.computeVertexNormals();
+      }
+
+      geometry.computeBoundingBox();
+      geometry.center();
+      geometry.computeBoundingBox();
+
+      const size = geometry.boundingBox.getSize(new THREE.Vector3());
+      if (size.z < size.y * 0.7 && size.y > size.x * 0.6) {
+        geometry.rotateX(-Math.PI / 2);
+        geometry.center();
+        geometry.computeBoundingBox();
+      }
+
+      currentScanMesh = new THREE.Mesh(geometry, createDefaultDentalCastMaterial(geometry));
+      scene.add(currentScanMesh);
+
+      const finalSize = geometry.boundingBox.getSize(new THREE.Vector3());
+      const triCount = geometry.index
+        ? Math.floor(geometry.index.count / 3)
+        : Math.floor(geometry.attributes.position.count / 3);
+
+      scanFilenameEl.textContent = fileName;
+      scanMetricsEl.textContent =
+        `${triCount.toLocaleString()} Triangles • ${finalSize.x.toFixed(1)} × ${finalSize.y.toFixed(1)} × ${finalSize.z.toFixed(1)} mm`;
+      infoCard.classList.add('visible');
+      uploadOverlay.classList.add('hidden');
+
+      fitCameraToScan();
+    }
+
+    function handleLocalScanFile(file) {
+      if (!file) return;
+      const ext = file.name.split('.').pop().toLowerCase();
+      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
+      setLoader(`⏳ Loading ${file.name} (${sizeMB} MB)...`, true);
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const buffer = e.target.result;
+          if (ext === 'stl' || ext === 'stml') {
+            const loader = new STLLoader();
+            const geo = loader.parse(buffer);
+            mountScanGeometry(geo, file.name);
+          } else if (ext === 'ply') {
+            const loader = new PLYLoader();
+            const geo = loader.parse(buffer);
+            mountScanGeometry(geo, file.name);
+          } else if (ext === 'obj') {
+            const text = new TextDecoder().decode(buffer);
+            const loader = new OBJLoader();
+            const objGroup = loader.parse(text);
+            let bestGeo = null;
+            objGroup.traverse(c => {
+              if (c.isMesh && c.geometry) {
+                if (!bestGeo || c.geometry.attributes.position.count > bestGeo.attributes.position.count) {
+                  bestGeo = c.geometry.clone();
+                }
+              }
+            });
+            if (bestGeo) {
+              mountScanGeometry(bestGeo, file.name);
+            } else {
+              throw new Error('No valid 3D mesh found inside OBJ file.');
+            }
+          } else {
+            throw new Error('Unsupported format. Please select an STL, PLY, or OBJ file.');
+          }
+          setLoader('', false);
+        } catch (err) {
+          console.error(err);
+          setLoader(`❌ Error reading scan: ${err.message}`, true);
+          setTimeout(() => setLoader('', false), 3000);
+        }
+      };
+
+      reader.readAsArrayBuffer(file);
+    }
+
+    function loadProceduralDemoScan() {
+      setLoader('⏳ Building Sample Dental Arch Scan...', true);
+      setTimeout(() => {
+        const archPts = [];
+        for (let i = 0; i <= 40; i++) {
+          const t = (i / 40) * Math.PI - Math.PI / 2;
+          const x = Math.sin(t) * 28;
+          const z = -Math.cos(t) * 32;
+          archPts.push(new THREE.Vector3(x, 0, z));
+        }
+        const archCurve = new THREE.CatmullRomCurve3(archPts);
+        const geo = new THREE.TubeGeometry(archCurve, 140, 6.2, 36, false);
+        const pos = geo.attributes.position;
+
+        for (let i = 0; i < pos.count; i++) {
+          let vx = pos.getX(i);
+          let vy = pos.getY(i);
+          let vz = pos.getZ(i);
+          const angle = Math.atan2(vx, -vz);
+          if (vy > 0) {
+            const toothWave = Math.abs(Math.cos(angle * 7.0));
+            const cuspGroove = Math.sin(Math.hypot(vx, vz) * 1.4) * 0.6;
+            vy += toothWave * 4.2 + cuspGroove;
+          } else {
+            vy *= 1.35;
+          }
+          pos.setXYZ(i, vx, vy, vz);
+        }
+        geo.computeVertexNormals();
+        mountScanGeometry(geo, 'Sample_Maxillary_Arch_Scan.stl');
+        setLoader('', false);
+      }, 60);
+    }
+
+    document.getElementById('btn-open-file').addEventListener('click', () => fileInput.click());
+    document.getElementById('btn-pick-main').addEventListener('click', () => fileInput.click());
+    document.getElementById('btn-load-demo').addEventListener('click', loadProceduralDemoScan);
+
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files[0]) {
+        handleLocalScanFile(e.target.files[0]);
+        fileInput.value = '';
+      }
+    });
+
+    document.getElementById('btn-rotate-axis').addEventListener('click', () => {
+      if (!currentScanMesh) return;
+      currentScanMesh.geometry.rotateX(Math.PI / 2);
+      currentScanMesh.geometry.center();
+      currentScanMesh.geometry.computeBoundingBox();
+      fitCameraToScan();
+    });
+
+    document.getElementById('btn-reset').addEventListener('click', fitCameraToScan);
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      controls.update();
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
