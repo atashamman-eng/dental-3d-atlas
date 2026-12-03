@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Perspective Camera, OrbitControls & Portrait-Aware Auto-Framing
+   Perspective Camera, OrbitControls & Telegram WebView Multi-Touch Guard
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -15,7 +15,32 @@ export const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set(0, 10, 50);
 
-export const controls = new OrbitControls(camera, renderer.domElement);
+// Prevent Telegram mobile WebView from hijacking touch gestures on the 3D canvas
+const domEl = renderer.domElement;
+domEl.style.touchAction = 'none';
+domEl.style.userSelect = 'none';
+domEl.style.webkitUserSelect = 'none';
+
+// Track active pointers so Telegram WebView's gesture-stealing never leaves
+// OrbitControls with an out-of-sync 2-finger dolly state (fixes OrbitControls.js:871)
+const activePointerIds = new Set();
+
+domEl.addEventListener('pointerdown', (e) => {
+  if (activePointerIds.size >= 2 && !activePointerIds.has(e.pointerId)) {
+    // Ignore 3rd+ simultaneous fingers that confuse OrbitControls dolly state
+    e.stopImmediatePropagation();
+    return;
+  }
+  activePointerIds.add(e.pointerId);
+}, true);
+
+const cleanPointer = (e) => {
+  activePointerIds.delete(e.pointerId);
+};
+window.addEventListener('pointerup', cleanPointer, true);
+window.addEventListener('pointercancel', cleanPointer, true);
+
+export const controls = new OrbitControls(camera, domEl);
 controls.enableDamping = true;
 controls.dampingFactor = RENDER_CONFIG.dampingFactor;
 controls.rotateSpeed = 0.85;
@@ -37,7 +62,6 @@ export function fitCameraToObject(obj, onAfterFit) {
     }
   });
 
-  // Fallback if visibility flags were not applied yet
   if (box.isEmpty()) {
     obj.traverse(c => {
       if (c.isMesh && !c.userData.excludedSkull) {
