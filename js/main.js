@@ -54,9 +54,14 @@ import {
   buildTeethQuadrantGrids
 } from './ui/panels.js';
 
+// Initialize Telegram Mini-App & disable vertical swipe-to-close so 3D touch rotation/zoom never conflicts
 if (window.Telegram && window.Telegram.WebApp) {
-  window.Telegram.WebApp.ready();
-  window.Telegram.WebApp.expand();
+  const tg = window.Telegram.WebApp;
+  tg.ready();
+  tg.expand();
+  if (typeof tg.disableVerticalSwipes === 'function') {
+    tg.disableVerticalSwipes();
+  }
 }
 
 const viewTitleEl = document.getElementById('view-title');
@@ -84,7 +89,6 @@ function purgeCenterRedCubeArtifacts(jawGroup) {
   jawGroup.traverse(c => {
     if (!c.isMesh) return;
 
-    // Never delete our valid procedural full-length root canals or chamber slots
     if (c.name && (c.name.startsWith('dental-tapered-canal-') || c.name.startsWith('dental-pulp-chamber-'))) {
       return;
     }
@@ -97,10 +101,7 @@ function purgeCenterRedCubeArtifacts(jawGroup) {
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
 
-      // 1. Any mesh sitting near world origin (0,0,0) behind the anterior teeth arch (z < 0.35 and |x| < 0.55)
       const isAtOriginVoid = (Math.abs(center.x) < 0.55 && Math.abs(center.z) < 0.35);
-
-      // 2. Any oversized cube/box mesh wider than 0.55 units
       const isOversizedCube = (size.x > 0.55 || size.z > 0.55);
 
       if (isAtOriginVoid || isOversizedCube) {
@@ -116,9 +117,6 @@ function purgeCenterRedCubeArtifacts(jawGroup) {
   });
 }
 
-/**
- * Computes the exact target world position for a tooth FDI inside the Full Jaw.
- */
 function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox) {
   const manifestData = APP_STATE.manifestData;
   const isUpper = code < 30;
@@ -162,12 +160,6 @@ function getJawTargetChamberTransform(code, singleChamberBox, singleFullPulpBox)
   return null;
 }
 
-/**
- * Injects the exact softened 3D Pulp Chamber from the Single-Tooth GLB into the
- * tooth's socket in the Full Jaw while PRESERVING the full-length tapered root canals
- * (`dental-tapered-canal-*`) so every tooth in the jaw has 100% complete root canals
- * all the way to the root apex!
- */
 function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
   if (!singleToothRoot || !jawGroup) return;
   const code = Number(fdi);
@@ -204,7 +196,6 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
 
   const { sourceRefCenter, targetCenter, scaleRatio } = alignInfo;
 
-  // Guard against placing anything at world origin (0,0,0)
   if (Math.abs(targetCenter.x) < 0.55 && Math.abs(targetCenter.z) < 0.35) {
     return;
   }
@@ -245,8 +236,6 @@ function injectSingleToothPulpIntoJaw(singleToothRoot, fdi, jawGroup) {
 
   const slot = nerveGroup.getObjectByName(`JawToothPulpSlot_${code}`);
   if (slot) {
-    // Remove ONLY the placeholder chamber mesh; KEEP all `dental-tapered-canal-*` meshes
-    // inside the slot so every root canal stays 100% full-length from pulp chamber to root apex!
     const oldChambers = slot.children.filter(ch => ch.name && ch.name.startsWith('dental-pulp-chamber-'));
     oldChambers.forEach(ch => slot.remove(ch));
     exactChamberMeshes.forEach(m => slot.add(m));
