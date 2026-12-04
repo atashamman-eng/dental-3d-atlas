@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3D Dental Scan Viewer</title>
+  <title>3D Dental Scan Viewer (STL / PLY / OBJ / DCM / ZIP)</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -80,7 +80,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 54vw;
+      max-width: 56vw;
     }
 
     .top-actions {
@@ -147,6 +147,52 @@
       color: var(--text-muted);
     }
 
+    /* Numeric Model Switcher Bar (1, 2, 3...) */
+    .model-switcher {
+      position: fixed;
+      bottom: 62px;
+      left: 12px;
+      right: 12px;
+      z-index: 20;
+      display: none;
+      justify-content: center;
+      align-items: center;
+      gap: 7px;
+      flex-wrap: wrap;
+      pointer-events: none;
+    }
+
+    .model-switcher.visible {
+      display: flex;
+    }
+
+    .num-btn {
+      pointer-events: auto;
+      min-width: 38px;
+      height: 38px;
+      padding: 0 12px;
+      border-radius: 12px;
+      background: var(--panel-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--border-col);
+      color: var(--text-main);
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.16s ease;
+    }
+
+    .num-btn.active {
+      background: var(--accent);
+      border-color: #58a6ff;
+      color: #ffffff;
+      box-shadow: 0 0 14px var(--accent-glow);
+      transform: translateY(-1px);
+    }
+
     .upload-overlay {
       position: fixed;
       inset: 0;
@@ -167,7 +213,7 @@
 
     .upload-card {
       width: 100%;
-      max-width: 380px;
+      max-width: 395px;
       background: rgba(20, 27, 41, 0.96);
       border: 1px dashed rgba(88, 166, 255, 0.45);
       border-radius: 22px;
@@ -228,6 +274,23 @@
       cursor: pointer;
     }
 
+    .badge-row {
+      display: flex;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .format-pill {
+      font-size: 10.5px;
+      padding: 3px 9px;
+      border-radius: 8px;
+      background: rgba(88, 166, 255, 0.12);
+      color: #79c0ff;
+      border: 1px solid rgba(88, 166, 255, 0.25);
+    }
+
     .loader-box {
       position: fixed;
       top: 50%;
@@ -243,6 +306,7 @@
       text-align: center;
       display: none;
       box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+      max-width: 88vw;
     }
 
     .bottom-bar {
@@ -273,13 +337,14 @@
 </head>
 <body>
 
-  <input id="file-input" type="file" accept=".stl,.ply,.obj,.stml" style="display:none" />
+  <!-- Supports selecting 1 or multiple files, or a .ZIP archive containing multiple scans -->
+  <input id="file-input" type="file" multiple accept=".stl,.ply,.obj,.dcm,.zip,.stml" style="display:none" />
 
   <!-- Top Bar -->
   <header class="top-bar">
     <div class="status-badge">🦷 3D Dental Scan Viewer</div>
     <div class="top-actions">
-      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan</button>
+      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan(s)</button>
     </div>
   </header>
 
@@ -297,19 +362,29 @@
       <div class="upload-icon">🦷</div>
       <h2>3D Intraoral Scan Viewer</h2>
       <p id="upload-desc">
-        Select your 3D dental scan file (<b>.STL</b>, <b>.PLY</b>, or <b>.OBJ</b>) to render it directly on your device with zero upload delay.
+        Select one or multiple 3D scan files (<b>STL</b>, <b>PLY</b>, <b>OBJ</b>, <b>3Shape DCM</b>) or a <b>.ZIP</b> archive.
       </p>
       <button id="btn-pick-main" class="upload-btn-main" type="button">
-        📂 Select Scan File (.STL / .PLY / .OBJ)
+        📂 Select Scan File(s) or .ZIP
       </button>
       <button id="btn-load-demo" class="upload-btn-demo" type="button">
-        🧪 Load Sample Dental Arch Scan
+        🧪 Load Sample Upper & Lower Jaw Scans (1, 2)
       </button>
+      <div class="badge-row">
+        <span class="format-pill">.STL</span>
+        <span class="format-pill">.PLY</span>
+        <span class="format-pill">.OBJ</span>
+        <span class="format-pill">.DCM (3Shape)</span>
+        <span class="format-pill">.ZIP (Multi-Scan)</span>
+      </div>
     </div>
   </div>
 
   <div id="loader" class="loader-box">⏳ Rendering 3D Dental Scan...</div>
   <main id="canvas-container"></main>
+
+  <!-- Dynamic Numeric Switcher (1, 2, 3...) when >1 model is loaded -->
+  <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
 
   <!-- Minimal Orientation & Camera Reset Controls -->
   <section class="bottom-bar">
@@ -323,6 +398,7 @@
     import { STLLoader } from 'three/addons/loaders/STLLoader.js';
     import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
     import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+    import * as fflate from 'three/addons/libs/fflate.module.js';
 
     if (window.Telegram && window.Telegram.WebApp) {
       const tg = window.Telegram.WebApp;
@@ -333,13 +409,12 @@
       }
     }
 
-    // Show filename hint if opened from bot's file button
     const urlParams = new URLSearchParams(window.location.search);
     const hintedFile = urlParams.get('file');
     if (hintedFile) {
       const descEl = document.getElementById('upload-desc');
       if (descEl) {
-        descEl.innerHTML = `File <b>${hintedFile}</b> detected.<br/>Tap below to open it from your device storage for instant 3D rendering:`;
+        descEl.innerHTML = `File <b>${hintedFile}</b> ready.<br/>Tap below to select it (or multiple scans / .ZIP) from your device for instant 3D rendering:`;
       }
     }
 
@@ -350,6 +425,7 @@
     const infoCard = document.getElementById('info-card');
     const scanFilenameEl = document.getElementById('scan-filename');
     const scanMetricsEl = document.getElementById('scan-metrics');
+    const modelSwitcherEl = document.getElementById('model-switcher');
 
     function setLoader(msg, show = true) {
       loaderEl.textContent = msg;
@@ -409,7 +485,11 @@
     rimLight.position.set(0, -35, -45);
     scene.add(rimLight);
 
-    let currentScanMesh = null;
+    // Loaded scan entries: [{ name, mesh, triangles, sizeVec }]
+    let loadedScans = [];
+    let activeScanIndex = 0; // 0..N-1, or -1 for "All"
+
+    const SUPPORTED_MESH_EXTS = ['stl', 'stml', 'ply', 'obj', 'dcm'];
 
     function createDefaultDentalCastMaterial(geometry) {
       const hasVertexColors = Boolean(geometry && geometry.attributes && geometry.attributes.color);
@@ -424,9 +504,136 @@
       });
     }
 
-    function fitCameraToScan() {
-      if (!currentScanMesh) return;
-      const box = new THREE.Box3().setFromObject(currentScanMesh);
+    /**
+     * Parses 3Shape Dental System .DCM surface mesh files (HPS_SURFACE_MODEL XML / Packed Binary)
+     */
+    function parse3ShapeDCM(arrayBuffer) {
+      const bytes = new Uint8Array(arrayBuffer);
+
+      // Check standard medical 2D DICOM magic ("DICM" at offset 128)
+      if (bytes.length > 132 &&
+          bytes[128] === 0x44 && bytes[129] === 0x49 &&
+          bytes[130] === 0x43 && bytes[131] === 0x4D) {
+        throw new Error('This .DCM file is a 2D medical radiograph (DICOM), not a 3Shape 3D surface mesh.');
+      }
+
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+
+      // 1. Check if the DCM file is a ZIP container internally (some 3Shape exports)
+      if (bytes[0] === 0x50 && bytes[1] === 0x4B) {
+        const unzipped = fflate.unzipSync(bytes);
+        for (const [entryName, entryData] of Object.entries(unzipped)) {
+          const ext = entryName.split('.').pop().toLowerCase();
+          if (SUPPORTED_MESH_EXTS.includes(ext)) {
+            return parseBufferByExtension(entryData.buffer, ext);
+          }
+        }
+      }
+
+      // 2. Parse 3Shape XML <Vertices> & <Facets> / <Triangles> format
+      const vertMatch = text.match(/<Vertices[^>]*>([\s\S]*?)<\/Vertices>/i);
+      const facetMatch = text.match(/<(?:Facets|Triangles|Polygons)[^>]*>([\s\S]*?)<\/(?:Facets|Triangles|Polygons)>/i);
+
+      if (vertMatch && facetMatch) {
+        const vTokens = vertMatch[1].trim().split(/[\s,;]+/);
+        const fTokens = facetMatch[1].trim().split(/[\s,;]+/);
+
+        const positions = new Float32Array(vTokens.length);
+        for (let i = 0; i < vTokens.length; i++) {
+          positions[i] = parseFloat(vTokens[i]) || 0;
+        }
+
+        const indices = new Uint32Array(fTokens.length);
+        for (let i = 0; i < fTokens.length; i++) {
+          indices[i] = parseInt(fTokens[i], 10) || 0;
+        }
+
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geo.setIndex(new THREE.BufferAttribute(indices, 1));
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      // 3. Parse 3Shape <Vertex X="..." Y="..." Z="..."/> tag list format
+      const vTagRegex = /<(?:Vertex|P|V)\b[^>]*?\bX=["']([^"']+)["'][^>]*?\bY=["']([^"']+)["'][^>]*?\bZ=["']([^"']+)["']/gi;
+      const fTagRegex = /<(?:Facet|Triangle|F|T)\b[^>]*?\b(?:V1|A|I1|P1)=["'](\d+)["'][^>]*?\b(?:V2|B|I2|P2)=["'](\d+)["'][^>]*?\b(?:V3|C|I3|P3)=["'](\d+)["']/gi;
+
+      const verts = [];
+      let m;
+      while ((m = vTagRegex.exec(text)) !== null) {
+        verts.push(parseFloat(m[1]), parseFloat(m[2]), parseFloat(m[3]));
+      }
+
+      const inds = [];
+      while ((m = fTagRegex.exec(text)) !== null) {
+        inds.push(parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10));
+      }
+
+      if (verts.length >= 9 && inds.length >= 3) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(verts), 3));
+        geo.setIndex(inds);
+        geo.computeVertexNormals();
+        return geo;
+      }
+
+      // 4. Fallback: try parsing as binary STL in case a scanner exported STL with .dcm extension
+      try {
+        const stlGeo = new STLLoader().parse(arrayBuffer);
+        if (stlGeo && stlGeo.attributes.position && stlGeo.attributes.position.count >= 3) {
+          return stlGeo;
+        }
+      } catch (_) {}
+
+      throw new Error('Could not extract 3D mesh from this .DCM file (proprietary encrypted binary or 2D slice).');
+    }
+
+    function parseBufferByExtension(arrayBuffer, ext) {
+      if (ext === 'stl' || ext === 'stml') {
+        return new STLLoader().parse(arrayBuffer);
+      }
+      if (ext === 'ply') {
+        return new PLYLoader().parse(arrayBuffer);
+      }
+      if (ext === 'obj') {
+        const text = new TextDecoder().decode(arrayBuffer);
+        const objGroup = new OBJLoader().parse(text);
+        let bestGeo = null;
+        objGroup.traverse(c => {
+          if (c.isMesh && c.geometry) {
+            if (!bestGeo || c.geometry.attributes.position.count > bestGeo.attributes.position.count) {
+              bestGeo = c.geometry.clone();
+            }
+          }
+        });
+        if (!bestGeo) throw new Error('No 3D mesh found inside OBJ file.');
+        return bestGeo;
+      }
+      if (ext === 'dcm') {
+        return parse3ShapeDCM(arrayBuffer);
+      }
+      throw new Error(`Unsupported file extension: .${ext}`);
+    }
+
+    function clearLoadedScans() {
+      loadedScans.forEach(item => {
+        scene.remove(item.mesh);
+        if (item.mesh.geometry) item.mesh.geometry.dispose();
+        if (item.mesh.material) item.mesh.material.dispose();
+      });
+      loadedScans = [];
+      modelSwitcherEl.innerHTML = '';
+      modelSwitcherEl.classList.remove('visible');
+    }
+
+    function fitCameraToVisibleMeshes() {
+      const box = new THREE.Box3();
+      loadedScans.forEach(item => {
+        if (item.mesh.visible) {
+          box.expandByObject(item.mesh);
+        }
+      });
       if (box.isEmpty()) return;
 
       const center = box.getCenter(new THREE.Vector3());
@@ -445,148 +652,250 @@
       controls.update();
     }
 
-    function mountScanGeometry(geometry, fileName) {
-      if (currentScanMesh) {
-        scene.remove(currentScanMesh);
-        if (currentScanMesh.geometry) currentScanMesh.geometry.dispose();
-        if (currentScanMesh.material) currentScanMesh.material.dispose();
+    function selectScanByIndex(index) {
+      if (loadedScans.length === 0) return;
+      activeScanIndex = index;
+
+      loadedScans.forEach((item, idx) => {
+        item.mesh.visible = (index === -1) || (idx === index);
+      });
+
+      // Update numeric buttons active state
+      modelSwitcherEl.querySelectorAll('.num-btn').forEach(btn => {
+        const btnIdx = Number(btn.getAttribute('data-idx'));
+        btn.classList.toggle('active', btnIdx === index);
+      });
+
+      if (index === -1) {
+        const totalTris = loadedScans.reduce((acc, s) => acc + s.triangles, 0);
+        scanFilenameEl.textContent = `All Loaded Scans (${loadedScans.length} Models)`;
+        scanMetricsEl.textContent = `${totalTris.toLocaleString()} Total Triangles`;
+      } else {
+        const current = loadedScans[index];
+        if (current) {
+          const s = current.sizeVec;
+          const prefix = loadedScans.length > 1 ? `[${index + 1}/${loadedScans.length}] ` : '';
+          scanFilenameEl.textContent = `${prefix}${current.name}`;
+          scanMetricsEl.textContent =
+            `${current.triangles.toLocaleString()} Triangles • ${s.x.toFixed(1)} × ${s.y.toFixed(1)} × ${s.z.toFixed(1)} mm`;
+        }
       }
 
-      if (!geometry.attributes.normal) {
-        geometry.computeVertexNormals();
-      }
-
-      geometry.computeBoundingBox();
-      geometry.center();
-      geometry.computeBoundingBox();
-
-      const size = geometry.boundingBox.getSize(new THREE.Vector3());
-      if (size.z < size.y * 0.7 && size.y > size.x * 0.6) {
-        geometry.rotateX(-Math.PI / 2);
-        geometry.center();
-        geometry.computeBoundingBox();
-      }
-
-      currentScanMesh = new THREE.Mesh(geometry, createDefaultDentalCastMaterial(geometry));
-      scene.add(currentScanMesh);
-
-      const finalSize = geometry.boundingBox.getSize(new THREE.Vector3());
-      const triCount = geometry.index
-        ? Math.floor(geometry.index.count / 3)
-        : Math.floor(geometry.attributes.position.count / 3);
-
-      scanFilenameEl.textContent = fileName;
-      scanMetricsEl.textContent =
-        `${triCount.toLocaleString()} Triangles • ${finalSize.x.toFixed(1)} × ${finalSize.y.toFixed(1)} × ${finalSize.z.toFixed(1)} mm`;
       infoCard.classList.add('visible');
       uploadOverlay.classList.add('hidden');
-
-      fitCameraToScan();
+      fitCameraToVisibleMeshes();
     }
 
-    function handleLocalScanFile(file) {
-      if (!file) return;
-      const ext = file.name.split('.').pop().toLowerCase();
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-      setLoader(`⏳ Loading ${file.name} (${sizeMB} MB)...`, true);
+    function buildNumericSwitcherUI() {
+      modelSwitcherEl.innerHTML = '';
+      if (loadedScans.length <= 1) {
+        modelSwitcherEl.classList.remove('visible');
+        return;
+      }
 
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        try {
-          const buffer = e.target.result;
-          if (ext === 'stl' || ext === 'stml') {
-            const loader = new STLLoader();
-            const geo = loader.parse(buffer);
-            mountScanGeometry(geo, file.name);
-          } else if (ext === 'ply') {
-            const loader = new PLYLoader();
-            const geo = loader.parse(buffer);
-            mountScanGeometry(geo, file.name);
-          } else if (ext === 'obj') {
-            const text = new TextDecoder().decode(buffer);
-            const loader = new OBJLoader();
-            const objGroup = loader.parse(text);
-            let bestGeo = null;
-            objGroup.traverse(c => {
-              if (c.isMesh && c.geometry) {
-                if (!bestGeo || c.geometry.attributes.position.count > bestGeo.attributes.position.count) {
-                  bestGeo = c.geometry.clone();
+      loadedScans.forEach((item, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'num-btn' + (idx === activeScanIndex ? ' active' : '');
+        btn.setAttribute('data-idx', String(idx));
+        btn.textContent = String(idx + 1);
+        btn.title = item.name;
+        btn.addEventListener('click', () => selectScanByIndex(idx));
+        modelSwitcherEl.appendChild(btn);
+      });
+
+      // Add "All" button so Upper + Lower jaw scans can also be viewed together in occlusion
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'num-btn';
+      allBtn.setAttribute('data-idx', '-1');
+      allBtn.textContent = 'All';
+      allBtn.title = 'Show all scans together';
+      allBtn.addEventListener('click', () => selectScanByIndex(-1));
+      modelSwitcherEl.appendChild(allBtn);
+
+      modelSwitcherEl.classList.add('visible');
+    }
+
+    function prepareAndMountModels(rawModels) {
+      if (!rawModels || rawModels.length === 0) {
+        throw new Error('No valid 3D scan models found.');
+      }
+
+      clearLoadedScans();
+
+      // Compute shared center across all models in the batch so multi-jaw scans stay aligned
+      const combinedBox = new THREE.Box3();
+      rawModels.forEach(({ geometry }) => {
+        if (!geometry.attributes.normal) {
+          geometry.computeVertexNormals();
+        }
+        geometry.computeBoundingBox();
+        combinedBox.expandByBox3(geometry.boundingBox);
+      });
+
+      const sharedCenter = combinedBox.getCenter(new THREE.Vector3());
+      const combinedSize = combinedBox.getSize(new THREE.Vector3());
+      const needsZUpRotation = (combinedSize.z < combinedSize.y * 0.7 && combinedSize.y > combinedSize.x * 0.6);
+
+      rawModels.forEach(({ name, geometry }) => {
+        geometry.translate(-sharedCenter.x, -sharedCenter.y, -sharedCenter.z);
+        if (needsZUpRotation) {
+          geometry.rotateX(-Math.PI / 2);
+        }
+        geometry.computeBoundingBox();
+
+        const mesh = new THREE.Mesh(geometry, createDefaultDentalCastMaterial(geometry));
+        mesh.visible = false;
+        scene.add(mesh);
+
+        const sizeVec = geometry.boundingBox.getSize(new THREE.Vector3());
+        const triangles = geometry.index
+          ? Math.floor(geometry.index.count / 3)
+          : Math.floor(geometry.attributes.position.count / 3);
+
+        loadedScans.push({
+          name,
+          mesh,
+          triangles,
+          sizeVec
+        });
+      });
+
+      buildNumericSwitcherUI();
+      selectScanByIndex(0);
+    }
+
+    function readFileAsArrayBuffer(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+        reader.readAsArrayBuffer(file);
+      });
+    }
+
+    async function handleSelectedFiles(fileList) {
+      if (!fileList || fileList.length === 0) return;
+
+      const files = Array.from(fileList);
+      setLoader(`⏳ Processing ${files.length} file(s)...`, true);
+
+      try {
+        const extractedModels = [];
+
+        for (const file of files) {
+          const ext = file.name.split('.').pop().toLowerCase();
+          const buffer = await readFileAsArrayBuffer(file);
+
+          if (ext === 'zip') {
+            setLoader(`⏳ Extracting ${file.name}...`, true);
+            const zipEntries = fflate.unzipSync(new Uint8Array(buffer));
+            const entryNames = Object.keys(zipEntries).sort();
+
+            for (const entryPath of entryNames) {
+              if (entryPath.endsWith('/') || entryPath.includes('__MACOSX')) continue;
+              const baseName = entryPath.split('/').pop();
+              if (baseName.startsWith('.')) continue;
+
+              const entryExt = baseName.split('.').pop().toLowerCase();
+              if (SUPPORTED_MESH_EXTS.includes(entryExt)) {
+                const entryBytes = zipEntries[entryPath];
+                const sliceBuf = entryBytes.buffer.slice(
+                  entryBytes.byteOffset,
+                  entryBytes.byteOffset + entryBytes.byteLength
+                );
+                try {
+                  const geo = parseBufferByExtension(sliceBuf, entryExt);
+                  extractedModels.push({ name: baseName, geometry: geo });
+                } catch (innerErr) {
+                  console.warn(`Skipped ${baseName}:`, innerErr);
                 }
               }
-            });
-            if (bestGeo) {
-              mountScanGeometry(bestGeo, file.name);
-            } else {
-              throw new Error('No valid 3D mesh found inside OBJ file.');
             }
-          } else {
-            throw new Error('Unsupported format. Please select an STL, PLY, or OBJ file.');
+          } else if (SUPPORTED_MESH_EXTS.includes(ext)) {
+            setLoader(`⏳ Parsing ${file.name}...`, true);
+            const geo = parseBufferByExtension(buffer, ext);
+            extractedModels.push({ name: file.name, geometry: geo });
           }
-          setLoader('', false);
-        } catch (err) {
-          console.error(err);
-          setLoader(`❌ Error reading scan: ${err.message}`, true);
-          setTimeout(() => setLoader('', false), 3000);
         }
-      };
 
-      reader.readAsArrayBuffer(file);
+        if (extractedModels.length === 0) {
+          throw new Error('No supported 3D models (.STL, .PLY, .OBJ, .DCM) found in your selection.');
+        }
+
+        prepareAndMountModels(extractedModels);
+        setLoader('', false);
+      } catch (err) {
+        console.error(err);
+        setLoader(`❌ ${err.message}`, true);
+        setTimeout(() => setLoader('', false), 3500);
+      }
     }
 
-    function loadProceduralDemoScan() {
-      setLoader('⏳ Building Sample Dental Arch Scan...', true);
-      setTimeout(() => {
-        const archPts = [];
-        for (let i = 0; i <= 40; i++) {
-          const t = (i / 40) * Math.PI - Math.PI / 2;
-          const x = Math.sin(t) * 28;
-          const z = -Math.cos(t) * 32;
-          archPts.push(new THREE.Vector3(x, 0, z));
-        }
-        const archCurve = new THREE.CatmullRomCurve3(archPts);
-        const geo = new THREE.TubeGeometry(archCurve, 140, 6.2, 36, false);
-        const pos = geo.attributes.position;
+    function buildSampleArchGeometry(isUpper) {
+      const archPts = [];
+      for (let i = 0; i <= 40; i++) {
+        const t = (i / 40) * Math.PI - Math.PI / 2;
+        const x = Math.sin(t) * (isUpper ? 28 : 26);
+        const z = -Math.cos(t) * (isUpper ? 32 : 30);
+        archPts.push(new THREE.Vector3(x, isUpper ? 5 : -5, z));
+      }
+      const archCurve = new THREE.CatmullRomCurve3(archPts);
+      const geo = new THREE.TubeGeometry(archCurve, 130, 5.8, 32, false);
+      const pos = geo.attributes.position;
 
-        for (let i = 0; i < pos.count; i++) {
-          let vx = pos.getX(i);
-          let vy = pos.getY(i);
-          let vz = pos.getZ(i);
-          const angle = Math.atan2(vx, -vz);
-          if (vy > 0) {
-            const toothWave = Math.abs(Math.cos(angle * 7.0));
-            const cuspGroove = Math.sin(Math.hypot(vx, vz) * 1.4) * 0.6;
-            vy += toothWave * 4.2 + cuspGroove;
-          } else {
-            vy *= 1.35;
-          }
-          pos.setXYZ(i, vx, vy, vz);
+      for (let i = 0; i < pos.count; i++) {
+        let vx = pos.getX(i);
+        let vy = pos.getY(i);
+        let vz = pos.getZ(i);
+        const angle = Math.atan2(vx, -vz);
+        const localY = vy - (isUpper ? 5 : -5);
+        if ((isUpper && localY < 0) || (!isUpper && localY > 0)) {
+          const toothWave = Math.abs(Math.cos(angle * 7.0));
+          vy += (isUpper ? -1 : 1) * (toothWave * 3.8);
         }
-        geo.computeVertexNormals();
-        mountScanGeometry(geo, 'Sample_Maxillary_Arch_Scan.stl');
+        pos.setXYZ(i, vx, vy, vz);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function loadMultiModelDemo() {
+      setLoader('⏳ Building Sample Upper & Lower Jaw Scans...', true);
+      setTimeout(() => {
+        const demoModels = [
+          { name: '1_Upper_Jaw_Maxilla_Scan.stl', geometry: buildSampleArchGeometry(true) },
+          { name: '2_Lower_Jaw_Mandible_Scan.stl', geometry: buildSampleArchGeometry(false) }
+        ];
+        prepareAndMountModels(demoModels);
         setLoader('', false);
       }, 60);
     }
 
     document.getElementById('btn-open-file').addEventListener('click', () => fileInput.click());
     document.getElementById('btn-pick-main').addEventListener('click', () => fileInput.click());
-    document.getElementById('btn-load-demo').addEventListener('click', loadProceduralDemoScan);
+    document.getElementById('btn-load-demo').addEventListener('click', loadMultiModelDemo);
 
     fileInput.addEventListener('change', (e) => {
-      if (e.target.files && e.target.files[0]) {
-        handleLocalScanFile(e.target.files[0]);
+      if (e.target.files && e.target.files.length > 0) {
+        handleSelectedFiles(e.target.files);
         fileInput.value = '';
       }
     });
 
     document.getElementById('btn-rotate-axis').addEventListener('click', () => {
-      if (!currentScanMesh) return;
-      currentScanMesh.geometry.rotateX(Math.PI / 2);
-      currentScanMesh.geometry.center();
-      currentScanMesh.geometry.computeBoundingBox();
-      fitCameraToScan();
+      if (loadedScans.length === 0) return;
+      loadedScans.forEach(item => {
+        if (item.mesh.visible) {
+          item.mesh.geometry.rotateX(Math.PI / 2);
+          item.mesh.geometry.computeBoundingBox();
+        }
+      });
+      fitCameraToVisibleMeshes();
     });
 
-    document.getElementById('btn-reset').addEventListener('click', fitCameraToScan);
+    document.getElementById('btn-reset').addEventListener('click', fitCameraToVisibleMeshes);
 
     window.addEventListener('resize', () => {
       camera.aspect = window.innerWidth / Math.max(window.innerHeight, 1);
