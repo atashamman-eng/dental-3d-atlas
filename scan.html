@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>3D Dental Scan Viewer (STL / PLY / OBJ / DCM / ZIP)</title>
+  <title>3D Dental Scan Viewer</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -80,7 +80,7 @@
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 56vw;
+      max-width: 52vw;
     }
 
     .top-actions {
@@ -147,7 +147,7 @@
       color: var(--text-muted);
     }
 
-    /* Numeric Model Switcher Bar (1, 2, 3...) */
+    /* Numeric Model Switcher Bar (1, 2, 3... +) */
     .model-switcher {
       position: fixed;
       bottom: 62px;
@@ -193,6 +193,11 @@
       transform: translateY(-1px);
     }
 
+    .num-btn.add-btn {
+      border-color: rgba(88, 166, 255, 0.45);
+      color: #58a6ff;
+    }
+
     .upload-overlay {
       position: fixed;
       inset: 0;
@@ -217,14 +222,14 @@
       background: rgba(20, 27, 41, 0.96);
       border: 1px dashed rgba(88, 166, 255, 0.45);
       border-radius: 22px;
-      padding: 26px 20px;
+      padding: 24px 18px;
       text-align: center;
       box-shadow: 0 18px 45px rgba(0, 0, 0, 0.55);
     }
 
     .upload-icon {
-      font-size: 42px;
-      margin-bottom: 10px;
+      font-size: 40px;
+      margin-bottom: 8px;
     }
 
     .upload-card h2 {
@@ -237,7 +242,7 @@
       font-size: 12.5px;
       color: var(--text-muted);
       line-height: 1.55;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
 
     .upload-btn-main {
@@ -246,7 +251,7 @@
       justify-content: center;
       gap: 8px;
       width: 100%;
-      padding: 13px 18px;
+      padding: 13px 16px;
       background: linear-gradient(135deg, #2f81f7, #1f6feb);
       color: #fff;
       font-size: 13.5px;
@@ -255,7 +260,24 @@
       border-radius: 14px;
       cursor: pointer;
       box-shadow: 0 6px 18px rgba(47, 129, 247, 0.35);
-      margin-bottom: 10px;
+      margin-bottom: 9px;
+    }
+
+    .upload-btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      width: 100%;
+      padding: 11px 14px;
+      background: rgba(47, 129, 247, 0.14);
+      color: #79c0ff;
+      font-size: 12.5px;
+      font-weight: 600;
+      border: 1px solid rgba(88, 166, 255, 0.35);
+      border-radius: 12px;
+      cursor: pointer;
+      margin-bottom: 9px;
     }
 
     .upload-btn-demo {
@@ -337,14 +359,20 @@
 </head>
 <body>
 
-  <!-- Supports selecting 1 or multiple files, or a .ZIP archive containing multiple scans -->
-  <input id="file-input" type="file" multiple accept=".stl,.ply,.obj,.dcm,.zip,.stml" style="display:none" />
+  <!--
+    NO 'accept' attribute here!
+    This prevents Android WebView from locking the MIME filter to application/zip
+    and greying out .STL, .PLY, .OBJ, and .DCM files.
+  -->
+  <input id="file-input-single" type="file" style="display:none" />
+  <input id="file-input-multi" type="file" multiple style="display:none" />
 
   <!-- Top Bar -->
   <header class="top-bar">
     <div class="status-badge">🦷 3D Dental Scan Viewer</div>
     <div class="top-actions">
-      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan(s)</button>
+      <button id="btn-add-file" class="action-btn" type="button">➕ Add</button>
+      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan</button>
     </div>
   </header>
 
@@ -362,10 +390,13 @@
       <div class="upload-icon">🦷</div>
       <h2>3D Intraoral Scan Viewer</h2>
       <p id="upload-desc">
-        Select one or multiple 3D scan files (<b>STL</b>, <b>PLY</b>, <b>OBJ</b>, <b>3Shape DCM</b>) or a <b>.ZIP</b> archive.
+        Select a 3D scan file (<b>.STL</b>, <b>.PLY</b>, <b>.OBJ</b>, <b>.DCM</b>) or a <b>.ZIP</b> package containing multiple scans.
       </p>
-      <button id="btn-pick-main" class="upload-btn-main" type="button">
-        📂 Select Scan File(s) or .ZIP
+      <button id="btn-pick-single" class="upload-btn-main" type="button">
+        📂 Select Scan File or .ZIP Archive
+      </button>
+      <button id="btn-pick-multi" class="upload-btn-secondary" type="button">
+        📑 Select Multiple Scan Files (1, 2, 3...)
       </button>
       <button id="btn-load-demo" class="upload-btn-demo" type="button">
         🧪 Load Sample Upper & Lower Jaw Scans (1, 2)
@@ -374,8 +405,8 @@
         <span class="format-pill">.STL</span>
         <span class="format-pill">.PLY</span>
         <span class="format-pill">.OBJ</span>
-        <span class="format-pill">.DCM (3Shape)</span>
-        <span class="format-pill">.ZIP (Multi-Scan)</span>
+        <span class="format-pill">.DCM</span>
+        <span class="format-pill">.ZIP</span>
       </div>
     </div>
   </div>
@@ -383,7 +414,7 @@
   <div id="loader" class="loader-box">⏳ Rendering 3D Dental Scan...</div>
   <main id="canvas-container"></main>
 
-  <!-- Dynamic Numeric Switcher (1, 2, 3...) when >1 model is loaded -->
+  <!-- Dynamic Numeric Switcher (1, 2, 3... All, +) -->
   <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
 
   <!-- Minimal Orientation & Camera Reset Controls -->
@@ -414,18 +445,21 @@
     if (hintedFile) {
       const descEl = document.getElementById('upload-desc');
       if (descEl) {
-        descEl.innerHTML = `File <b>${hintedFile}</b> ready.<br/>Tap below to select it (or multiple scans / .ZIP) from your device for instant 3D rendering:`;
+        descEl.innerHTML = `File <b>${hintedFile}</b> ready.<br/>Tap below to select it from your device for instant 3D rendering:`;
       }
     }
 
     const container = document.getElementById('canvas-container');
     const loaderEl = document.getElementById('loader');
     const uploadOverlay = document.getElementById('upload-overlay');
-    const fileInput = document.getElementById('file-input');
+    const fileInputSingle = document.getElementById('file-input-single');
+    const fileInputMulti = document.getElementById('file-input-multi');
     const infoCard = document.getElementById('info-card');
     const scanFilenameEl = document.getElementById('scan-filename');
     const scanMetricsEl = document.getElementById('scan-metrics');
     const modelSwitcherEl = document.getElementById('model-switcher');
+
+    let appendMode = false;
 
     function setLoader(msg, show = true) {
       loaderEl.textContent = msg;
@@ -485,9 +519,10 @@
     rimLight.position.set(0, -35, -45);
     scene.add(rimLight);
 
-    // Loaded scan entries: [{ name, mesh, triangles, sizeVec }]
+    // Loaded models array: [{ name, rawGeometry, mesh, triangles, sizeVec }]
+    let rawModelsList = [];
     let loadedScans = [];
-    let activeScanIndex = 0; // 0..N-1, or -1 for "All"
+    let activeScanIndex = 0;
 
     const SUPPORTED_MESH_EXTS = ['stl', 'stml', 'ply', 'obj', 'dcm'];
 
@@ -504,33 +539,28 @@
       });
     }
 
-    /**
-     * Parses 3Shape Dental System .DCM surface mesh files (HPS_SURFACE_MODEL XML / Packed Binary)
-     */
     function parse3ShapeDCM(arrayBuffer) {
       const bytes = new Uint8Array(arrayBuffer);
 
-      // Check standard medical 2D DICOM magic ("DICM" at offset 128)
       if (bytes.length > 132 &&
           bytes[128] === 0x44 && bytes[129] === 0x49 &&
           bytes[130] === 0x43 && bytes[131] === 0x4D) {
         throw new Error('This .DCM file is a 2D medical radiograph (DICOM), not a 3Shape 3D surface mesh.');
       }
 
-      const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-
-      // 1. Check if the DCM file is a ZIP container internally (some 3Shape exports)
       if (bytes[0] === 0x50 && bytes[1] === 0x4B) {
         const unzipped = fflate.unzipSync(bytes);
         for (const [entryName, entryData] of Object.entries(unzipped)) {
           const ext = entryName.split('.').pop().toLowerCase();
           if (SUPPORTED_MESH_EXTS.includes(ext)) {
-            return parseBufferByExtension(entryData.buffer, ext);
+            const sliceBuf = entryData.buffer.slice(entryData.byteOffset, entryData.byteOffset + entryData.byteLength);
+            return parseBufferByExtension(sliceBuf, ext);
           }
         }
       }
 
-      // 2. Parse 3Shape XML <Vertices> & <Facets> / <Triangles> format
+      const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+
       const vertMatch = text.match(/<Vertices[^>]*>([\s\S]*?)<\/Vertices>/i);
       const facetMatch = text.match(/<(?:Facets|Triangles|Polygons)[^>]*>([\s\S]*?)<\/(?:Facets|Triangles|Polygons)>/i);
 
@@ -555,7 +585,6 @@
         return geo;
       }
 
-      // 3. Parse 3Shape <Vertex X="..." Y="..." Z="..."/> tag list format
       const vTagRegex = /<(?:Vertex|P|V)\b[^>]*?\bX=["']([^"']+)["'][^>]*?\bY=["']([^"']+)["'][^>]*?\bZ=["']([^"']+)["']/gi;
       const fTagRegex = /<(?:Facet|Triangle|F|T)\b[^>]*?\b(?:V1|A|I1|P1)=["'](\d+)["'][^>]*?\b(?:V2|B|I2|P2)=["'](\d+)["'][^>]*?\b(?:V3|C|I3|P3)=["'](\d+)["']/gi;
 
@@ -578,7 +607,6 @@
         return geo;
       }
 
-      // 4. Fallback: try parsing as binary STL in case a scanner exported STL with .dcm extension
       try {
         const stlGeo = new STLLoader().parse(arrayBuffer);
         if (stlGeo && stlGeo.attributes.position && stlGeo.attributes.position.count >= 3) {
@@ -586,7 +614,7 @@
         }
       } catch (_) {}
 
-      throw new Error('Could not extract 3D mesh from this .DCM file (proprietary encrypted binary or 2D slice).');
+      throw new Error('Could not extract 3D mesh from this .DCM file.');
     }
 
     function parseBufferByExtension(arrayBuffer, ext) {
@@ -616,7 +644,7 @@
       throw new Error(`Unsupported file extension: .${ext}`);
     }
 
-    function clearLoadedScans() {
+    function clearSceneMeshesOnly() {
       loadedScans.forEach(item => {
         scene.remove(item.mesh);
         if (item.mesh.geometry) item.mesh.geometry.dispose();
@@ -660,8 +688,7 @@
         item.mesh.visible = (index === -1) || (idx === index);
       });
 
-      // Update numeric buttons active state
-      modelSwitcherEl.querySelectorAll('.num-btn').forEach(btn => {
+      modelSwitcherEl.querySelectorAll('.num-btn[data-idx]').forEach(btn => {
         const btnIdx = Number(btn.getAttribute('data-idx'));
         btn.classList.toggle('active', btnIdx === index);
       });
@@ -704,7 +731,6 @@
         modelSwitcherEl.appendChild(btn);
       });
 
-      // Add "All" button so Upper + Lower jaw scans can also be viewed together in occlusion
       const allBtn = document.createElement('button');
       allBtn.type = 'button';
       allBtn.className = 'num-btn';
@@ -714,19 +740,25 @@
       allBtn.addEventListener('click', () => selectScanByIndex(-1));
       modelSwitcherEl.appendChild(allBtn);
 
+      const addMoreBtn = document.createElement('button');
+      addMoreBtn.type = 'button';
+      addMoreBtn.className = 'num-btn add-btn';
+      addMoreBtn.textContent = '➕';
+      addMoreBtn.title = 'Add another scan file';
+      addMoreBtn.addEventListener('click', () => {
+        appendMode = true;
+        fileInputSingle.click();
+      });
+      modelSwitcherEl.appendChild(addMoreBtn);
+
       modelSwitcherEl.classList.add('visible');
     }
 
-    function prepareAndMountModels(rawModels) {
-      if (!rawModels || rawModels.length === 0) {
-        throw new Error('No valid 3D scan models found.');
-      }
+    function rebuildSceneFromRawModels(targetIndex = 0) {
+      clearSceneMeshesOnly();
 
-      clearLoadedScans();
-
-      // Compute shared center across all models in the batch so multi-jaw scans stay aligned
       const combinedBox = new THREE.Box3();
-      rawModels.forEach(({ geometry }) => {
+      rawModelsList.forEach(({ geometry }) => {
         if (!geometry.attributes.normal) {
           geometry.computeVertexNormals();
         }
@@ -738,21 +770,22 @@
       const combinedSize = combinedBox.getSize(new THREE.Vector3());
       const needsZUpRotation = (combinedSize.z < combinedSize.y * 0.7 && combinedSize.y > combinedSize.x * 0.6);
 
-      rawModels.forEach(({ name, geometry }) => {
-        geometry.translate(-sharedCenter.x, -sharedCenter.y, -sharedCenter.z);
+      rawModelsList.forEach(({ name, geometry }) => {
+        const geoClone = geometry.clone();
+        geoClone.translate(-sharedCenter.x, -sharedCenter.y, -sharedCenter.z);
         if (needsZUpRotation) {
-          geometry.rotateX(-Math.PI / 2);
+          geoClone.rotateX(-Math.PI / 2);
         }
-        geometry.computeBoundingBox();
+        geoClone.computeBoundingBox();
 
-        const mesh = new THREE.Mesh(geometry, createDefaultDentalCastMaterial(geometry));
+        const mesh = new THREE.Mesh(geoClone, createDefaultDentalCastMaterial(geoClone));
         mesh.visible = false;
         scene.add(mesh);
 
-        const sizeVec = geometry.boundingBox.getSize(new THREE.Vector3());
-        const triangles = geometry.index
-          ? Math.floor(geometry.index.count / 3)
-          : Math.floor(geometry.attributes.position.count / 3);
+        const sizeVec = geoClone.boundingBox.getSize(new THREE.Vector3());
+        const triangles = geoClone.index
+          ? Math.floor(geoClone.index.count / 3)
+          : Math.floor(geoClone.attributes.position.count / 3);
 
         loadedScans.push({
           name,
@@ -763,7 +796,7 @@
       });
 
       buildNumericSwitcherUI();
-      selectScanByIndex(0);
+      selectScanByIndex(targetIndex);
     }
 
     function readFileAsArrayBuffer(file) {
@@ -775,56 +808,92 @@
       });
     }
 
-    async function handleSelectedFiles(fileList) {
+    /**
+     * Extracts 3D models from a ZIP buffer (including nested ZIPs or subfolders)
+     */
+    function extractModelsFromZipBytes(uint8Bytes) {
+      const extracted = [];
+      const zipEntries = fflate.unzipSync(uint8Bytes);
+      const entryNames = Object.keys(zipEntries).sort();
+
+      for (const entryPath of entryNames) {
+        if (entryPath.endsWith('/') || entryPath.includes('__MACOSX')) continue;
+        const baseName = entryPath.split('/').pop();
+        if (!baseName || baseName.startsWith('.')) continue;
+
+        const entryExt = baseName.split('.').pop().toLowerCase();
+        const entryBytes = zipEntries[entryPath];
+        if (!entryBytes || entryBytes.byteLength < 16) continue;
+
+        if (entryExt === 'zip') {
+          try {
+            extracted.push(...extractModelsFromZipBytes(entryBytes));
+          } catch (_) {}
+        } else if (SUPPORTED_MESH_EXTS.includes(entryExt)) {
+          const sliceBuf = entryBytes.buffer.slice(
+            entryBytes.byteOffset,
+            entryBytes.byteOffset + entryBytes.byteLength
+          );
+          try {
+            const geo = parseBufferByExtension(sliceBuf, entryExt);
+            extracted.push({ name: baseName, geometry: geo });
+          } catch (innerErr) {
+            console.warn(`Skipped ${baseName}:`, innerErr);
+          }
+        }
+      }
+      return extracted;
+    }
+
+    async function handleSelectedFiles(fileList, isAppending = false) {
       if (!fileList || fileList.length === 0) return;
 
       const files = Array.from(fileList);
-      setLoader(`⏳ Processing ${files.length} file(s)...`, true);
+      setLoader(`⏳ Reading ${files.length} file(s)...`, true);
 
       try {
-        const extractedModels = [];
+        const newlyExtracted = [];
 
         for (const file of files) {
-          const ext = file.name.split('.').pop().toLowerCase();
           const buffer = await readFileAsArrayBuffer(file);
+          const bytes = new Uint8Array(buffer);
+          const ext = file.name.split('.').pop().toLowerCase();
 
-          if (ext === 'zip') {
-            setLoader(`⏳ Extracting ${file.name}...`, true);
-            const zipEntries = fflate.unzipSync(new Uint8Array(buffer));
-            const entryNames = Object.keys(zipEntries).sort();
+          // Detect ZIP either by .zip extension OR by PK magic header (0x50, 0x4B)
+          const isZipHeader = (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B);
 
-            for (const entryPath of entryNames) {
-              if (entryPath.endsWith('/') || entryPath.includes('__MACOSX')) continue;
-              const baseName = entryPath.split('/').pop();
-              if (baseName.startsWith('.')) continue;
-
-              const entryExt = baseName.split('.').pop().toLowerCase();
-              if (SUPPORTED_MESH_EXTS.includes(entryExt)) {
-                const entryBytes = zipEntries[entryPath];
-                const sliceBuf = entryBytes.buffer.slice(
-                  entryBytes.byteOffset,
-                  entryBytes.byteOffset + entryBytes.byteLength
-                );
-                try {
-                  const geo = parseBufferByExtension(sliceBuf, entryExt);
-                  extractedModels.push({ name: baseName, geometry: geo });
-                } catch (innerErr) {
-                  console.warn(`Skipped ${baseName}:`, innerErr);
-                }
-              }
-            }
+          if (ext === 'zip' || (isZipHeader && ext !== 'dcm')) {
+            setLoader(`⏳ Extracting models from ${file.name}...`, true);
+            const zipModels = extractModelsFromZipBytes(bytes);
+            newlyExtracted.push(...zipModels);
           } else if (SUPPORTED_MESH_EXTS.includes(ext)) {
-            setLoader(`⏳ Parsing ${file.name}...`, true);
+            setLoader(`⏳ Rendering ${file.name}...`, true);
             const geo = parseBufferByExtension(buffer, ext);
-            extractedModels.push({ name: file.name, geometry: geo });
+            newlyExtracted.push({ name: file.name, geometry: geo });
+          } else {
+            // Try fallback STL parse if extension was renamed
+            try {
+              const geo = new STLLoader().parse(buffer);
+              if (geo && geo.attributes.position && geo.attributes.position.count >= 3) {
+                newlyExtracted.push({ name: file.name, geometry: geo });
+              }
+            } catch (_) {}
           }
         }
 
-        if (extractedModels.length === 0) {
-          throw new Error('No supported 3D models (.STL, .PLY, .OBJ, .DCM) found in your selection.');
+        if (newlyExtracted.length === 0) {
+          throw new Error('No valid 3D dental models (.STL, .PLY, .OBJ, .DCM) found inside the selected file(s).');
         }
 
-        prepareAndMountModels(extractedModels);
+        if (isAppending && rawModelsList.length > 0) {
+          const prevCount = rawModelsList.length;
+          rawModelsList.push(...newlyExtracted);
+          rebuildSceneFromRawModels(prevCount);
+        } else {
+          rawModelsList = newlyExtracted;
+          rebuildSceneFromRawModels(0);
+        }
+
         setLoader('', false);
       } catch (err) {
         console.error(err);
@@ -864,23 +933,50 @@
     function loadMultiModelDemo() {
       setLoader('⏳ Building Sample Upper & Lower Jaw Scans...', true);
       setTimeout(() => {
-        const demoModels = [
+        rawModelsList = [
           { name: '1_Upper_Jaw_Maxilla_Scan.stl', geometry: buildSampleArchGeometry(true) },
           { name: '2_Lower_Jaw_Mandible_Scan.stl', geometry: buildSampleArchGeometry(false) }
         ];
-        prepareAndMountModels(demoModels);
+        rebuildSceneFromRawModels(0);
         setLoader('', false);
       }, 60);
     }
 
-    document.getElementById('btn-open-file').addEventListener('click', () => fileInput.click());
-    document.getElementById('btn-pick-main').addEventListener('click', () => fileInput.click());
+    // Single file / ZIP picker (single tap works immediately on Android)
+    document.getElementById('btn-open-file').addEventListener('click', () => {
+      appendMode = false;
+      fileInputSingle.click();
+    });
+    document.getElementById('btn-pick-single').addEventListener('click', () => {
+      appendMode = false;
+      fileInputSingle.click();
+    });
+
+    // Add extra scan button in top bar
+    document.getElementById('btn-add-file').addEventListener('click', () => {
+      appendMode = true;
+      fileInputSingle.click();
+    });
+
+    // Multi-file picker
+    document.getElementById('btn-pick-multi').addEventListener('click', () => {
+      appendMode = false;
+      fileInputMulti.click();
+    });
+
     document.getElementById('btn-load-demo').addEventListener('click', loadMultiModelDemo);
 
-    fileInput.addEventListener('change', (e) => {
+    fileInputSingle.addEventListener('change', (e) => {
       if (e.target.files && e.target.files.length > 0) {
-        handleSelectedFiles(e.target.files);
-        fileInput.value = '';
+        handleSelectedFiles(e.target.files, appendMode);
+        fileInputSingle.value = '';
+      }
+    });
+
+    fileInputMulti.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleSelectedFiles(e.target.files, appendMode);
+        fileInputMulti.value = '';
       }
     });
 
