@@ -359,11 +359,6 @@
 </head>
 <body>
 
-  <!--
-    NO 'accept' attribute here!
-    This prevents Android WebView from locking the MIME filter to application/zip
-    and greying out .STL, .PLY, .OBJ, and .DCM files.
-  -->
   <input id="file-input-single" type="file" style="display:none" />
   <input id="file-input-multi" type="file" multiple style="display:none" />
 
@@ -519,7 +514,6 @@
     rimLight.position.set(0, -35, -45);
     scene.add(rimLight);
 
-    // Loaded models array: [{ name, rawGeometry, mesh, triangles, sizeVec }]
     let rawModelsList = [];
     let loadedScans = [];
     let activeScanIndex = 0;
@@ -763,11 +757,17 @@
           geometry.computeVertexNormals();
         }
         geometry.computeBoundingBox();
-        combinedBox.expandByBox3(geometry.boundingBox);
+        if (geometry.boundingBox) {
+          combinedBox.union(geometry.boundingBox);
+        }
       });
 
-      const sharedCenter = combinedBox.getCenter(new THREE.Vector3());
-      const combinedSize = combinedBox.getSize(new THREE.Vector3());
+      const sharedCenter = combinedBox.isEmpty()
+        ? new THREE.Vector3()
+        : combinedBox.getCenter(new THREE.Vector3());
+      const combinedSize = combinedBox.isEmpty()
+        ? new THREE.Vector3(1, 1, 1)
+        : combinedBox.getSize(new THREE.Vector3());
       const needsZUpRotation = (combinedSize.z < combinedSize.y * 0.7 && combinedSize.y > combinedSize.x * 0.6);
 
       rawModelsList.forEach(({ name, geometry }) => {
@@ -808,9 +808,6 @@
       });
     }
 
-    /**
-     * Extracts 3D models from a ZIP buffer (including nested ZIPs or subfolders)
-     */
     function extractModelsFromZipBytes(uint8Bytes) {
       const extracted = [];
       const zipEntries = fflate.unzipSync(uint8Bytes);
@@ -859,7 +856,6 @@
           const bytes = new Uint8Array(buffer);
           const ext = file.name.split('.').pop().toLowerCase();
 
-          // Detect ZIP either by .zip extension OR by PK magic header (0x50, 0x4B)
           const isZipHeader = (bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4B);
 
           if (ext === 'zip' || (isZipHeader && ext !== 'dcm')) {
@@ -871,7 +867,6 @@
             const geo = parseBufferByExtension(buffer, ext);
             newlyExtracted.push({ name: file.name, geometry: geo });
           } else {
-            // Try fallback STL parse if extension was renamed
             try {
               const geo = new STLLoader().parse(buffer);
               if (geo && geo.attributes.position && geo.attributes.position.count >= 3) {
@@ -942,7 +937,6 @@
       }, 60);
     }
 
-    // Single file / ZIP picker (single tap works immediately on Android)
     document.getElementById('btn-open-file').addEventListener('click', () => {
       appendMode = false;
       fileInputSingle.click();
@@ -952,13 +946,11 @@
       fileInputSingle.click();
     });
 
-    // Add extra scan button in top bar
     document.getElementById('btn-add-file').addEventListener('click', () => {
       appendMode = true;
       fileInputSingle.click();
     });
 
-    // Multi-file picker
     document.getElementById('btn-pick-multi').addEventListener('click', () => {
       appendMode = false;
       fileInputMulti.click();
