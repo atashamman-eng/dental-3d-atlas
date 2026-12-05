@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Main DentalCAD Coordinator: Color, Quality, Multi-Scan & 8-Point Margin CAD
+   Main DentalCAD Coordinator: Color, Quality, Multi-Scan & Geodesic Margin CAD
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -399,7 +399,6 @@ function loadExocadDemoJaws() {
   }, 40);
 }
 
-// Initialize 8-Point Margin & FDI Module
 initMarginModule(getActiveScanMesh, () => {
   colorPanelEl?.classList.remove('visible');
   qualityPanelEl?.classList.remove('visible');
@@ -407,7 +406,6 @@ initMarginModule(getActiveScanMesh, () => {
   btnQualityPanel?.classList.remove('active');
 });
 
-// Bind File & Toolbar Events
 document.getElementById('btn-open-file')?.addEventListener('click', () => {
   CAD_STATE.appendMode = false;
   fileInputSingle.click();
