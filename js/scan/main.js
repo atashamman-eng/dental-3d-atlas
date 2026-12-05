@@ -1,13 +1,20 @@
 /* ==========================================================================
-   Main DentalCAD Coordinator: Multi-Scan Switcher (1, 2, 3...) & CAD State
+   Main DentalCAD Coordinator: Color & Quality Panels + Multi-Scan Switcher
    ========================================================================== */
 
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
-import { scene, requestRender, fitCameraToMeshes } from './viewer.js';
 import {
-  SHADER_MODES,
-  getRoleConfig,
+  scene,
+  renderer,
+  requestRender,
+  fitCameraToMeshes,
+  setQualityPreset
+} from './viewer.js';
+import {
+  EXOCAD_COLORS,
+  getDefaultColorIdForIndex,
+  getRoleTitle,
   buildScanMaterial
 } from './materials.js';
 import {
@@ -28,7 +35,6 @@ if (window.Telegram && window.Telegram.WebApp) {
   }
 }
 
-// Show filename hint if opened from Telegram bot button
 const urlParams = new URLSearchParams(window.location.search);
 const hintedFile = urlParams.get('file');
 if (hintedFile) {
@@ -46,21 +52,62 @@ const infoCard = document.getElementById('info-card');
 const scanFilenameEl = document.getElementById('scan-filename');
 const scanMetricsEl = document.getElementById('scan-metrics');
 const scanRolePillEl = document.getElementById('scan-role-pill');
+const topExoDotEl = document.getElementById('top-exo-dot');
 const modelSwitcherEl = document.getElementById('model-switcher');
-const shaderModeBtn = document.getElementById('btn-shader-mode');
 
-// Central CAD State (Ready for future margin.js, cad-params.js & crown.js modules)
+const colorPanelEl = document.getElementById('color-panel');
+const qualityPanelEl = document.getElementById('quality-panel');
+const btnColorPanel = document.getElementById('btn-color-panel');
+const btnQualityPanel = document.getElementById('btn-quality-panel');
+
 export const CAD_STATE = {
-  rawModelsList: [], // [{ name, geometry }]
-  loadedScans: [],   // [{ name, mesh, triangles, sizeVec, role }]
+  rawModelsList: [], // [{ name, geometry, colorId }]
+  loadedScans: [],   // [{ name, mesh, triangles, sizeVec, roleTitle, colorId }]
   activeScanIndex: 0,
-  shaderModeIndex: 0,
+  qualityId: 'medium',
   appendMode: false
 };
 
 function setLoader(msg, show = true) {
   loaderEl.textContent = msg;
   loaderEl.style.display = show ? 'block' : 'none';
+}
+
+function closePopovers() {
+  colorPanelEl?.classList.remove('visible');
+  qualityPanelEl?.classList.remove('visible');
+  btnColorPanel?.classList.remove('active');
+  btnQualityPanel?.classList.remove('active');
+}
+
+function togglePopover(panelEl, btnEl) {
+  const isAlreadyOpen = panelEl.classList.contains('visible');
+  closePopovers();
+  if (!isAlreadyOpen) {
+    panelEl.classList.add('visible');
+    btnEl.classList.add('active');
+  }
+}
+
+// Close open popover when user touches the 3D canvas
+renderer.domElement.addEventListener('pointerdown', closePopovers);
+
+function syncColorPopoverHighlight(activeColorId) {
+  document.querySelectorAll('.color-opt-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-color') === activeColorId);
+  });
+}
+
+function updateBannerColorUI(colorId, roleText) {
+  const palette = EXOCAD_COLORS[colorId] || EXOCAD_COLORS.gold;
+  scanFilenameEl.style.color = palette.hex;
+  scanRolePillEl.textContent = roleText;
+  scanRolePillEl.style.color = palette.hex;
+  scanRolePillEl.style.borderColor = palette.hex;
+  if (topExoDotEl) {
+    topExoDotEl.style.background = palette.hex;
+  }
+  syncColorPopoverHighlight(colorId);
 }
 
 function clearSceneMeshesOnly() {
@@ -91,8 +138,8 @@ export function selectScanByIndex(index) {
     const totalTris = CAD_STATE.loadedScans.reduce((acc, s) => acc + s.triangles, 0);
     scanFilenameEl.textContent = `Occlusion View (${CAD_STATE.loadedScans.length} Scans)`;
     scanMetricsEl.textContent = `${totalTris.toLocaleString()} Total Triangles`;
-    scanRolePillEl.textContent = 'All Jaws';
-    scanRolePillEl.style.color = '#c28df5';
+    const primaryColor = CAD_STATE.loadedScans[0]?.colorId || 'gold';
+    updateBannerColorUI(primaryColor, 'All Jaws');
   } else {
     const current = CAD_STATE.loadedScans[index];
     if (current) {
@@ -101,8 +148,7 @@ export function selectScanByIndex(index) {
       scanFilenameEl.textContent = `${prefix}${current.name}`;
       scanMetricsEl.textContent =
         `${current.triangles.toLocaleString()} Tris • ${s.x.toFixed(1)} × ${s.y.toFixed(1)} × ${s.z.toFixed(1)} mm`;
-      scanRolePillEl.textContent = current.role.roleName;
-      scanRolePillEl.style.color = current.role.swatchHex;
+      updateBannerColorUI(current.colorId, current.roleTitle);
     }
   }
 
@@ -123,11 +169,12 @@ function buildNumericSwitcherUI() {
     btn.type = 'button';
     btn.className = 'num-btn' + (idx === CAD_STATE.activeScanIndex ? ' active' : '');
     btn.setAttribute('data-idx', String(idx));
-    btn.title = `${item.name} (${item.role.roleName})`;
+    btn.title = `${item.name} (${item.roleTitle})`;
 
+    const palette = EXOCAD_COLORS[item.colorId] || EXOCAD_COLORS.gold;
     const dot = document.createElement('span');
     dot.className = 'swatch-dot';
-    dot.style.background = item.role.swatchHex;
+    dot.style.background = palette.hex;
 
     const label = document.createElement('span');
     label.textContent = String(idx + 1);
@@ -180,18 +227,18 @@ function rebuildSceneFromRawModels(targetIndex = 0) {
     : combinedBox.getSize(new THREE.Vector3());
   const needsZUpRotation = (combinedSize.z < combinedSize.y * 0.7 && combinedSize.y > combinedSize.x * 0.6);
 
-  const currentShaderId = SHADER_MODES[CAD_STATE.shaderModeIndex].id;
-
-  CAD_STATE.rawModelsList.forEach(({ name, geometry }, idx) => {
-    const geoClone = geometry.clone();
+  CAD_STATE.rawModelsList.forEach((rawItem, idx) => {
+    if (!rawItem.colorId) {
+      rawItem.colorId = getDefaultColorIdForIndex(idx);
+    }
+    const geoClone = rawItem.geometry.clone();
     geoClone.translate(-sharedCenter.x, -sharedCenter.y, -sharedCenter.z);
     if (needsZUpRotation) {
       geoClone.rotateX(-Math.PI / 2);
     }
     geoClone.computeBoundingBox();
 
-    const role = getRoleConfig(idx);
-    const mat = buildScanMaterial(geoClone, idx, currentShaderId);
+    const mat = buildScanMaterial(rawItem.colorId, CAD_STATE.qualityId);
     const mesh = new THREE.Mesh(geoClone, mat);
     mesh.visible = false;
     scene.add(mesh);
@@ -202,11 +249,12 @@ function rebuildSceneFromRawModels(targetIndex = 0) {
       : Math.floor(geoClone.attributes.position.count / 3);
 
     CAD_STATE.loadedScans.push({
-      name,
+      name: rawItem.name,
       mesh,
       triangles,
       sizeVec,
-      role
+      roleTitle: getRoleTitle(idx),
+      colorId: rawItem.colorId
     });
   });
 
@@ -214,13 +262,59 @@ function rebuildSceneFromRawModels(targetIndex = 0) {
   selectScanByIndex(targetIndex);
 }
 
+function applyColorToActiveScan(colorId) {
+  if (CAD_STATE.loadedScans.length === 0) return;
+
+  const indicesToUpdate = CAD_STATE.activeScanIndex === -1
+    ? CAD_STATE.loadedScans.map((_, i) => i)
+    : [CAD_STATE.activeScanIndex];
+
+  indicesToUpdate.forEach(idx => {
+    const item = CAD_STATE.loadedScans[idx];
+    if (!item) return;
+    item.colorId = colorId;
+    if (CAD_STATE.rawModelsList[idx]) {
+      CAD_STATE.rawModelsList[idx].colorId = colorId;
+    }
+    if (item.mesh.material) item.mesh.material.dispose();
+    item.mesh.material = buildScanMaterial(colorId, CAD_STATE.qualityId);
+
+    // Update swatch dot in numeric switcher
+    const btnDot = modelSwitcherEl.querySelector(`.num-btn[data-idx="${idx}"] .swatch-dot`);
+    if (btnDot && EXOCAD_COLORS[colorId]) {
+      btnDot.style.background = EXOCAD_COLORS[colorId].hex;
+    }
+  });
+
+  const roleText = CAD_STATE.activeScanIndex === -1
+    ? 'All Jaws'
+    : (CAD_STATE.loadedScans[CAD_STATE.activeScanIndex]?.roleTitle || 'Master Jaw');
+  updateBannerColorUI(colorId, roleText);
+  requestRender();
+}
+
+function applyQualityTier(qualityId) {
+  CAD_STATE.qualityId = qualityId;
+  setQualityPreset(qualityId);
+
+  document.querySelectorAll('.quality-opt-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.getAttribute('data-quality') === qualityId);
+  });
+
+  CAD_STATE.loadedScans.forEach(item => {
+    if (item.mesh.material) item.mesh.material.dispose();
+    item.mesh.material = buildScanMaterial(item.colorId, qualityId);
+  });
+
+  requestRender();
+}
+
 async function handleSelectedFiles(fileList, isAppending = false) {
   if (!fileList || fileList.length === 0) return;
+  closePopovers();
 
   const files = Array.from(fileList);
   setLoader(`⏳ Reading ${files.length} file(s)...`, true);
-
-  // Yield briefly so browser paints the loader box before heavy parsing
   await new Promise(r => setTimeout(r, 25));
 
   try {
@@ -258,9 +352,15 @@ async function handleSelectedFiles(fileList, isAppending = false) {
 
     if (isAppending && CAD_STATE.rawModelsList.length > 0) {
       const prevCount = CAD_STATE.rawModelsList.length;
+      newlyExtracted.forEach((m, i) => {
+        m.colorId = getDefaultColorIdForIndex(prevCount + i);
+      });
       CAD_STATE.rawModelsList.push(...newlyExtracted);
       rebuildSceneFromRawModels(prevCount);
     } else {
+      newlyExtracted.forEach((m, i) => {
+        m.colorId = getDefaultColorIdForIndex(i);
+      });
       CAD_STATE.rawModelsList = newlyExtracted;
       rebuildSceneFromRawModels(0);
     }
@@ -274,33 +374,19 @@ async function handleSelectedFiles(fileList, isAppending = false) {
 }
 
 function loadExocadDemoJaws() {
+  closePopovers();
   setLoader('⏳ Building Exocad Master & Antagonist Jaws...', true);
   setTimeout(() => {
     CAD_STATE.rawModelsList = [
-      { name: 'Upper_Master_Jaw_Scan.stl', geometry: buildSampleArchGeometry(true) },
-      { name: 'Lower_Antagonist_Jaw_Scan.stl', geometry: buildSampleArchGeometry(false) }
+      { name: 'Upper_Master_Jaw_Scan.stl', geometry: buildSampleArchGeometry(true), colorId: 'gold' },
+      { name: 'Lower_Antagonist_Jaw_Scan.stl', geometry: buildSampleArchGeometry(false), colorId: 'green' }
     ];
     rebuildSceneFromRawModels(0);
     setLoader('', false);
   }, 40);
 }
 
-function cycleShaderMode() {
-  if (CAD_STATE.loadedScans.length === 0) return;
-  CAD_STATE.shaderModeIndex = (CAD_STATE.shaderModeIndex + 1) % SHADER_MODES.length;
-  const modeCfg = SHADER_MODES[CAD_STATE.shaderModeIndex];
-  if (shaderModeBtn) {
-    shaderModeBtn.textContent = modeCfg.label;
-  }
-
-  CAD_STATE.loadedScans.forEach((item, idx) => {
-    if (item.mesh.material) item.mesh.material.dispose();
-    item.mesh.material = buildScanMaterial(item.mesh.geometry, idx, modeCfg.id);
-  });
-  requestRender();
-}
-
-// Bind UI Events
+// Bind File & Toolbar Events
 document.getElementById('btn-open-file')?.addEventListener('click', () => {
   CAD_STATE.appendMode = false;
   fileInputSingle.click();
@@ -322,7 +408,25 @@ document.getElementById('btn-pick-multi')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-load-demo')?.addEventListener('click', loadExocadDemoJaws);
-shaderModeBtn?.addEventListener('click', cycleShaderMode);
+
+btnColorPanel?.addEventListener('click', () => togglePopover(colorPanelEl, btnColorPanel));
+btnQualityPanel?.addEventListener('click', () => togglePopover(qualityPanelEl, btnQualityPanel));
+
+document.querySelectorAll('.color-opt-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const colorId = btn.getAttribute('data-color');
+    applyColorToActiveScan(colorId);
+    closePopovers();
+  });
+});
+
+document.querySelectorAll('.quality-opt-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const qualityId = btn.getAttribute('data-quality');
+    applyQualityTier(qualityId);
+    closePopovers();
+  });
+});
 
 fileInputSingle?.addEventListener('change', (e) => {
   if (e.target.files?.length > 0) {
@@ -339,6 +443,7 @@ fileInputMulti?.addEventListener('change', (e) => {
 });
 
 document.getElementById('btn-rotate-axis')?.addEventListener('click', () => {
+  closePopovers();
   if (CAD_STATE.loadedScans.length === 0) return;
   CAD_STATE.loadedScans.forEach(item => {
     if (item.mesh.visible) {
@@ -350,8 +455,8 @@ document.getElementById('btn-rotate-axis')?.addEventListener('click', () => {
 });
 
 document.getElementById('btn-reset')?.addEventListener('click', () => {
+  closePopovers();
   fitCameraToMeshes(CAD_STATE.loadedScans.map(s => s.mesh));
 });
 
-// Trigger initial blank studio render
 requestRender();
