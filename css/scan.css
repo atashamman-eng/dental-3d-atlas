@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exocad DentalCAD Theme, Mobile Crosshair Aim, 32-Tooth FDI & D-Pad Styles
+   Exocad DentalCAD Theme, Mobile Crosshair Aim, 32-Tooth FDI & 4-Tier Quality
    ========================================================================== */
 
 :root {
@@ -193,7 +193,7 @@ body, html {
   display: block;
 }
 
-/* Mobile Crosshair Aim Overlay (Fixed at 50% / 50% viewport center) */
+/* Mobile Crosshair Aim Overlay */
 .aim-crosshair-overlay {
   position: fixed;
   inset: 0;
@@ -282,13 +282,13 @@ body, html {
   left: 50%;
   transform: translateX(-50%) translateY(8px);
   width: calc(100% - 20px);
-  max-width: 390px;
+  max-width: 395px;
   z-index: 26;
   background: rgba(22, 27, 38, 0.96);
   backdrop-filter: blur(14px);
   border: 1px solid rgba(165, 94, 234, 0.42);
   border-radius: 16px;
-  padding: 12px 13px;
+  padding: 12px 12px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
   opacity: 0;
   pointer-events: none;
@@ -586,7 +586,7 @@ body, html {
   color: #041926;
 }
 
-/* Color & Quality Grids */
+/* Color & 4-Tier Quality Grids */
 .swatch-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -621,10 +621,10 @@ body, html {
   border: 2px solid rgba(255, 255, 255, 0.65);
 }
 
-.quality-grid {
+.quality-grid-4 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
 }
 
 .quality-opt-btn {
@@ -634,18 +634,18 @@ body, html {
   gap: 3px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-col);
-  border-radius: 12px;
-  padding: 10px 6px;
+  border-radius: 11px;
+  padding: 9px 4px;
   color: var(--text-main);
   cursor: pointer;
 }
 
 .quality-opt-btn strong {
-  font-size: 12px;
+  font-size: 11.5px;
 }
 
 .quality-opt-btn small {
-  font-size: 10px;
+  font-size: 9.5px;
   color: var(--text-muted);
 }
 
