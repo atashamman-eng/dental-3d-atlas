@@ -8,20 +8,20 @@
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v35) -->
-  <link rel="stylesheet" href="./css/scan.css?v=35" />
+  <!-- Exocad CAD Modular Stylesheet (v36) -->
+  <link rel="stylesheet" href="./css/scan.css?v=36" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v35) -->
+  <!-- Three.js & Local Scan Modules Import Map (v36) -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./js/scan/main.js": "./js/scan/main.js?v=35",
-        "./js/scan/viewer.js": "./js/scan/viewer.js?v=35",
-        "./js/scan/materials.js": "./js/scan/materials.js?v=35",
-        "./js/scan/parsers.js": "./js/scan/parsers.js?v=35",
-        "./js/scan/margin.js": "./js/scan/margin.js?v=35"
+        "./js/scan/main.js": "./js/scan/main.js?v=36",
+        "./js/scan/viewer.js": "./js/scan/viewer.js?v=36",
+        "./js/scan/materials.js": "./js/scan/materials.js?v=36",
+        "./js/scan/parsers.js": "./js/scan/parsers.js?v=36",
+        "./js/scan/margin.js": "./js/scan/margin.js?v=36"
       }
     }
   </script>
@@ -103,12 +103,25 @@
   <!-- 3D Viewport Container -->
   <main id="canvas-container"></main>
 
-  <!-- 32-Tooth FDI Arch Selector Panel -->
+  <!-- 32-Tooth FDI Arch Selector + Initial Point Count Picker -->
   <section id="fdi-panel" class="popover-panel fdi-arch-panel" aria-label="32-Tooth FDI Selector">
     <div class="fdi-panel-header">
-      <span>🦷 Select Prepared Tooth (FDI 11–48)</span>
+      <span>🦷 Select Tooth (FDI) & Margin Points</span>
       <button id="btn-close-fdi" class="mini-close-btn" type="button">✕</button>
     </div>
+
+    <!-- Custom Initial Point Count Selector -->
+    <div class="pt-count-bar">
+      <span class="pt-count-label">Margin Points:</span>
+      <div class="pt-count-chips">
+        <button class="pt-preset-btn" data-ptcount="6" type="button">6</button>
+        <button class="pt-preset-btn active" data-ptcount="8" type="button">8</button>
+        <button class="pt-preset-btn" data-ptcount="10" type="button">10</button>
+        <button class="pt-preset-btn" data-ptcount="12" type="button">12</button>
+        <button class="pt-preset-btn" data-ptcount="16" type="button">16</button>
+      </div>
+    </div>
+
     <div class="arch-label">Upper Jaw (Maxilla: 18–11 | 21–28)</div>
     <div class="arch-row">
       <div id="fdi-upper-right" class="quad-strip"></div>
@@ -123,17 +136,24 @@
     </div>
   </section>
 
-  <!-- Compact Floating D-Pad Panel for 8-Point Geodesic Margin Micro-Adjustment -->
+  <!-- Compact Floating D-Pad Panel for Margin Micro-Adjustment + Add/Delete Point -->
   <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
     <div class="dpad-header">
-      <span id="dpad-title">🦷 FDI #36 • Pt 1/8</span>
+      <span id="dpad-title">🦷 FDI #48 • Pt 1/8</span>
       <button id="btn-close-dpad" class="mini-close-btn" type="button">✕</button>
     </div>
 
+    <!-- Prev / Polarity / Next Point Row -->
     <div class="dpad-point-switcher">
       <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev</button>
       <button id="btn-curvature-polarity" class="pt-nav-btn polarity-btn" type="button" title="Toggle Supragingival (Convex) / Subgingival (Concave)">⛰️ Supra</button>
       <button id="dpad-next" class="pt-nav-btn" type="button">Next ⏭</button>
+    </div>
+
+    <!-- Add Point (+Pt) & Delete Active Point (-Pt) Row -->
+    <div class="dpad-edit-pts-row">
+      <button id="btn-add-pt" class="pt-edit-btn add" type="button" title="Insert a new point after current point">➕ Add Pt</button>
+      <button id="btn-del-pt" class="pt-edit-btn del" type="button" title="Delete currently selected point">🗑️ Del Pt</button>
     </div>
 
     <!-- Directional Cross (Up / Left / Step: 50-20-5 / Right / Down) -->
@@ -212,6 +232,6 @@
   </section>
 
   <!-- Modular Entry Point -->
-  <script type="module" src="./js/scan/main.js?v=35"></script>
+  <script type="module" src="./js/scan/main.js?v=36"></script>
 </body>
 </html>
