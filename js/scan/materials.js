@@ -1,82 +1,75 @@
 /* ==========================================================================
-   Exocad DentalCAD Color Palette & Fast Phong/Lambert Shader Presets
+   Exocad DentalCAD Color Palette (Yellow, Cream, Green, White) & Fast Shaders
    ========================================================================== */
 
 import * as THREE from 'three';
 
-/**
- * Exocad DentalCAD Standard Model Palette:
- * - Index 0 (Model 1 - Working / Master Jaw): Classic Exocad Golden-Yellow Plaster (#E2B857)
- * - Index 1 (Model 2 - Antagonist Jaw): Exocad Cool Antagonist Plaster (#9CB4C4)
- * - Index 2 (Model 3 - Crown / Bite / Waxup): Ceramic Ivory (#F4EFE6)
- * - Index 3+ (Extra Scans): Soft Mint CAD (#76C7B7)
- */
-export const EXOCAD_ROLES = [
-  {
-    roleName: 'Master Jaw',
-    swatchHex: '#E2B857',
-    exoColor: '#E2B857',
-    stoneColor: '#EAE0D0'
+export const EXOCAD_COLORS = {
+  gold: {
+    id: 'gold',
+    label: 'Exocad Yellow',
+    hex: '#E2B857',
+    specular: '#3b321c'
   },
-  {
-    roleName: 'Antagonist',
-    swatchHex: '#9CB4C4',
-    exoColor: '#9CB4C4',
-    stoneColor: '#D5DCE2'
+  cream: {
+    id: 'cream',
+    label: 'Dental Cream',
+    hex: '#E6D7B8',
+    specular: '#38332a'
   },
-  {
-    roleName: 'Crown / Prep',
-    swatchHex: '#F4EFE6',
-    exoColor: '#F4EFE6',
-    stoneColor: '#F7F4EE'
+  green: {
+    id: 'green',
+    label: 'Exocad Green',
+    hex: '#58B89C',
+    specular: '#1d3b32'
   },
-  {
-    roleName: 'Auxiliary Scan',
-    swatchHex: '#76C7B7',
-    exoColor: '#76C7B7',
-    stoneColor: '#C5E0DA'
+  white: {
+    id: 'white',
+    label: 'Ceramic White',
+    hex: '#F4F4F6',
+    specular: '#3d3d42'
   }
+};
+
+export const DEFAULT_MODEL_COLOR_ORDER = ['gold', 'green', 'cream', 'white'];
+
+export const ROLE_TITLES = [
+  'Master Jaw',
+  'Antagonist',
+  'Crown / Prep',
+  'Auxiliary Scan'
 ];
 
-export const SHADER_MODES = [
-  { id: 'exocad', label: '🎨 Exocad Gold' },
-  { id: 'stone', label: '🪨 Dental Stone' },
-  { id: 'ghost', label: '🩸 X-Ray Occlusion' }
-];
+export function getDefaultColorIdForIndex(modelIndex) {
+  return DEFAULT_MODEL_COLOR_ORDER[modelIndex % DEFAULT_MODEL_COLOR_ORDER.length];
+}
 
-export function getRoleConfig(modelIndex) {
-  return EXOCAD_ROLES[modelIndex % EXOCAD_ROLES.length];
+export function getRoleTitle(modelIndex) {
+  return ROLE_TITLES[modelIndex % ROLE_TITLES.length];
 }
 
 /**
- * Uses MeshPhongMaterial instead of heavy MeshPhysicalMaterial:
- * ~3x faster fragment shader execution on mobile WebViews while delivering
- * crisp Exocad specular highlights along cervical margin lines and cusps.
+ * Builds an opaque, zero-overdraw Exocad material tailored to the selected quality tier:
+ * - 'fast': Uses ultra-lightweight MeshLambertMaterial (per-vertex lighting)
+ * - 'medium': Balanced MeshPhongMaterial with clinical margin definition
+ * - 'high': High-precision MeshPhongMaterial with enhanced cusp/margin specular contrast
  */
-export function buildScanMaterial(geometry, modelIndex = 0, shaderMode = 'exocad') {
-  const role = getRoleConfig(modelIndex);
-  const hasVertexColors = Boolean(geometry?.attributes?.color);
+export function buildScanMaterial(colorId = 'gold', qualityId = 'medium') {
+  const palette = EXOCAD_COLORS[colorId] || EXOCAD_COLORS.gold;
 
-  if (shaderMode === 'ghost') {
-    return new THREE.MeshPhongMaterial({
-      color: new THREE.Color(role.exoColor),
-      specular: new THREE.Color('#ffffff'),
-      shininess: 45,
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
+  if (qualityId === 'fast') {
+    return new THREE.MeshLambertMaterial({
+      color: new THREE.Color(palette.hex),
       side: THREE.DoubleSide
     });
   }
 
-  const baseHex = shaderMode === 'stone' ? role.stoneColor : role.exoColor;
-  const useVColors = (shaderMode === 'stone' && hasVertexColors);
+  const shininess = qualityId === 'high' ? 38 : 26;
 
   return new THREE.MeshPhongMaterial({
-    color: new THREE.Color(baseHex),
-    vertexColors: useVColors,
-    specular: new THREE.Color('#3a3528'),
-    shininess: 28,
+    color: new THREE.Color(palette.hex),
+    specular: new THREE.Color(palette.specular),
+    shininess,
     flatShading: false,
     side: THREE.DoubleSide
   });
