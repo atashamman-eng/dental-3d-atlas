@@ -1,14 +1,35 @@
 /* ==========================================================================
-   Ultra-Lightweight On-Demand 3D CAD Viewport & Exocad Headlamp Rig
+   Ultra-Lightweight On-Demand 3D CAD Viewport & 3-Tier Quality Controller
    ========================================================================== */
 
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const container = document.getElementById('canvas-container');
+const DEVICE_DPR = window.devicePixelRatio || 1;
+
+export const QUALITY_PRESETS = {
+  fast: {
+    id: 'fast',
+    idleRatio: Math.min(DEVICE_DPR, 0.90),
+    interactRatio: Math.min(DEVICE_DPR, 0.72)
+  },
+  medium: {
+    id: 'medium',
+    idleRatio: Math.min(DEVICE_DPR, 1.35),
+    interactRatio: Math.min(DEVICE_DPR, 1.0)
+  },
+  high: {
+    id: 'high',
+    idleRatio: Math.min(DEVICE_DPR, 2.25),
+    interactRatio: Math.min(DEVICE_DPR, 1.45)
+  }
+};
+
+let currentQuality = QUALITY_PRESETS.medium;
 
 export const scene = new THREE.Scene();
-// Transparent canvas so the CSS Exocad studio radial gradient shines through with zero GPU cost
+
 export const renderer = new THREE.WebGLRenderer({
   antialias: true,
   alpha: true,
@@ -16,11 +37,8 @@ export const renderer = new THREE.WebGLRenderer({
   preserveDrawingBuffer: false
 });
 
-const IDLE_PIXEL_RATIO = Math.min(window.devicePixelRatio || 1, 1.85);
-const INTERACT_PIXEL_RATIO = Math.min(window.devicePixelRatio || 1, 1.15);
-
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(IDLE_PIXEL_RATIO);
+renderer.setPixelRatio(currentQuality.idleRatio);
 renderer.toneMapping = THREE.LinearToneMapping;
 renderer.toneMappingExposure = 1.05;
 container.appendChild(renderer.domElement);
@@ -56,15 +74,14 @@ export const camera = new THREE.PerspectiveCamera(
 );
 camera.position.set(0, 22, 88);
 
-// Exocad Headlamp Lighting Rig: Lights move WITH the camera so whatever surface
-// the dentist looks at (occlusal, lingual, palatal, margin undercut) is crisply illuminated
-scene.add(new THREE.AmbientLight(0xffffff, 0.52));
+// Exocad Headlamp Rig attached to camera
+scene.add(new THREE.AmbientLight(0xffffff, 0.54));
 
 const headlampKey = new THREE.DirectionalLight(0xfffdf8, 1.35);
 headlampKey.position.set(18, 24, 32);
 camera.add(headlampKey);
 
-const headlampFill = new THREE.DirectionalLight(0xd6e4ff, 0.55);
+const headlampFill = new THREE.DirectionalLight(0xd6e4ff, 0.52);
 headlampFill.position.set(-24, -14, 20);
 camera.add(headlampFill);
 
@@ -77,7 +94,7 @@ controls.rotateSpeed = 0.90;
 controls.zoomSpeed = 1.15;
 controls.panSpeed = 0.85;
 
-// On-Demand Rendering Loop (0% GPU usage when idle!)
+// On-Demand Rendering Loop
 let renderRequested = false;
 let hiResTimeout = null;
 let isLowResMode = false;
@@ -89,19 +106,27 @@ function setInteractiveResolution(isInteracting) {
   }
 
   if (isInteracting) {
-    if (!isLowResMode && IDLE_PIXEL_RATIO > INTERACT_PIXEL_RATIO) {
+    if (!isLowResMode && currentQuality.idleRatio > currentQuality.interactRatio) {
       isLowResMode = true;
-      renderer.setPixelRatio(INTERACT_PIXEL_RATIO);
+      renderer.setPixelRatio(currentQuality.interactRatio);
     }
   } else {
     hiResTimeout = setTimeout(() => {
       if (isLowResMode) {
         isLowResMode = false;
-        renderer.setPixelRatio(IDLE_PIXEL_RATIO);
+        renderer.setPixelRatio(currentQuality.idleRatio);
         requestRender();
       }
-    }, 140);
+    }, 130);
   }
+}
+
+export function setQualityPreset(qualityId) {
+  const preset = QUALITY_PRESETS[qualityId] || QUALITY_PRESETS.medium;
+  currentQuality = preset;
+  isLowResMode = false;
+  renderer.setPixelRatio(currentQuality.idleRatio);
+  requestRender();
 }
 
 function performRenderFrame() {
