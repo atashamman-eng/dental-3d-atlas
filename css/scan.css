@@ -256,9 +256,9 @@ body, html {
   background: linear-gradient(135deg, #00e676, #00b25b);
   border: 1px solid #80f8be;
   color: #041f11;
-  padding: 10px 15px;
+  padding: 10px 14px;
   border-radius: 13px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   cursor: pointer;
   box-shadow: 0 6px 20px rgba(0, 230, 118, 0.45);
@@ -309,7 +309,7 @@ body, html {
   text-align: center;
 }
 
-/* 32-Tooth FDI Arch Selector Grid */
+/* 32-Tooth FDI Arch Selector Grid & Point Count Bar */
 .fdi-arch-panel {
   max-width: 420px;
   padding: 12px 10px;
@@ -324,6 +324,45 @@ body, html {
   color: #ffffff;
   margin-bottom: 8px;
   padding: 0 4px;
+}
+
+.pt-count-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-col);
+  border-radius: 10px;
+  padding: 6px 9px;
+  margin-bottom: 8px;
+}
+
+.pt-count-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--exo-gold);
+}
+
+.pt-count-chips {
+  display: flex;
+  gap: 5px;
+}
+
+.pt-preset-btn {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid var(--border-col);
+  color: var(--text-main);
+  padding: 3px 9px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pt-preset-btn.active {
+  background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
+  border-color: #c28df5;
+  color: #ffffff;
 }
 
 .mini-close-btn {
@@ -395,7 +434,7 @@ body, html {
   position: fixed;
   right: 10px;
   bottom: 104px;
-  width: 196px;
+  width: 200px;
   z-index: 25;
   background: rgba(20, 25, 36, 0.94);
   backdrop-filter: blur(12px);
@@ -405,7 +444,7 @@ body, html {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
   display: none;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
 }
 
 .dpad-panel.visible {
@@ -443,6 +482,39 @@ body, html {
   color: var(--exo-gold);
 }
 
+/* Add Point / Delete Point Action Row */
+.dpad-edit-pts-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.pt-edit-btn {
+  padding: 6px 4px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid var(--border-col);
+  transition: transform 0.1s ease;
+}
+
+.pt-edit-btn:active {
+  transform: scale(0.94);
+}
+
+.pt-edit-btn.add {
+  background: rgba(0, 230, 118, 0.15);
+  border-color: rgba(0, 230, 118, 0.45);
+  color: #69f0ae;
+}
+
+.pt-edit-btn.del {
+  background: rgba(255, 82, 82, 0.15);
+  border-color: rgba(255, 82, 82, 0.45);
+  color: #ff8a80;
+}
+
 .dpad-cross {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -454,12 +526,12 @@ body, html {
 
 .dpad-dir-btn {
   width: 46px;
-  height: 38px;
+  height: 36px;
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.09);
   border: 1px solid rgba(255, 255, 255, 0.18);
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15px;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -475,7 +547,7 @@ body, html {
 
 .dpad-step-btn {
   width: 48px;
-  height: 38px;
+  height: 36px;
   border-radius: 10px;
   background: rgba(142, 68, 173, 0.25);
   border: 1px solid rgba(165, 94, 234, 0.55);
