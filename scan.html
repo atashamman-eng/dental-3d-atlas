@@ -3,24 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Exocad 3D Dental Scan Viewer</title>
+  <title>Exocad 3D Dental Scan & Margin CAD</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v31) -->
-  <link rel="stylesheet" href="./css/scan.css?v=31" />
+  <!-- Exocad CAD Modular Stylesheet (v32) -->
+  <link rel="stylesheet" href="./css/scan.css?v=32" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v31) -->
+  <!-- Three.js & Local Scan Modules Import Map (v32) -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./js/scan/main.js": "./js/scan/main.js?v=31",
-        "./js/scan/viewer.js": "./js/scan/viewer.js?v=31",
-        "./js/scan/materials.js": "./js/scan/materials.js?v=31",
-        "./js/scan/parsers.js": "./js/scan/parsers.js?v=31"
+        "./js/scan/main.js": "./js/scan/main.js?v=32",
+        "./js/scan/viewer.js": "./js/scan/viewer.js?v=32",
+        "./js/scan/materials.js": "./js/scan/materials.js?v=32",
+        "./js/scan/parsers.js": "./js/scan/parsers.js?v=32",
+        "./js/scan/margin.js": "./js/scan/margin.js?v=32"
       }
     }
   </script>
@@ -51,6 +52,9 @@
     </div>
     <span id="scan-role-pill" class="role-pill">Master Jaw</span>
   </section>
+
+  <!-- Floating Instruction Banner for 1-Click Margin Placement -->
+  <div id="margin-hint-banner" class="margin-hint-banner" aria-live="polite"></div>
 
   <!-- Initial File Picker Modal -->
   <div id="upload-overlay" class="upload-overlay">
@@ -84,6 +88,60 @@
 
   <!-- 3D Viewport Container -->
   <main id="canvas-container"></main>
+
+  <!-- 32-Tooth FDI Arch Selector Panel -->
+  <section id="fdi-panel" class="popover-panel fdi-arch-panel" aria-label="32-Tooth FDI Selector">
+    <div class="fdi-panel-header">
+      <span>🦷 Select Prepared Tooth (FDI 11–48)</span>
+      <button id="btn-close-fdi" class="mini-close-btn" type="button">✕</button>
+    </div>
+    <div class="arch-label">Upper Jaw (Maxilla: 18–11 | 21–28)</div>
+    <div class="arch-row">
+      <div id="fdi-upper-right" class="quad-strip"></div>
+      <div class="midline-sep"></div>
+      <div id="fdi-upper-left" class="quad-strip"></div>
+    </div>
+    <div class="arch-label">Lower Jaw (Mandible: 48–41 | 31–38)</div>
+    <div class="arch-row">
+      <div id="fdi-lower-right" class="quad-strip"></div>
+      <div class="midline-sep"></div>
+      <div id="fdi-lower-left" class="quad-strip"></div>
+    </div>
+  </section>
+
+  <!-- Compact Floating D-Pad Panel for 8-Point Margin Micro-Adjustment -->
+  <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
+    <div class="dpad-header">
+      <span id="dpad-title">🦷 FDI #36 • Pt 1/8</span>
+      <button id="btn-close-dpad" class="mini-close-btn" type="button">✕</button>
+    </div>
+
+    <div class="dpad-point-switcher">
+      <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev Pt</button>
+      <button id="btn-change-fdi" class="pt-nav-btn" type="button">🔢 FDI</button>
+      <button id="dpad-next" class="pt-nav-btn" type="button">Next Pt ⏭</button>
+    </div>
+
+    <!-- Directional Cross (Up / Left / Step / Right / Down) -->
+    <div class="dpad-cross">
+      <div></div>
+      <button id="dpad-up" class="dpad-dir-btn" type="button">⬆️</button>
+      <div></div>
+
+      <button id="dpad-left" class="dpad-dir-btn" type="button">⬅️</button>
+      <button id="dpad-step" class="dpad-step-btn" type="button" title="Toggle Nudge Step">0.22mm</button>
+      <button id="dpad-right" class="dpad-dir-btn" type="button">➡️</button>
+
+      <div></div>
+      <button id="dpad-down" class="dpad-dir-btn" type="button">⬇️</button>
+      <div></div>
+    </div>
+
+    <div class="dpad-footer">
+      <button id="btn-repick-margin" class="dpad-act-btn" type="button">🎯 Re-Tap</button>
+      <button id="btn-lock-margin" class="dpad-act-btn primary" type="button">✅ Lock Margin</button>
+    </div>
+  </aside>
 
   <!-- Exocad Color Picker Popover Panel -->
   <section id="color-panel" class="popover-panel" aria-label="Exocad Color Palette">
@@ -132,6 +190,7 @@
 
   <!-- Bottom Control Bar -->
   <section class="bottom-bar">
+    <button id="btn-margin-tool" class="tool-pill accent-border" type="button">🎯 Margin</button>
     <button id="btn-color-panel" class="tool-pill" type="button">🎨 Color</button>
     <button id="btn-quality-panel" class="tool-pill" type="button">⚡ Quality</button>
     <button id="btn-rotate-axis" class="tool-pill" type="button">↻ Rotate</button>
@@ -139,6 +198,6 @@
   </section>
 
   <!-- Modular Entry Point -->
-  <script type="module" src="./js/scan/main.js?v=31"></script>
+  <script type="module" src="./js/scan/main.js?v=32"></script>
 </body>
 </html>
