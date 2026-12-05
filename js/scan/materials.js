@@ -49,15 +49,15 @@ export function getRoleTitle(modelIndex) {
 }
 
 /**
- * Builds an opaque, zero-overdraw Exocad material tailored to the selected quality tier:
- * - 'fast': Uses ultra-lightweight MeshLambertMaterial (per-vertex lighting)
- * - 'medium': Balanced MeshPhongMaterial with clinical margin definition
- * - 'high': High-precision MeshPhongMaterial with enhanced cusp/margin specular contrast
+ * Builds an opaque, zero-overdraw Exocad material tailored to the 4 quality tiers:
+ * - 'low' & 'fast': Ultra-lightweight MeshLambertMaterial (per-vertex lighting)
+ * - 'medium': Balanced MeshPhongMaterial
+ * - 'high': High-precision MeshPhongMaterial with sharp margin specular contrast
  */
 export function buildScanMaterial(colorId = 'gold', qualityId = 'medium') {
   const palette = EXOCAD_COLORS[colorId] || EXOCAD_COLORS.gold;
 
-  if (qualityId === 'fast') {
+  if (qualityId === 'low' || qualityId === 'fast') {
     return new THREE.MeshLambertMaterial({
       color: new THREE.Color(palette.hex),
       side: THREE.DoubleSide
