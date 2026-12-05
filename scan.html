@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Exocad 3D Dental Scan & Geodesic Margin CAD</title>
+  <title>Exocad 3D Dental Scan & Iso-Elevation Margin CAD</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v36) -->
-  <link rel="stylesheet" href="./css/scan.css?v=36" />
+  <!-- Exocad CAD Modular Stylesheet (v37) -->
+  <link rel="stylesheet" href="./css/scan.css?v=37" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v36) -->
+  <!-- Three.js & Local Scan Modules Import Map (v37) -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./js/scan/main.js": "./js/scan/main.js?v=36",
-        "./js/scan/viewer.js": "./js/scan/viewer.js?v=36",
-        "./js/scan/materials.js": "./js/scan/materials.js?v=36",
-        "./js/scan/parsers.js": "./js/scan/parsers.js?v=36",
-        "./js/scan/margin.js": "./js/scan/margin.js?v=36"
+        "./js/scan/main.js": "./js/scan/main.js?v=37",
+        "./js/scan/viewer.js": "./js/scan/viewer.js?v=37",
+        "./js/scan/materials.js": "./js/scan/materials.js?v=37",
+        "./js/scan/parsers.js": "./js/scan/parsers.js?v=37",
+        "./js/scan/margin.js": "./js/scan/margin.js?v=37"
       }
     }
   </script>
@@ -146,7 +146,7 @@
     <!-- Prev / Polarity / Next Point Row -->
     <div class="dpad-point-switcher">
       <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev</button>
-      <button id="btn-curvature-polarity" class="pt-nav-btn polarity-btn" type="button" title="Toggle Supragingival (Convex) / Subgingival (Concave)">⛰️ Supra</button>
+      <button id="btn-curvature-polarity" class="pt-nav-btn polarity-btn" type="button" title="Toggle Supragingival / Subgingival Depth">⛰️ Supra</button>
       <button id="dpad-next" class="pt-nav-btn" type="button">Next ⏭</button>
     </div>
 
@@ -200,13 +200,17 @@
     </div>
   </section>
 
-  <!-- Render Quality Popover Panel -->
+  <!-- 4-Tier Render Quality Popover Panel (Low, Normal, Standard, High) -->
   <section id="quality-panel" class="popover-panel" aria-label="Render Quality Preset">
     <div class="popover-title">⚡ Graphics & Render Quality</div>
-    <div class="quality-grid">
+    <div class="quality-grid-4">
+      <button class="quality-opt-btn" data-quality="low" type="button">
+        <strong>Low</strong>
+        <small>Ultra-Fast</small>
+      </button>
       <button class="quality-opt-btn" data-quality="fast" type="button">
-        <strong>Normal (Fast)</strong>
-        <small>Ultra-Light</small>
+        <strong>Normal</strong>
+        <small>Light</small>
       </button>
       <button class="quality-opt-btn active" data-quality="medium" type="button">
         <strong>Standard</strong>
@@ -232,6 +236,6 @@
   </section>
 
   <!-- Modular Entry Point -->
-  <script type="module" src="./js/scan/main.js?v=36"></script>
+  <script type="module" src="./js/scan/main.js?v=37"></script>
 </body>
 </html>
