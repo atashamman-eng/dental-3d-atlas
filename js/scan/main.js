@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Main DentalCAD Coordinator: Color & Quality Panels + Multi-Scan Switcher
+   Main DentalCAD Coordinator: Color, Quality, Multi-Scan & 8-Point Margin CAD
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -25,6 +25,12 @@ import {
   readFileAsArrayBuffer,
   buildSampleArchGeometry
 } from './parsers.js';
+import {
+  initMarginModule,
+  toggleFdiSelectorPanel,
+  closeMarginPanels,
+  clearMarginLine
+} from './margin.js';
 
 if (window.Telegram && window.Telegram.WebApp) {
   const tg = window.Telegram.WebApp;
@@ -59,10 +65,11 @@ const colorPanelEl = document.getElementById('color-panel');
 const qualityPanelEl = document.getElementById('quality-panel');
 const btnColorPanel = document.getElementById('btn-color-panel');
 const btnQualityPanel = document.getElementById('btn-quality-panel');
+const btnMarginTool = document.getElementById('btn-margin-tool');
 
 export const CAD_STATE = {
-  rawModelsList: [], // [{ name, geometry, colorId }]
-  loadedScans: [],   // [{ name, mesh, triangles, sizeVec, roleTitle, colorId }]
+  rawModelsList: [],
+  loadedScans: [],
   activeScanIndex: 0,
   qualityId: 'medium',
   appendMode: false
@@ -73,11 +80,18 @@ function setLoader(msg, show = true) {
   loaderEl.style.display = show ? 'block' : 'none';
 }
 
+function getActiveScanMesh() {
+  if (CAD_STATE.loadedScans.length === 0) return null;
+  const idx = CAD_STATE.activeScanIndex === -1 ? 0 : CAD_STATE.activeScanIndex;
+  return CAD_STATE.loadedScans[idx]?.mesh || null;
+}
+
 function closePopovers() {
   colorPanelEl?.classList.remove('visible');
   qualityPanelEl?.classList.remove('visible');
   btnColorPanel?.classList.remove('active');
   btnQualityPanel?.classList.remove('active');
+  closeMarginPanels();
 }
 
 function togglePopover(panelEl, btnEl) {
@@ -89,7 +103,6 @@ function togglePopover(panelEl, btnEl) {
   }
 }
 
-// Close open popover when user touches the 3D canvas
 renderer.domElement.addEventListener('pointerdown', closePopovers);
 
 function syncColorPopoverHighlight(activeColorId) {
@@ -111,6 +124,7 @@ function updateBannerColorUI(colorId, roleText) {
 }
 
 function clearSceneMeshesOnly() {
+  clearMarginLine();
   CAD_STATE.loadedScans.forEach(item => {
     scene.remove(item.mesh);
     if (item.mesh.geometry) item.mesh.geometry.dispose();
@@ -279,7 +293,6 @@ function applyColorToActiveScan(colorId) {
     if (item.mesh.material) item.mesh.material.dispose();
     item.mesh.material = buildScanMaterial(colorId, CAD_STATE.qualityId);
 
-    // Update swatch dot in numeric switcher
     const btnDot = modelSwitcherEl.querySelector(`.num-btn[data-idx="${idx}"] .swatch-dot`);
     if (btnDot && EXOCAD_COLORS[colorId]) {
       btnDot.style.background = EXOCAD_COLORS[colorId].hex;
@@ -386,6 +399,14 @@ function loadExocadDemoJaws() {
   }, 40);
 }
 
+// Initialize 8-Point Margin & FDI Module
+initMarginModule(getActiveScanMesh, () => {
+  colorPanelEl?.classList.remove('visible');
+  qualityPanelEl?.classList.remove('visible');
+  btnColorPanel?.classList.remove('active');
+  btnQualityPanel?.classList.remove('active');
+});
+
 // Bind File & Toolbar Events
 document.getElementById('btn-open-file')?.addEventListener('click', () => {
   CAD_STATE.appendMode = false;
@@ -409,6 +430,7 @@ document.getElementById('btn-pick-multi')?.addEventListener('click', () => {
 
 document.getElementById('btn-load-demo')?.addEventListener('click', loadExocadDemoJaws);
 
+btnMarginTool?.addEventListener('click', () => toggleFdiSelectorPanel());
 btnColorPanel?.addEventListener('click', () => togglePopover(colorPanelEl, btnColorPanel));
 btnQualityPanel?.addEventListener('click', () => togglePopover(qualityPanelEl, btnQualityPanel));
 
@@ -444,6 +466,7 @@ fileInputMulti?.addEventListener('change', (e) => {
 
 document.getElementById('btn-rotate-axis')?.addEventListener('click', () => {
   closePopovers();
+  clearMarginLine();
   if (CAD_STATE.loadedScans.length === 0) return;
   CAD_STATE.loadedScans.forEach(item => {
     if (item.mesh.visible) {
