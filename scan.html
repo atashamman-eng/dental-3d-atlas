@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Exocad 3D Dental Scan & Margin CAD</title>
+  <title>Exocad 3D Dental Scan & Geodesic Margin CAD</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v32) -->
-  <link rel="stylesheet" href="./css/scan.css?v=32" />
+  <!-- Exocad CAD Modular Stylesheet (v35) -->
+  <link rel="stylesheet" href="./css/scan.css?v=35" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v32) -->
+  <!-- Three.js & Local Scan Modules Import Map (v35) -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./js/scan/main.js": "./js/scan/main.js?v=32",
-        "./js/scan/viewer.js": "./js/scan/viewer.js?v=32",
-        "./js/scan/materials.js": "./js/scan/materials.js?v=32",
-        "./js/scan/parsers.js": "./js/scan/parsers.js?v=32",
-        "./js/scan/margin.js": "./js/scan/margin.js?v=32"
+        "./js/scan/main.js": "./js/scan/main.js?v=35",
+        "./js/scan/viewer.js": "./js/scan/viewer.js?v=35",
+        "./js/scan/materials.js": "./js/scan/materials.js?v=35",
+        "./js/scan/parsers.js": "./js/scan/parsers.js?v=35",
+        "./js/scan/margin.js": "./js/scan/margin.js?v=35"
       }
     }
   </script>
@@ -36,11 +36,12 @@
   <header class="top-bar">
     <div class="status-badge">
       <span id="top-exo-dot" class="exo-dot"></span>
-      <span>DentalCAD 3D Scan</span>
+      <span>DentalCAD 3D</span>
     </div>
     <div class="top-actions">
+      <button id="btn-mobile-aim" class="action-btn" type="button" title="Toggle Center Crosshair Aim Mode">📱 Aim</button>
       <button id="btn-add-file" class="action-btn" type="button">➕ Add</button>
-      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load Scan</button>
+      <button id="btn-open-file" class="action-btn primary" type="button">📂 Load</button>
     </div>
   </header>
 
@@ -53,8 +54,21 @@
     <span id="scan-role-pill" class="role-pill">Master Jaw</span>
   </section>
 
-  <!-- Floating Instruction Banner for 1-Click Margin Placement -->
+  <!-- Floating Instruction Banner for Margin Placement -->
   <div id="margin-hint-banner" class="margin-hint-banner" aria-live="polite"></div>
+
+  <!-- Mobile Aim Crosshair Overlay (Center Screen Reticle + Confirm Button) -->
+  <div id="aim-crosshair-overlay" class="aim-crosshair-overlay" aria-hidden="true">
+    <div class="aim-reticle">
+      <span class="reticle-ring"></span>
+      <span class="reticle-h"></span>
+      <span class="reticle-v"></span>
+      <span class="reticle-dot"></span>
+    </div>
+  </div>
+  <button id="btn-confirm-aim" class="aim-confirm-btn" type="button">
+    🎯 Set Margin Point at Center
+  </button>
 
   <!-- Initial File Picker Modal -->
   <div id="upload-overlay" class="upload-overlay">
@@ -109,7 +123,7 @@
     </div>
   </section>
 
-  <!-- Compact Floating D-Pad Panel for 8-Point Margin Micro-Adjustment -->
+  <!-- Compact Floating D-Pad Panel for 8-Point Geodesic Margin Micro-Adjustment -->
   <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
     <div class="dpad-header">
       <span id="dpad-title">🦷 FDI #36 • Pt 1/8</span>
@@ -117,19 +131,19 @@
     </div>
 
     <div class="dpad-point-switcher">
-      <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev Pt</button>
-      <button id="btn-change-fdi" class="pt-nav-btn" type="button">🔢 FDI</button>
-      <button id="dpad-next" class="pt-nav-btn" type="button">Next Pt ⏭</button>
+      <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev</button>
+      <button id="btn-curvature-polarity" class="pt-nav-btn polarity-btn" type="button" title="Toggle Supragingival (Convex) / Subgingival (Concave)">⛰️ Supra</button>
+      <button id="dpad-next" class="pt-nav-btn" type="button">Next ⏭</button>
     </div>
 
-    <!-- Directional Cross (Up / Left / Step / Right / Down) -->
+    <!-- Directional Cross (Up / Left / Step: 50-20-5 / Right / Down) -->
     <div class="dpad-cross">
       <div></div>
       <button id="dpad-up" class="dpad-dir-btn" type="button">⬆️</button>
       <div></div>
 
       <button id="dpad-left" class="dpad-dir-btn" type="button">⬅️</button>
-      <button id="dpad-step" class="dpad-step-btn" type="button" title="Toggle Nudge Step">0.22mm</button>
+      <button id="dpad-step" class="dpad-step-btn" type="button" title="Cycle Step: 50 / 20 / 5">20 (0.2)</button>
       <button id="dpad-right" class="dpad-dir-btn" type="button">➡️</button>
 
       <div></div>
@@ -138,8 +152,8 @@
     </div>
 
     <div class="dpad-footer">
-      <button id="btn-repick-margin" class="dpad-act-btn" type="button">🎯 Re-Tap</button>
-      <button id="btn-lock-margin" class="dpad-act-btn primary" type="button">✅ Lock Margin</button>
+      <button id="btn-repick-margin" class="dpad-act-btn" type="button">🎯 Re-Seed</button>
+      <button id="btn-lock-margin" class="dpad-act-btn primary" type="button">✅ Lock</button>
     </div>
   </aside>
 
@@ -198,6 +212,6 @@
   </section>
 
   <!-- Modular Entry Point -->
-  <script type="module" src="./js/scan/main.js?v=32"></script>
+  <script type="module" src="./js/scan/main.js?v=35"></script>
 </body>
 </html>
