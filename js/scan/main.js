@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Main DentalCAD Coordinator: Color, Quality, Multi-Scan & Geodesic Margin CAD
+   Main DentalCAD Coordinator: Color, 4-Tier Quality, Multi-Scan & Margin CAD
    ========================================================================== */
 
 import * as THREE from 'three';
