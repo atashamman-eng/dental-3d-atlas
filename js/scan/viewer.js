@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Ultra-Lightweight On-Demand 3D CAD Viewport & 3-Tier Quality Controller
+   Ultra-Lightweight On-Demand 3D CAD Viewport & 4-Tier Quality Controller
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -9,20 +9,25 @@ const container = document.getElementById('canvas-container');
 const DEVICE_DPR = window.devicePixelRatio || 1;
 
 export const QUALITY_PRESETS = {
+  low: {
+    id: 'low',
+    idleRatio: Math.min(DEVICE_DPR, 0.68),
+    interactRatio: Math.min(DEVICE_DPR, 0.52)
+  },
   fast: {
     id: 'fast',
-    idleRatio: Math.min(DEVICE_DPR, 0.90),
+    idleRatio: Math.min(DEVICE_DPR, 0.92),
     interactRatio: Math.min(DEVICE_DPR, 0.72)
   },
   medium: {
     id: 'medium',
-    idleRatio: Math.min(DEVICE_DPR, 1.35),
-    interactRatio: Math.min(DEVICE_DPR, 1.0)
+    idleRatio: Math.min(DEVICE_DPR, 1.32),
+    interactRatio: Math.min(DEVICE_DPR, 0.95)
   },
   high: {
     id: 'high',
-    idleRatio: Math.min(DEVICE_DPR, 2.25),
-    interactRatio: Math.min(DEVICE_DPR, 1.45)
+    idleRatio: Math.min(DEVICE_DPR, 2.15),
+    interactRatio: Math.min(DEVICE_DPR, 1.35)
   }
 };
 
@@ -89,7 +94,7 @@ scene.add(camera);
 
 export const controls = new OrbitControls(camera, domEl);
 controls.enableDamping = true;
-controls.dampingFactor = 0.12;
+controls.dampingFactor = 0.14;
 controls.rotateSpeed = 0.90;
 controls.zoomSpeed = 1.15;
 controls.panSpeed = 0.85;
@@ -117,7 +122,7 @@ function setInteractiveResolution(isInteracting) {
         renderer.setPixelRatio(currentQuality.idleRatio);
         requestRender();
       }
-    }, 130);
+    }, 110);
   }
 }
 
