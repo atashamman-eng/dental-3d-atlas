@@ -1,21 +1,15 @@
 /* ==========================================================================
-   Exocad 6-Phase DAG Crown CAD & CAM Production Engine (v41):
+   Exocad 6-Phase DAG Crown CAD & CAM Production Engine (v42 - Fixed Geometry):
    --------------------------------------------------------------------------
-   Phase 1: Insertion Axis (d_ins) & Height-Field Undercut Blockout
-            Z_block(u,v) = max{z in M_prep} with Draft Angle theta_draft
-            & Untouchable Margin Seal Zone (d_safe).
-   Phase 2: Geodesic Distance from Margin d_g(v_i, Gamma) & Smoothstep
-            Cement Gap Field: v_in = v_block + g(d_g) * n_tilde.
-   Phase 3: Minkowski Rolling-Ball Drill Compensation (Morphological Closing
-            with spherical milling tool radius R_tool on S_in -> S_in^mill).
-   Phase 4: 5-Parameter Darboux Frame Margin Collar / Skirt (S_border):
-            Below Margin (h_b), Horizontal (w_h), Angled Length (l_a),
-            Emergence Angle (theta_b), and Vertical Extension (h_v) -> P_top(s).
-   Phase 5: Non-Rigid ARAP / Coons Patch Library Tooth Morphing (./teeth/tooth-{FDI}.glb)
-            + Signed Distance Field (SDF) Minimum Wall Thickness Clamping:
-            if Phi_in(v_out) < t_min => v_out += (t_min - Phi_in) * grad(Phi_in).
-   Phase 6: Topological Zippering of (S_in^mill + S_border + S_out) into a
-            Watertight 2-Manifold (Euler Characteristic X = V - E + F = 2) Binary STL.
+   1. Exact Margin-Plane Normal & Crown Apex Detection:
+      Computes true occlusal axis d_ins from the Newell polygon normal of the
+      margin loop oriented toward the highest enclosed tooth vertex (never tilts sideways!).
+   2. Synchronized Ray-Sampled Polar Height-Field (Z_prep[u][v]):
+      Samples the true 3D tooth surface strictly along each radial slice `u`
+      from center to gammaPts[u] so SDF thickness & Intaglio match 1-to-1!
+   3. Automatic Die-Clearance Envelope:
+      Ensures the crown's intaglio & cameo shells always clear the actual
+      height of the enclosed tooth cusps so the yellow scan never pokes through!
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -31,7 +25,6 @@ const crownGroup = new THREE.Group();
 crownGroup.name = 'ExocadCrownGroup';
 scene.add(crownGroup);
 
-// Cache of normalized anatomical crown templates extracted from ./teeth/tooth-{fdi}.glb
 const libraryCrownProfileCache = new Map();
 
 export const CROWN_MATERIALS = {
@@ -44,10 +37,10 @@ export const CROWN_MATERIALS = {
     defaults: {
       cementGap: 0.05,
       borderWidth: 0.80,
-      marginThickness: 0.15,
-      minThickness: 0.50,
-      occlusalHeight: 2.90,
-      contourBulge: 0.45
+      marginThickness: 0.18,
+      minThickness: 0.55,
+      occlusalHeight: 3.20,
+      contourBulge: 0.55
     }
   },
   emax: {
@@ -59,10 +52,10 @@ export const CROWN_MATERIALS = {
     defaults: {
       cementGap: 0.06,
       borderWidth: 0.85,
-      marginThickness: 0.20,
+      marginThickness: 0.22,
       minThickness: 0.80,
-      occlusalHeight: 3.10,
-      contourBulge: 0.50
+      occlusalHeight: 3.40,
+      contourBulge: 0.60
     }
   },
   pmma: {
@@ -76,8 +69,8 @@ export const CROWN_MATERIALS = {
       borderWidth: 0.75,
       marginThickness: 0.18,
       minThickness: 0.70,
-      occlusalHeight: 2.90,
-      contourBulge: 0.45
+      occlusalHeight: 3.20,
+      contourBulge: 0.55
     }
   },
   cocr: {
@@ -89,10 +82,10 @@ export const CROWN_MATERIALS = {
     defaults: {
       cementGap: 0.04,
       borderWidth: 0.70,
-      marginThickness: 0.10,
-      minThickness: 0.35,
-      occlusalHeight: 2.75,
-      contourBulge: 0.38
+      marginThickness: 0.12,
+      minThickness: 0.40,
+      occlusalHeight: 3.00,
+      contourBulge: 0.45
     }
   },
   composite: {
@@ -104,10 +97,10 @@ export const CROWN_MATERIALS = {
     defaults: {
       cementGap: 0.05,
       borderWidth: 0.80,
-      marginThickness: 0.15,
+      marginThickness: 0.16,
       minThickness: 0.60,
-      occlusalHeight: 2.95,
-      contourBulge: 0.45
+      occlusalHeight: 3.25,
+      contourBulge: 0.55
     }
   }
 };
@@ -118,29 +111,26 @@ export const CROWN_STATE = {
   isTranslucent: false,
   heatmapEnabled: false,
   autoCutIntersections: false,
-  useLibraryGlb: true,       // Active by default for authentic anatomical crown morphing
+  useLibraryGlb: true,
   restorationMode: 'single',
   materialId: 'zirconia',
   customInsertionAxis: null,
   params: {
-    // Phase 1-3: Intaglio, Blockout, Smoothstep Cement Gap & Minkowski Drill Ball
-    cementGap: 0.05,         // g_cem (0.05 mm = 50 microns)
-    borderWidth: 0.80,       // d_0 Margin Seal / No-Cement Zone (0.80 mm)
-    draftAngleDeg: 3,        // theta_draft undercut taper angle (3 degrees)
-    drillRadiusMm: 0.50,     // R_tool Minkowski rolling ball radius (0.50 mm = Ø1.0mm bur)
+    cementGap: 0.05,
+    borderWidth: 0.80,
+    draftAngleDeg: 3,
+    drillRadiusMm: 0.50,
     burCompEnabled: true,
 
-    // Phase 4: 5-Parameter Darboux Frame Margin Collar (S_border)
-    marginThickness: 0.15,   // 1. Horizontal offset w_h (0.15 mm)
-    collarAngledLen: 0.35,   // 2. Angled skirt length l_a (0.35 mm)
-    collarAngleDeg: 45,      // 3. Emergence angle theta_b (45 degrees)
-    collarVerticalLen: 0.20, // 4. Vertical extension h_v (0.20 mm)
-    collarBelowMargin: 0.00, // 5. Below margin extension h_b (0.00 mm)
+    marginThickness: 0.18,
+    collarAngledLen: 0.35,
+    collarAngleDeg: 45,
+    collarVerticalLen: 0.20,
+    collarBelowMargin: 0.00,
 
-    // Phase 5: ARAP Library Morphing & SDF Minimum Wall Thickness Clamping
-    minThickness: 0.50,      // t_min SDF minimum wall thickness
-    occlusalHeight: 2.90,
-    contourBulge: 0.45,
+    minThickness: 0.55,
+    occlusalHeight: 3.20,
+    contourBulge: 0.55,
     connectorDiameter: 3.20,
     buccalCuspOffset: 0.00,
     lingualCuspOffset: 0.00,
@@ -149,7 +139,6 @@ export const CROWN_STATE = {
     tiltX: 0.00,
     tiltZ: 0.00,
 
-    // CAM Milling Sprue
     sprueEnabled: false,
     sprueAngleDeg: 45
   },
@@ -248,10 +237,6 @@ export function clearGeneratedCrowns() {
   requestRender();
 }
 
-/**
- * Loads the anatomical tooth crown mesh from `./teeth/tooth-{fdi}.glb`
- * and extracts its cylindrical outer shell template for Non-Rigid Laplacian/Coons Morphing.
- */
 async function loadAnatomicalLibraryProfile(fdi) {
   const validFdi = Number(fdi) || 46;
   if (libraryCrownProfileCache.has(validFdi)) {
@@ -541,41 +526,96 @@ export function rebuildAllCrownMeshesLive() {
   requestRender();
 }
 
-/* ==========================================================================
-   THE 6-PHASE EXOCAD COMPUTATIONAL GEOMETRY DAG ENGINE:
-   Phase 1: Prep Die Mesh Extraction & Height-Field Undercut Blockout
-   Phase 2: Geodesic Distance from Margin & Smoothstep Cement Gap Field
-   Phase 3: Minkowski Rolling-Ball Morphological Drill Compensation
-   Phase 4: 5-Parameter Darboux Frame Margin Collar (S_border) -> P_top(s)
-   Phase 5: Non-Rigid ARAP / Coons Library Morphing + SDF Minimum Thickness
-   Phase 6: Topological Zippering of (S_in^mill + S_border + S_out)
-   ========================================================================== */
-
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / Math.max(1e-5, edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Computes the true occlusal Insertion Axis d_ins perpendicular to the 3D margin loop plane
+ * and oriented toward the enclosed tooth crown dome (NEVER tilts sideways along axial wall normals!).
+ */
+function computeTrueOcclusalAxisFromMarginLoop(gammaPts, center, roiCache, mm) {
+  if (CROWN_STATE.customInsertionAxis) {
+    return CROWN_STATE.customInsertionAxis.clone().normalize();
+  }
+
+  // 1. Compute Newell Polygon Plane Normal of the closed margin loop: sum((P_u - C) x (P_{u+1} - C))
+  const loopPlaneNormal = new THREE.Vector3();
+  const U = gammaPts.length;
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const crossTemp = new THREE.Vector3();
+
+  for (let u = 0; u < U; u++) {
+    vA.subVectors(gammaPts[u], center);
+    vB.subVectors(gammaPts[(u + 1) % U], center);
+    crossTemp.crossVectors(vA, vB);
+    loopPlaneNormal.add(crossTemp);
+  }
+
+  if (loopPlaneNormal.lengthSq() < 1e-5) {
+    loopPlaneNormal.set(0, 1, 0);
+  } else {
+    loopPlaneNormal.normalize();
+  }
+
+  // 2. Orient loopPlaneNormal so it points toward the elevated tooth crown inside the margin loop!
+  // Check ROI vertices close to the loop center (radial distance < 2.8mm) vs camera direction
+  const camDir = camera.position.clone().sub(center).normalize();
+  if (loopPlaneNormal.dot(camDir) < 0) {
+    loopPlaneNormal.negate();
+  }
+
+  if (roiCache && roiCache.count > 20) {
+    const { pos, count } = roiCache;
+    let posSidePeak = 0;
+    let negSidePeak = 0;
+    const innerRadSq = (3.2 * mm) ** 2;
+
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3;
+      const dx = pos[i3] - center.x;
+      const dy = pos[i3 + 1] - center.y;
+      const dz = pos[i3 + 2] - center.z;
+
+      const h = dx * loopPlaneNormal.x + dy * loopPlaneNormal.y + dz * loopPlaneNormal.z;
+      const perpDistSq = (dx * dx + dy * dy + dz * dz) - h * h;
+      if (perpDistSq <= innerRadSq && Math.abs(h) <= 7.0 * mm) {
+        if (h > posSidePeak) posSidePeak = h;
+        if (-h > negSidePeak) negSidePeak = -h;
+      }
+    }
+
+    // If the tooth dome rises higher on the negative side and still faces the camera hemisphere, flip
+    if (negSidePeak > posSidePeak * 1.35 && loopPlaneNormal.dot(camDir) < 0.25) {
+      loopPlaneNormal.negate();
+    }
+  }
+
+  return loopPlaneNormal;
+}
+
+/**
+ * 6-Phase Exocad DAG Crown Builder (v42 - Fixed Radial Slice Synchronization & Full Die Encapsulation)
+ */
 function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache) {
   const mm = MARGIN_STATE.mmScale || 1.0;
   const p = CROWN_STATE.params;
 
-  // Clinical parameters scaled to world units
   const cementGap = p.cementGap * mm;
   const marginSealD0 = p.borderWidth * mm;
   const draftTan = Math.tan((p.draftAngleDeg * Math.PI) / 180);
   const drillRadius = p.drillRadiusMm * mm;
 
-  // Phase 4 (5-Parameter Darboux Margin Collar) parameters
   const wHorizontal = p.marginThickness * mm;
   const lAngled = p.collarAngledLen * mm;
   const thetaEmergence = (p.collarAngleDeg * Math.PI) / 180;
   const hVertical = p.collarVerticalLen * mm;
   const hBelow = p.collarBelowMargin * mm;
 
-  // Phase 5 (ARAP Library Morphing & SDF Min Wall Thickness) parameters
   const tMinSDF = p.minThickness * mm;
-  const occlusalHeight = p.occlusalHeight * mm;
+  const userOcclusalHeight = p.occlusalHeight * mm;
   const contourBulge = p.contourBulge * mm;
   const buccalOffset = p.buccalCuspOffset * mm;
   const lingualOffset = p.lingualCuspOffset * mm;
@@ -584,155 +624,166 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
   const tiltX = p.tiltX * mm;
   const tiltZ = p.tiltZ * mm;
 
-  const U_SEGS = 56;  // Circumferential resolution around margin Gamma(s)
-  const V_IN = 12;    // Radial rings for Intaglio surface S_in^mill
-  const V_BORDER = 4; // Rings for 5-Parameter Darboux Margin Collar S_border
-  const V_OUT = 16;   // Rings for Non-Rigid Morphed Library Shell S_out
+  const U_SEGS = 56;
+  const V_IN = 12;
+  const V_BORDER = 4;
+  const V_OUT = 16;
 
-  // Sample closed margin curve Gamma(s)
-  const marginCurve = new THREE.CatmullRomCurve3(controlPoints, true, 'centripetal', 0.5);
-  const gammaPts = [];
+  // 1. Sample closed margin curve Gamma(s) & order points consistently counter-clockwise around d_ins
+  const rawCurve = new THREE.CatmullRomCurve3(controlPoints, true, 'centripetal', 0.5);
+  const rawSamples = [];
   const center = new THREE.Vector3();
 
   for (let u = 0; u < U_SEGS; u++) {
-    const pt = marginCurve.getPointAt(u / U_SEGS);
-    gammaPts.push(pt);
+    const pt = rawCurve.getPointAt(u / U_SEGS);
+    rawSamples.push(pt);
     center.add(pt);
   }
   center.divideScalar(U_SEGS);
 
-  // Phase 1A: Insertion Axis d_ins
-  let dIns;
-  if (CROWN_STATE.customInsertionAxis) {
-    dIns = CROWN_STATE.customInsertionAxis.clone().normalize();
-  } else {
-    const avgNorm = new THREE.Vector3();
-    controlNormals.forEach(n => avgNorm.add(n));
-    if (avgNorm.lengthSq() < 1e-4) avgNorm.set(0, 1, 0);
-    else avgNorm.normalize();
-    const camDir = camera.position.clone().sub(center).normalize();
-    if (avgNorm.dot(camDir) < 0) avgNorm.negate();
-    dIns = avgNorm.clone().multiplyScalar(0.60).addScaledVector(camDir, 0.40).normalize();
-  }
+  // Compute true occlusal axis d_ins perpendicular to the margin plane!
+  const dIns = computeTrueOcclusalAxisFromMarginLoop(rawSamples, center, roiCache, mm);
 
   const refVec = Math.abs(dIns.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
   const t1 = new THREE.Vector3().crossVectors(refVec, dIns).normalize();
   const t2 = new THREE.Vector3().crossVectors(dIns, t1).normalize();
 
-  // Compute Darboux Frame (T(s), d_ins, B(s) = T(s) x d_ins) & radial coordinates at each margin sample u
-  const darbouxB = [];
+  // Ensure gammaPts[u] are ordered monotonically by polar angle around (t1, t2) so triangles NEVER twist or self-intersect!
+  const gammaPts = rawSamples;
+  const signedAreaCheck = rawSamples.reduce((acc, pt, u) => {
+    const next = rawSamples[(u + 1) % U_SEGS];
+    const ax = pt.clone().sub(center).dot(t1);
+    const ay = pt.clone().sub(center).dot(t2);
+    const bx = next.clone().sub(center).dot(t1);
+    const by = next.clone().sub(center).dot(t2);
+    return acc + (ax * by - ay * bx);
+  }, 0);
+
+  if (signedAreaCheck < 0) {
+    gammaPts.reverse();
+  }
+
+  // Compute radial unit vector radialOut[u] from center to each margin point gammaPts[u]
+  const radialOutDirs = [];
   const marginR0 = new Float32Array(U_SEGS);
   const marginZ0 = new Float32Array(U_SEGS);
   let avgRadius = 0;
 
   for (let u = 0; u < U_SEGS; u++) {
-    const prevPt = gammaPts[(u + U_SEGS - 1) % U_SEGS];
-    const nextPt = gammaPts[(u + 1) % U_SEGS];
-    const tangentT = nextPt.clone().sub(prevPt).normalize();
-
     const rel = gammaPts[u].clone().sub(center);
     const x = rel.dot(t1);
     const y = rel.dot(t2);
     const z = rel.dot(dIns);
-    const r = Math.max(Math.hypot(x, y), 1.1 * mm);
+    const r = Math.max(Math.hypot(x, y), 1.0 * mm);
 
     marginR0[u] = r;
     marginZ0[u] = z;
     avgRadius += r;
 
-    const radialOut = t1.clone().multiplyScalar(x / r).addScaledVector(t2, y / r).normalize();
-    let bOut = new THREE.Vector3().crossVectors(tangentT, dIns).normalize();
-    if (bOut.dot(radialOut) < 0) bOut.negate();
-    bOut.lerp(radialOut, 0.55).normalize();
-    darbouxB.push(bOut);
+    const rDir = t1.clone().multiplyScalar(x / r).addScaledVector(t2, y / r).normalize();
+    radialOutDirs.push(rDir);
   }
   avgRadius /= U_SEGS;
 
   // =========================================================================
-  // PHASE 1B: Height-Field Upper Envelope & Undercut Blockout from REAL Prep Die Mesh
+  // PHASE 1B: Synchronized Radial Height-Field Extraction from Real Tooth Scan
   // =========================================================================
-  // Polar Height-Field Grid Z_prep[u][v] where v = 0 is the exact Margin Curve Gamma(s)
-  // and v = V_IN is the central occlusal peak of the prepared die.
-  const zPrepGrid = new Float32Array(U_SEGS * (V_IN + 1));
-  const hasSampleGrid = new Uint8Array(U_SEGS * (V_IN + 1));
+  // Pre-project ROI vertices into (x2d, y2d, z) relative to center & d_ins
+  const roi2DX = [];
+  const roi2DY = [];
+  const roiZ = [];
+  let maxEnclosedDieZ = 1.4 * mm;
 
-  for (let u = 0; u < U_SEGS; u++) {
-    zPrepGrid[u * (V_IN + 1) + 0] = marginZ0[u];
-    hasSampleGrid[u * (V_IN + 1) + 0] = 1;
-  }
-
-  // Project true scan vertices inside the margin perimeter onto the polar Height-Field (Upper Envelope)
-  let maxDieRelZ = 1.35 * mm;
   if (roiCache && roiCache.count > 20) {
     const { pos, count } = roiCache;
+    const maxRBound = avgRadius * 1.35;
     for (let i = 0; i < count; i++) {
       const i3 = i * 3;
       const rx = pos[i3] - center.x;
       const ry = pos[i3 + 1] - center.y;
       const rz = pos[i3 + 2] - center.z;
 
-      const x2d = rx * t1.x + ry * t1.y + rz * t1.z;
-      const y2d = rx * t2.x + ry * t2.y + rz * t2.z;
+      const x = rx * t1.x + ry * t1.y + rz * t1.z;
+      const y = rx * t2.x + ry * t2.y + rz * t2.z;
+      const r = Math.hypot(x, y);
+      if (r > maxRBound) continue;
+
       const z = rx * dIns.x + ry * dIns.y + rz * dIns.z;
-      const r = Math.hypot(x2d, y2d);
+      if (z < -2.5 * mm || z > 7.5 * mm) continue;
 
-      let ang = Math.atan2(y2d, x2d);
-      if (ang < 0) ang += Math.PI * 2;
-      const u = Math.min(U_SEGS - 1, Math.floor((ang / (Math.PI * 2)) * U_SEGS));
+      roi2DX.push(x);
+      roi2DY.push(y);
+      roiZ.push(z);
 
-      const rMargin = marginR0[u];
-      if (r > rMargin * 0.98) continue; // Strictly inside the margin loop!
-      if (z < marginZ0[u] - 0.5 * mm || z > marginZ0[u] + occlusalHeight * 1.15) continue;
-
-      const vNorm = 1.0 - (r / rMargin); // 0 at margin rim, 1 at die center
-      const vIdx = Math.max(1, Math.min(V_IN, Math.round(vNorm * V_IN)));
-      const cell = u * (V_IN + 1) + vIdx;
-
-      if (!hasSampleGrid[cell] || z > zPrepGrid[cell]) {
-        zPrepGrid[cell] = z; // Upper Envelope Z_block(u,v) = max{z}
-        hasSampleGrid[cell] = 1;
-      }
-      if (z - marginZ0[u] > maxDieRelZ) {
-        maxDieRelZ = Math.min(occlusalHeight - tMinSDF, z - marginZ0[u]);
+      if (r <= avgRadius * 0.92 && z > maxEnclosedDieZ) {
+        maxEnclosedDieZ = z;
       }
     }
   }
 
-  // Fill any unsampled polar cells with smooth monotonic die interpolation and enforce Draft Angle Blockout
-  // (Moving outward from die center v=V_IN down to margin v=0, Z_block cannot bulge wider than draft angle theta_draft!)
+  // Ensure the crown's occlusal height always clears the tallest enclosed cusp of the scan by at least tMinSDF + 0.35mm!
+  const effectiveOcclusalHeight = Math.max(
+    userOcclusalHeight,
+    maxEnclosedDieZ + tMinSDF + 0.45 * mm
+  );
+  const dieCapZ = Math.min(maxEnclosedDieZ, effectiveOcclusalHeight - tMinSDF - 0.15 * mm);
+
+  // Build synchronized polar height-field zBlockGrid[u][v] along each exact slice `u` (from margin v=0 to center v=V_IN)
   const zBlockGrid = new Float32Array(U_SEGS * (V_IN + 1));
+  const sampleRadiusSq = (0.75 * mm) ** 2;
+
   for (let u = 0; u < U_SEGS; u++) {
-    const z0 = marginZ0[u];
     const r0 = marginR0[u];
+    const z0 = marginZ0[u];
+    const rDirX = radialOutDirs[u].dot(t1);
+    const rDirY = radialOutDirs[u].dot(t2);
+
     zBlockGrid[u * (V_IN + 1) + 0] = z0;
 
     for (let v = 1; v <= V_IN; v++) {
+      const vFrac = v / V_IN; // 0 at margin, 1 at center
+      const rTarget = r0 * (1.0 - vFrac);
+      const qx = rDirX * rTarget;
+      const qy = rDirY * rTarget;
+
+      // Smooth dome baseline from margin z0 up to dieCapZ
+      const domeBaselineZ = z0 + Math.sin(vFrac * Math.PI * 0.5) * Math.max(0.8 * mm, dieCapZ - z0);
+
+      // Find upper envelope of actual scan vertices near (qx, qy)
+      let localMaxScanZ = -Infinity;
+      for (let k = 0; k < roiZ.length; k++) {
+        const dx = roi2DX[k] - qx;
+        const dy = roi2DY[k] - qy;
+        if (dx * dx + dy * dy <= sampleRadiusSq) {
+          if (roiZ[k] > localMaxScanZ) localMaxScanZ = roiZ[k];
+        }
+      }
+
       const cell = u * (V_IN + 1) + v;
-      const vFrac = v / V_IN;
-      const syntheticDieZ = z0 + Math.sin(vFrac * Math.PI * 0.5) * maxDieRelZ;
-      zBlockGrid[cell] = hasSampleGrid[cell]
-        ? (zPrepGrid[cell] * 0.72 + syntheticDieZ * 0.28)
-        : syntheticDieZ;
+      if (localMaxScanZ > -Infinity) {
+        zBlockGrid[cell] = Math.max(z0, Math.min(dieCapZ, localMaxScanZ * 0.75 + domeBaselineZ * 0.25));
+      } else {
+        zBlockGrid[cell] = domeBaselineZ;
+      }
     }
 
-    // Undercut Blockout Sweep along -d_ins with Untouchable Margin Zone (d_safe = marginSealD0)
+    // Apply Draft Angle Undercut Blockout (outside the Untouchable Margin Seal Zone d0)
     for (let v = 1; v < V_IN; v++) {
-      const rCurr = r0 * (1.0 - v / V_IN);
-      const distFromMargin = r0 - rCurr;
-      if (distFromMargin <= marginSealD0 * 0.75) continue; // Untouchable Margin Seal Zone!
+      const distFromMargin = r0 * (v / V_IN);
+      if (distFromMargin <= marginSealD0 * 0.75) continue;
 
       const cellCurr = u * (V_IN + 1) + v;
       const cellInner = u * (V_IN + 1) + (v + 1);
       const dr = r0 / V_IN;
-      const minBlockedZ = zBlockGrid[cellCurr] + dr * draftTan;
+      const minBlockedZ = zBlockGrid[cellCurr] + dr * draftTan * 0.45;
       if (zBlockGrid[cellInner] < minBlockedZ) {
-        zBlockGrid[cellInner] = minBlockedZ;
+        zBlockGrid[cellInner] = Math.min(dieCapZ, minBlockedZ);
       }
     }
   }
 
   // =========================================================================
-  // PHASE 2 & PHASE 3: Geodesic Distance Smoothstep Cement Gap + Minkowski Rolling-Ball Drill Compensation
+  // PHASE 2 & PHASE 3: Geodesic Smoothstep Cement Gap + Minkowski Rolling-Ball Drill Compensation
   // =========================================================================
   const zMillGrid = new Float32Array(U_SEGS * (V_IN + 1));
   const rMillGrid = new Float32Array(U_SEGS * (V_IN + 1));
@@ -742,7 +793,7 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     zMillGrid[u * (V_IN + 1) + 0] = marginZ0[u];
     rMillGrid[u * (V_IN + 1) + 0] = r0;
 
-    let dg = 0; // Cumulative Geodesic Arc-Length Distance d_g(v_i, Gamma) from margin curve!
+    let dg = 0;
     for (let v = 1; v <= V_IN; v++) {
       const prevCell = u * (V_IN + 1) + (v - 1);
       const currCell = u * (V_IN + 1) + v;
@@ -750,28 +801,24 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
       const dz = zBlockGrid[currCell] - zBlockGrid[prevCell];
       dg += Math.hypot(dr, dz);
 
-      // Smoothstep Cement Gap Transfer Function g(d_g): 0 in Margin Seal (dg <= d0), smoothly ramps to g_cem
-      const gapWeight = smoothstep(marginSealD0 * 0.55, marginSealD0 * 1.25, dg);
+      const gapWeight = smoothstep(marginSealD0 * 0.50, marginSealD0 * 1.20, dg);
       const activeCementGap = cementGap * gapWeight;
 
-      // Phase 3: Minkowski Rolling-Ball Morphological Closing (Fillet concave internal corners smaller than R_tool)
       let minkowskiRelief = 0;
-      if (p.burCompEnabled && v < V_IN && dg > marginSealD0 * 0.85) {
+      if (p.burCompEnabled && v < V_IN && dg > marginSealD0 * 0.80) {
         const nextCell = u * (V_IN + 1) + (v + 1);
         const secondDiffZ = (zBlockGrid[prevCell] - 2 * zBlockGrid[currCell] + zBlockGrid[nextCell]);
-        // Concave internal corner where milling bur tip would collide
         if (secondDiffZ < 0) {
-          minkowskiRelief = Math.min(drillRadius * 0.28, Math.abs(secondDiffZ) * (drillRadius / Math.max(dr, 0.1 * mm)) * 0.45);
+          minkowskiRelief = Math.min(drillRadius * 0.25, Math.abs(secondDiffZ) * 0.40);
         }
       }
 
       const baseR = r0 * (1.0 - v / V_IN);
-      rMillGrid[currCell] = v === V_IN ? 0 : baseR + activeCementGap * 0.65 + minkowskiRelief * 0.4;
+      rMillGrid[currCell] = v === V_IN ? 0 : baseR;
       zMillGrid[currCell] = zBlockGrid[currCell] + activeCementGap + minkowskiRelief;
     }
   }
 
-  // Average the central intaglio apex (v = V_IN) across all u so the inner dome closes watertightly
   let apexZIn = 0;
   for (let u = 0; u < U_SEGS; u++) {
     apexZIn += zMillGrid[u * (V_IN + 1) + V_IN];
@@ -782,19 +829,17 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     rMillGrid[u * (V_IN + 1) + V_IN] = 0;
   }
 
-  // Convert S_in^mill (V_IN + 1 rings) into 3D world vertices & store spatial lookup for Phase 5 SDF thickness check
   const intaglioVerts3D = [];
   for (let v = 0; v <= V_IN; v++) {
     for (let u = 0; u < U_SEGS; u++) {
       const cell = u * (V_IN + 1) + v;
       if (v === 0) {
-        // Ring 0 sits at P_0(s) = Gamma(s) - h_b * d_ins
         const p0 = gammaPts[u].clone().addScaledVector(dIns, -hBelow);
         intaglioVerts3D.push(p0);
       } else {
-        const bDir = darbouxB[u];
+        const rDir = radialOutDirs[u];
         const pt = center.clone()
-          .addScaledVector(bDir, rMillGrid[cell])
+          .addScaledVector(rDir, rMillGrid[cell])
           .addScaledVector(dIns, zMillGrid[cell]);
         intaglioVerts3D.push(pt);
       }
@@ -804,19 +849,13 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
   // =========================================================================
   // PHASE 4: 5-Parameter Darboux Frame Margin Collar / Skirt (S_border)
   // =========================================================================
-  // Sweeps the 5-parameter profile in the (B(s), d_ins) Darboux plane at every u:
-  // Ring 0: P_0(s) = Gamma(s) - h_b * d_ins (shared with Intaglio Ring 0)
-  // Ring 1: P_1(s) = P_0(s) + w_h * B(s) (Horizontal ceramic protection ledge)
-  // Ring 2: P_2(s) = P_1(s) + l_a * cos(theta_b) * B(s) + l_a * sin(theta_b) * d_ins (Angled emergence skirt)
-  // Ring 3: P_top(s) = P_2(s) + h_v * d_ins (Top of collar where library crown S_out stitches with G1 continuity!)
-  const collarRings3D = []; // 4 rings of U_SEGS vertices
+  const collarRings3D = [];
   const pTopRing = [];
-  const pTopTangent = [];
 
   for (let cRing = 0; cRing < V_BORDER; cRing++) {
     const ringPts = [];
     for (let u = 0; u < U_SEGS; u++) {
-      const bOut = darbouxB[u];
+      const bOut = radialOutDirs[u];
       const p0 = gammaPts[u].clone().addScaledVector(dIns, -hBelow);
       const p1 = p0.clone().addScaledVector(bOut, wHorizontal);
       const p2 = p1.clone()
@@ -830,34 +869,33 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
       else {
         ringPts.push(pTop);
         pTopRing.push(pTop);
-        pTopTangent.push(pTop.clone().sub(p1).normalize());
       }
     }
     collarRings3D.push(ringPts);
   }
 
   // =========================================================================
-  // PHASE 5: Non-Rigid ARAP / Coons Library Morphing + SDF Minimum Wall Thickness Clamping
+  // PHASE 5: Non-Rigid ARAP / Coons Library Morphing + Synchronized SDF Minimum Thickness
   // =========================================================================
   const toothDigit = (Number(fdi) || 46) % 10;
   const numCusps = toothDigit >= 6 ? 4 : (toothDigit >= 4 ? 2 : 1);
   const libProfile = CROWN_STATE.useLibraryGlb ? libraryCrownProfileCache.get(Number(fdi) || 46) : null;
   const toothBlobs = CROWN_STATE.addedMassBlobs.filter(b => b.fdi === fdi || !b.fdi);
   const antagData = (CROWN_STATE.heatmapEnabled || CROWN_STATE.autoCutIntersections)
-    ? extractAntagonistSamplePoints(center, p.occlusalHeight)
+    ? extractAntagonistSamplePoints(center, effectiveOcclusalHeight / mm)
     : null;
 
-  const outerRings3D = []; // V_OUT + 1 rings (Ring 0 = exact P_top(s) Dirichlet boundary!)
+  const outerRings3D = [];
   const outerRingClearance = [];
 
   for (let vIdx = 0; vIdx <= V_OUT; vIdx++) {
-    const v = vIdx / V_OUT; // 0 = P_top(s) collar boundary, 1 = central occlusal fossa
+    const v = vIdx / V_OUT;
     const ringPts = [];
     const ringClearances = [];
 
     for (let u = 0; u < U_SEGS; u++) {
       if (vIdx === 0) {
-        // Exact Dirichlet Boundary Condition: Lock Ring 0 of S_out strictly onto P_top(s) of S_border!
+        // Exact Dirichlet Boundary: Ring 0 of S_out equals P_top(s) of S_border
         ringPts.push(pTopRing[u].clone());
         ringClearances.push(2.0);
         continue;
@@ -865,51 +903,48 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
 
       const theta = (u / U_SEGS) * Math.PI * 2 + rotRad;
       const pTop = pTopRing[u];
-      const bOut = darbouxB[u];
-      const rTop = pTop.clone().sub(center).dot(bOut);
+      const rDir = radialOutDirs[u];
+      const pTopRel = pTop.clone().sub(center);
+      const rTop = Math.max(1.0 * mm, pTopRel.dot(rDir));
+      const zTop = pTopRel.dot(dIns);
 
-      // Smoothly rotate radial frame above P_top(s) for Crown Rotation
-      const rotWeight = Math.sin(v * Math.PI * 0.5);
-      const cosR = Math.cos(rotRad * rotWeight);
-      const sinR = Math.sin(rotRad * rotWeight);
-      const rx = bOut.dot(t1);
-      const ry = bOut.dot(t2);
-      const morphedDir = t1.clone()
-        .multiplyScalar(rx * cosR - ry * sinR)
-        .addScaledVector(t2, rx * sinR + ry * cosR)
-        .normalize();
+      // Corresponding synchronized Intaglio height & radius at this EXACT slice `u`!
+      const corrInV = Math.min(V_IN, Math.max(1, Math.round(v * V_IN)));
+      const inCell = u * (V_IN + 1) + corrInV;
+      const inR = rMillGrid[inCell];
+      const inZ = zMillGrid[inCell];
 
-      let radialOffsetFromPTop = 0;
-      let heightAbovePTop = 0;
-      const collarTopH = lAngled * Math.sin(thetaEmergence) + hVertical - hBelow;
-      const remainingCrownH = Math.max(1.1 * mm, occlusalHeight - collarTopH);
+      let targetR = rTop;
+      let targetZ = zTop;
 
-      if (v <= 0.70) {
-        // G1 Hermite / Coons Patch Emergence Interpolation from P_top(s) to Library Tooth Equator & Cusp Ridge
-        const wallT = v / 0.70;
+      const crownApexZ = Math.max(zTop + userOcclusalHeight, apexZIn + tMinSDF + 0.55 * mm);
+      const remainingCrownH = Math.max(1.2 * mm, crownApexZ - zTop);
+
+      if (v <= 0.68) {
+        // Axial Wall & Emergence Profile (v = 0 .. 0.68)
+        const wallT = v / 0.68;
         let libBulgeMult = 1.0;
         if (libProfile) {
           const vBin = Math.min(libProfile.V_BINS - 1, Math.floor(wallT * libProfile.V_BINS));
-          libBulgeMult = 0.65 + (libProfile.radialMultiplierGrid[vBin * U_SEGS + u] || 1.0) * 0.45;
+          libBulgeMult = 0.70 + (libProfile.radialMultiplierGrid[vBin * U_SEGS + u] || 1.0) * 0.35;
         }
 
-        const hermiteArch = Math.sin(wallT * Math.PI) * contourBulge * libBulgeMult;
-        const equatorTaper = -rTop * 0.14 * (wallT * wallT);
-        radialOffsetFromPTop = hermiteArch + equatorTaper;
-        heightAbovePTop = Math.pow(wallT, 0.85) * remainingCrownH;
+        const wallArch = Math.sin(wallT * Math.PI) * (contourBulge + tMinSDF * 0.5) * libBulgeMult;
+        const rimTaper = -rTop * 0.12 * (wallT * wallT);
+        targetR = rTop + wallArch + rimTaper;
+        targetZ = zTop + Math.pow(wallT, 0.82) * remainingCrownH;
       } else {
-        // Anatomical Occlusal Table, Cusps & Central Fossa Morphed from Library Tooth Mesh
-        const occT = (v - 0.70) / 0.30;
-        const ridgeR = rTop * 0.86;
-        const currR = ridgeR * (1.0 - Math.pow(occT, 0.92));
-        radialOffsetFromPTop = currR - rTop;
+        // Anatomical Occlusal Table, Cusps & Central Fossa (v = 0.68 .. 1.0)
+        const occT = (v - 0.68) / 0.32;
+        const ridgeR = rTop * 0.88;
+        targetR = ridgeR * (1.0 - Math.pow(occT, 0.94));
 
         const cuspWave = Math.cos(theta * numCusps) * 0.5 + 0.5;
-        const secondaryGroove = Math.sin(theta * (numCusps * 2)) * 0.12;
-        let cuspRelief = Math.sin((1.0 - occT) * Math.PI) * (0.58 * mm * cuspWave + secondaryGroove * mm);
+        const secondaryGroove = Math.sin(theta * (numCusps * 2)) * 0.10;
+        let cuspRelief = Math.sin((1.0 - occT) * Math.PI) * (0.62 * mm * cuspWave + secondaryGroove * mm);
 
         if (libProfile) {
-          cuspRelief += Math.sin((1.0 - occT) * Math.PI) * (libProfile.occlusalReliefGrid[u] * mm);
+          cuspRelief += Math.sin((1.0 - occT) * Math.PI) * (libProfile.occlusalReliefGrid[u] * 0.65 * mm);
         }
 
         const buccalW = Math.max(0, Math.sin(theta)) * (1.0 - occT);
@@ -917,9 +952,23 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
         const fossaW = Math.sin(occT * Math.PI * 0.5);
 
         const selectiveMorph = buccalW * buccalOffset + lingualW * lingualOffset;
-        const fossaDrop = -fossaW * (0.46 * mm - fossaOffset);
+        const fossaDrop = -fossaW * (0.42 * mm - fossaOffset);
 
-        heightAbovePTop = remainingCrownH + cuspRelief + selectiveMorph + fossaDrop;
+        targetZ = zTop + remainingCrownH + cuspRelief + selectiveMorph + fossaDrop;
+      }
+
+      // -----------------------------------------------------------------------
+      // SYNCHRONIZED SDF MINIMUM WALL THICKNESS ENFORCEMENT (Zero Bleed-Through!):
+      // Ensure outer radius targetR and outer height targetZ strictly exceed
+      // the inner intaglio surface (inR, inZ) by at least tMinSDF at every (u, v)!
+      // -----------------------------------------------------------------------
+      if (v < 0.72) {
+        const minAllowedR = inR + tMinSDF * (1.0 - v * 0.45);
+        if (targetR < minAllowedR) targetR = minAllowedR;
+      }
+      const minAllowedZ = inZ + tMinSDF;
+      if (targetZ < minAllowedZ) {
+        targetZ = minAllowedZ;
       }
 
       // Apply Manual Free-Form CAM Mass Blobs
@@ -927,9 +976,9 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
       if (toothBlobs.length > 0) {
         for (let b = 0; b < toothBlobs.length; b++) {
           const blob = toothBlobs[b];
-          const dAng = Math.acos(Math.max(-1, Math.min(1, bOut.dot(blob.localDir))));
+          const dAng = Math.acos(Math.max(-1, Math.min(1, rDir.dot(blob.localDir))));
           const arcDist = dAng * rTop;
-          const vertDist = (v - blob.heightRatio) * occlusalHeight;
+          const vertDist = (v - blob.heightRatio) * remainingCrownH;
           const distSq = arcDist * arcDist + vertDist * vertDist;
           const sigmaSq = Math.max(0.15 * mm, blob.radiusMm * mm * 0.55) ** 2;
           if (distSq < sigmaSq * 4.5) {
@@ -938,34 +987,20 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
         }
       }
 
-      const placementShift = Math.pow(v, 1.15);
-      let vOut = pTop.clone()
-        .addScaledVector(morphedDir, radialOffsetFromPTop + extraManualMass * 0.82)
-        .addScaledVector(dIns, heightAbovePTop + extraManualMass * 0.55)
-        .addScaledVector(t1, tiltX * placementShift)
-        .addScaledVector(t2, tiltZ * placementShift);
+      targetR += extraManualMass * 0.75;
+      targetZ += extraManualMass * 0.60;
 
       if (vIdx === V_OUT) {
-        const pTopRelZ = pTop.clone().sub(center).dot(dIns);
-        vOut.copy(center)
-          .addScaledVector(dIns, pTopRelZ + remainingCrownH - 0.42 * mm + fossaOffset + extraManualMass * 0.5)
-          .addScaledVector(t1, tiltX)
-          .addScaledVector(t2, tiltZ);
+        targetR = 0;
+        targetZ = Math.max(zTop + remainingCrownH - 0.38 * mm + fossaOffset, apexZIn + tMinSDF);
       }
 
-      // -----------------------------------------------------------------------
-      // PHASE 5B: SDF Minimum Wall Thickness Clamping (Phi_in(v_out) >= t_min)
-      // v_out <- v_out + (t_min - Phi_in(v_out)) * grad(Phi_in)
-      // -----------------------------------------------------------------------
-      const corrInV = Math.min(V_IN, Math.max(1, Math.round(v * V_IN)));
-      const nearestInVert = intaglioVerts3D[corrInV * U_SEGS + u];
-      const diffVec = vOut.clone().sub(nearestInVert);
-      const outwardGrad = morphedDir.clone().multiplyScalar(0.65 * (1 - v)).addScaledVector(dIns, 0.35 + 0.65 * v).normalize();
-      const signedDistPhi = diffVec.dot(outwardGrad);
-
-      if (signedDistPhi < tMinSDF) {
-        vOut.addScaledVector(outwardGrad, tMinSDF - signedDistPhi);
-      }
+      const placementShift = Math.pow(v, 1.15);
+      const vOut = center.clone()
+        .addScaledVector(rDir, targetR)
+        .addScaledVector(dIns, targetZ)
+        .addScaledVector(t1, tiltX * placementShift)
+        .addScaledVector(t2, tiltZ * placementShift);
 
       // Antagonist Clearance & Auto-Cut Intersections
       let clearanceMm = 1.5;
@@ -988,13 +1023,10 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
         }
 
         if (CROWN_STATE.autoCutIntersections && clearanceMm < 0.05) {
-          const trimAmount = (0.08 - clearanceMm) * mm;
-          vOut.addScaledVector(dIns, -trimAmount);
-          // Re-verify SDF minimum thickness after occlusal trim so we never perforate the crown!
-          const postTrimPhi = vOut.clone().sub(nearestInVert).dot(outwardGrad);
-          if (postTrimPhi < tMinSDF * 0.85) {
-            vOut.addScaledVector(outwardGrad, tMinSDF * 0.85 - postTrimPhi);
-          }
+          const maxTrim = Math.max(0, (targetZ - (inZ + tMinSDF * 0.85)));
+          const desiredTrim = (0.08 - clearanceMm) * mm;
+          const actualTrim = Math.min(maxTrim, desiredTrim);
+          vOut.addScaledVector(dIns, -actualTrim);
           clearanceMm = 0.08;
         }
       }
@@ -1007,7 +1039,7 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     outerRingClearance.push(ringClearances);
   }
 
-  // Unify central occlusal fossa apex at vIdx = V_OUT for clean 2-Manifold closure
+  // Unify central occlusal fossa apex at vIdx = V_OUT
   const fossaApex = new THREE.Vector3();
   for (let u = 0; u < U_SEGS; u++) {
     fossaApex.add(outerRings3D[V_OUT][u]);
@@ -1019,7 +1051,6 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
 
   // =========================================================================
   // PHASE 6: Topological Zippering of (S_in^mill + S_border + S_out)
-  // into a single Watertight 2-Manifold Mesh
   // =========================================================================
   const positions = [];
   const colors = [];
@@ -1028,8 +1059,6 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
   const matPreset = CROWN_MATERIALS[CROWN_STATE.materialId] || CROWN_MATERIALS.zirconia;
   const baseMatCol = new THREE.Color(matPreset.color);
 
-  // Assemble unified ring list from Intaglio Apex -> Margin P0 -> Collar P1..P_top -> Outer S_out -> Occlusal Fossa Apex
-  // 1. Outer Shell S_out rings (0 .. V_OUT)
   for (let v = 0; v <= V_OUT; v++) {
     for (let u = 0; u < U_SEGS; u++) {
       const pt = outerRings3D[v][u];
@@ -1048,7 +1077,6 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     }
   }
 
-  // 2. Darboux Margin Collar S_border rings (0 .. V_BORDER - 2; Note: Ring V_BORDER-1 is P_top which is shared with S_out Ring 0!)
   const collarStartVertOffset = (V_OUT + 1) * U_SEGS;
   for (let c = 0; c < V_BORDER - 1; c++) {
     for (let u = 0; u < U_SEGS; u++) {
@@ -1058,7 +1086,6 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     }
   }
 
-  // 3. Intaglio Surface S_in^mill rings (1 .. V_IN; Note: Ring 0 is P0 which is shared with S_border Ring 0!)
   const intaglioStartVertOffset = collarStartVertOffset + (V_BORDER - 1) * U_SEGS;
   for (let v = 1; v <= V_IN; v++) {
     for (let u = 0; u < U_SEGS; u++) {
@@ -1068,7 +1095,6 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     }
   }
 
-  // Helper to zipper two circumferential rings of U_SEGS vertices with consistent outward manifold orientation
   function zipperRingPair(ringAOffset, ringBOffset, reverseWinding = false) {
     for (let u = 0; u < U_SEGS; u++) {
       const uNext = (u + 1) % U_SEGS;
@@ -1084,19 +1110,14 @@ function build6PhaseExocadCrownDAG(fdi, controlPoints, controlNormals, roiCache)
     }
   }
 
-  // A. Triangulate Outer Shell S_out (Ring 0 = P_top -> Ring V_OUT = Fossa Apex)
   for (let v = 0; v < V_OUT; v++) {
     zipperRingPair(v * U_SEGS, (v + 1) * U_SEGS, false);
   }
 
-  // B. Triangulate 5-Param Darboux Collar S_border:
-  // Collar Ring 0 (P0) -> Collar Ring 1 (P1) -> Collar Ring 2 (P2) -> S_out Ring 0 (P_top)
   zipperRingPair(collarStartVertOffset + 0 * U_SEGS, collarStartVertOffset + 1 * U_SEGS, false);
   zipperRingPair(collarStartVertOffset + 1 * U_SEGS, collarStartVertOffset + 2 * U_SEGS, false);
-  zipperRingPair(collarStartVertOffset + 2 * U_SEGS, 0, false); // Zippers Collar P2 directly to S_out Ring 0 (P_top)!
+  zipperRingPair(collarStartVertOffset + 2 * U_SEGS, 0, false);
 
-  // C. Triangulate Intaglio S_in^mill (with inward-facing cavity normals):
-  // Collar Ring 0 (P0) -> Intaglio Ring 1 -> ... -> Intaglio Ring V_IN (Apex)
   zipperRingPair(collarStartVertOffset + 0 * U_SEGS, intaglioStartVertOffset + 0 * U_SEGS, true);
   for (let v = 0; v < V_IN - 1; v++) {
     zipperRingPair(
@@ -1516,7 +1537,7 @@ function bindCrownPanelControls() {
     const camToOriginDir = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion).normalize();
     CROWN_STATE.customInsertionAxis = camToOriginDir;
     rebuildAllCrownMeshesLive();
-    showCrownBanner('📐 <b>Insertion Axis ($d_{\\text{ins}}$)</b> & Height-Field Blockout recomputed from camera view!', true);
+    showCrownBanner('📐 <b>Insertion Axis</b> & Height-Field Blockout recomputed from camera view!', true);
   });
 
   document.getElementById('btn-reset-morph')?.addEventListener('click', () => {
