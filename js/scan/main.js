@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Main DentalCAD Coordinator: Color, 4-Tier Quality, Multi-Scan & Margin CAD
+   Main DentalCAD Coordinator: Color, 4-Tier Quality, Margin & Full Crown CAD (v40)
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -31,6 +31,16 @@ import {
   closeMarginPanels,
   clearMarginLine
 } from './margin.js';
+import {
+  CROWN_STATE,
+  initCrownModule,
+  isCrownPanelOpen,
+  toggleCrownPanel,
+  closeCrownPanel,
+  clearGeneratedCrowns,
+  rebuildAllCrownMeshesLive,
+  applyManualMassAtCenterAim
+} from './crown.js';
 
 if (window.Telegram && window.Telegram.WebApp) {
   const tg = window.Telegram.WebApp;
@@ -66,6 +76,7 @@ const qualityPanelEl = document.getElementById('quality-panel');
 const btnColorPanel = document.getElementById('btn-color-panel');
 const btnQualityPanel = document.getElementById('btn-quality-panel');
 const btnMarginTool = document.getElementById('btn-margin-tool');
+const btnCrownTool = document.getElementById('btn-crown-tool');
 
 export const CAD_STATE = {
   rawModelsList: [],
@@ -86,6 +97,17 @@ function getActiveScanMesh() {
   return CAD_STATE.loadedScans[idx]?.mesh || null;
 }
 
+/**
+ * Returns opposing / antagonist jaw meshes for real-time Occlusal Contact Heatmap & Auto-Cut
+ */
+function getAntagonistMeshes() {
+  if (CAD_STATE.loadedScans.length <= 1) return [];
+  const activeIdx = CAD_STATE.activeScanIndex === -1 ? 0 : CAD_STATE.activeScanIndex;
+  return CAD_STATE.loadedScans
+    .filter((_, idx) => idx !== activeIdx)
+    .map(item => item.mesh);
+}
+
 function closePopovers() {
   colorPanelEl?.classList.remove('visible');
   qualityPanelEl?.classList.remove('visible');
@@ -97,6 +119,7 @@ function closePopovers() {
 function togglePopover(panelEl, btnEl) {
   const isAlreadyOpen = panelEl.classList.contains('visible');
   closePopovers();
+  closeCrownPanel();
   if (!isAlreadyOpen) {
     panelEl.classList.add('visible');
     btnEl.classList.add('active');
@@ -125,6 +148,7 @@ function updateBannerColorUI(colorId, roleText) {
 
 function clearSceneMeshesOnly() {
   clearMarginLine();
+  clearGeneratedCrowns();
   CAD_STATE.loadedScans.forEach(item => {
     scene.remove(item.mesh);
     if (item.mesh.geometry) item.mesh.geometry.dispose();
@@ -399,12 +423,43 @@ function loadExocadDemoJaws() {
   }, 40);
 }
 
-initMarginModule(getActiveScanMesh, () => {
-  colorPanelEl?.classList.remove('visible');
-  qualityPanelEl?.classList.remove('visible');
-  btnColorPanel?.classList.remove('active');
-  btnQualityPanel?.classList.remove('active');
-});
+// Initialize Margin & Crown CAD Modules with shared Mobile Aim (📱 Aim) routing
+initMarginModule(
+  getActiveScanMesh,
+  () => {
+    colorPanelEl?.classList.remove('visible');
+    qualityPanelEl?.classList.remove('visible');
+    btnColorPanel?.classList.remove('active');
+    btnQualityPanel?.classList.remove('active');
+    closeCrownPanel();
+  },
+  () => {
+    toggleCrownPanel(true);
+  },
+  () => {
+    if (CROWN_STATE.isGenerated) {
+      rebuildAllCrownMeshesLive();
+    }
+  },
+  // Crown Aim Status Callback: Tells `margin.js` when `#btn-confirm-aim` should trigger Crown Mass addition
+  () => {
+    const active = CROWN_STATE.isGenerated && (CROWN_STATE.massBrushActive || isCrownPanelOpen());
+    const signStr = CROWN_STATE.massBrushMode === 'smooth' ? '➖ Smooth Crown Mass Here' : '🎯 Add Crown Mass Here (+)';
+    return { active, label: signStr };
+  },
+  // Crown Aim Confirm Callback: Fires ray from center crosshair (0,0) onto 3D crown
+  () => applyManualMassAtCenterAim()
+);
+
+initCrownModule(
+  getActiveScanMesh,
+  () => {
+    closePopovers();
+    document.getElementById('margin-dpad-panel')?.classList.remove('visible');
+    btnMarginTool?.classList.remove('active');
+  },
+  getAntagonistMeshes
+);
 
 document.getElementById('btn-open-file')?.addEventListener('click', () => {
   CAD_STATE.appendMode = false;
@@ -428,7 +483,12 @@ document.getElementById('btn-pick-multi')?.addEventListener('click', () => {
 
 document.getElementById('btn-load-demo')?.addEventListener('click', loadExocadDemoJaws);
 
-btnMarginTool?.addEventListener('click', () => toggleFdiSelectorPanel());
+btnMarginTool?.addEventListener('click', () => {
+  closeCrownPanel();
+  toggleFdiSelectorPanel();
+});
+
+btnCrownTool?.addEventListener('click', () => toggleCrownPanel());
 btnColorPanel?.addEventListener('click', () => togglePopover(colorPanelEl, btnColorPanel));
 btnQualityPanel?.addEventListener('click', () => togglePopover(qualityPanelEl, btnQualityPanel));
 
@@ -460,19 +520,6 @@ fileInputMulti?.addEventListener('change', (e) => {
     handleSelectedFiles(e.target.files, CAD_STATE.appendMode);
     fileInputMulti.value = '';
   }
-});
-
-document.getElementById('btn-rotate-axis')?.addEventListener('click', () => {
-  closePopovers();
-  clearMarginLine();
-  if (CAD_STATE.loadedScans.length === 0) return;
-  CAD_STATE.loadedScans.forEach(item => {
-    if (item.mesh.visible) {
-      item.mesh.geometry.rotateX(Math.PI / 2);
-      item.mesh.geometry.computeBoundingBox();
-    }
-  });
-  fitCameraToMeshes(CAD_STATE.loadedScans.map(s => s.mesh));
 });
 
 document.getElementById('btn-reset')?.addEventListener('click', () => {
