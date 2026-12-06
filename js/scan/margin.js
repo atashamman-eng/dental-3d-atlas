@@ -1,7 +1,9 @@
 /* ==========================================================================
-   Exocad Dual-Mode Margin Engine (v40 - Shared Mobile Aim with Crown CAD):
-   - Exports syncAimUI() and routes Center Crosshair Aim confirmation to
-     Crown Mass Sculpting whenever Crown Panel / Mass Brush is active.
+   Exocad Dual-Mode Margin Engine (v41):
+   1. Snap-to-Close on Point 1: Tapping Point 1, dragging the last point onto
+      Point 1, or aiming at Point 1 immediately closes the margin loop!
+   2. Unobstructed Mobile Aim: Compact collapsible bottom D-Pad dock never
+      covers the center screen crosshair (+).
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -19,9 +21,9 @@ const marginGroup = new THREE.Group();
 marginGroup.name = 'ExocadMarginGroup';
 scene.add(marginGroup);
 
-const handleGeo = new THREE.SphereGeometry(0.28, 14, 14);
+const handleGeo = new THREE.SphereGeometry(0.30, 14, 14);
 const matHandleNormal = new THREE.MeshBasicMaterial({ color: 0x00e676 });
-const matHandleFirst  = new THREE.MeshBasicMaterial({ color: 0x00d2ff });
+const matHandleFirst  = new THREE.MeshBasicMaterial({ color: 0x00e5ff }); // Bright Cyan Target for Pt 1
 const matHandleActive = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
 const matHandleLocked = new THREE.MeshBasicMaterial({ color: 0x00d2ff });
 
@@ -86,11 +88,18 @@ let onMarginLockedForCrownCallback = () => {};
 let onMarginUpdatedLiveCallback = () => {};
 let getCrownAimStatusFn = () => ({ active: false, label: '' });
 let onCrownAimConfirmFn = () => false;
+let hintTimer = null;
 
-function showHintBanner(text, visible = true) {
+function showHintBanner(text, visible = true, autoHideMs = 3400) {
   if (!marginHintEl) return;
+  if (hintTimer) clearTimeout(hintTimer);
   marginHintEl.innerHTML = text;
   marginHintEl.classList.toggle('visible', visible);
+  if (visible && autoHideMs > 0) {
+    hintTimer = setTimeout(() => {
+      marginHintEl.classList.remove('visible');
+    }, autoHideMs);
+  }
 }
 
 export function initMarginModule(
@@ -227,15 +236,13 @@ export function deleteMarginByFdi(fdi) {
   syncTopDrawnMarginsBar();
   syncAimUI();
   onMarginUpdatedLiveCallback();
-  showHintBanner(`🗑️ Margin for <b>Tooth #${fdi}</b> deleted.`, true);
-  setTimeout(() => showHintBanner('', false), 2000);
+  showHintBanner(`🗑️ Margin for <b>Tooth #${fdi}</b> deleted.`, true, 2000);
 }
 
 export function toggleFdiSelectorPanel(forceState) {
   const mesh = getActiveScanMeshFn();
   if (!mesh) {
-    showHintBanner('⚠️ Please load a 3D dental scan first!', true);
-    setTimeout(() => showHintBanner('', false), 2400);
+    showHintBanner('⚠️ Please load a 3D dental scan first!', true, 2200);
     return;
   }
 
@@ -285,12 +292,12 @@ export function syncAimUI() {
       btnConfirmAim.textContent = crownAim.label;
     } else if (MARGIN_STATE.awaitingSeedTap || MARGIN_STATE.controlPoints.length === 0) {
       btnConfirmAim.textContent = MARGIN_STATE.mode === 'auto'
-        ? '🎯 Auto-Detect Margin Here'
-        : '🎯 Place Point 1 Here';
+        ? '🎯 Auto-Detect Margin'
+        : '🎯 Place Point 1';
     } else if (MARGIN_STATE.mode === 'manual' && !MARGIN_STATE.isClosed) {
-      btnConfirmAim.textContent = `➕ Add Point ${MARGIN_STATE.controlPoints.length + 1} at Center`;
+      btnConfirmAim.textContent = `➕ Place Pt ${MARGIN_STATE.controlPoints.length + 1} (or Tap Pt 1 to Close)`;
     } else {
-      btnConfirmAim.textContent = `🎯 Move Pt ${MARGIN_STATE.activePointIdx + 1} to Center`;
+      btnConfirmAim.textContent = `🎯 Move Pt ${MARGIN_STATE.activePointIdx + 1} Here`;
     }
   }
 }
@@ -304,10 +311,7 @@ export function toggleMobileAimMode(forceState) {
   if (MARGIN_STATE.mobileAimEnabled && !crownAim.active && !MARGIN_STATE.selectedFdi && MARGIN_STATE.controlPoints.length === 0) {
     MARGIN_STATE.selectedFdi = 48;
     MARGIN_STATE.awaitingSeedTap = true;
-    showHintBanner(
-      '📱 <b>Mobile Aim Active (#48)</b> — Align the margin edge under the center crosshair (+) and tap <b>🎯 Place Point 1</b>',
-      true
-    );
+    showHintBanner('📱 <b>Aim Active (#48)</b> — Aim center (+) at margin edge & tap <b>🎯 Place Point 1</b>', true);
   }
   syncAimUI();
 }
@@ -331,15 +335,9 @@ function selectFdiToothForMargin(fdi) {
   syncAimUI();
 
   if (MARGIN_STATE.mode === 'manual') {
-    showHintBanner(
-      `✏️ <b>Tooth #${fdi} (Manual Mode)</b> — Tap on the margin to place <b>Point 1</b>, then tap <b>➕ Add Pt</b> for Point 2`,
-      true
-    );
+    showHintBanner(`✏️ <b>Tooth #${fdi}</b> — Tap on margin for <b>Pt 1</b>, then tap next points. Tap <b>Pt 1</b> to close loop!`, true);
   } else {
-    showHintBanner(
-      `🤖 <b>Tooth #${fdi} (Auto Mode)</b> — Tap on the tooth or margin edge to auto-generate ${MARGIN_STATE.desiredPointCount} points`,
-      true
-    );
+    showHintBanner(`🤖 <b>Tooth #${fdi} (Auto)</b> — Tap on tooth to auto-detect ${MARGIN_STATE.desiredPointCount} margin points`, true);
   }
 }
 
@@ -351,6 +349,10 @@ function computeMeshMmScale(mesh) {
   return maxDim / 65.0;
 }
 
+/**
+ * Extracts and caches local tooth vertices around Point 1 so both Margin Snapping AND
+ * the 6-Phase Crown Height-Field Blockout & Intaglio Engine have full access to the true Prep Die mesh!
+ */
 function buildFastRoiCacheAroundPoint(mesh, hitPoint, hitNormal) {
   mesh.updateMatrixWorld(true);
   const geo = mesh.geometry;
@@ -383,7 +385,7 @@ function buildFastRoiCacheAroundPoint(mesh, hitPoint, hitNormal) {
 
   if (candidateIndices.length === 0) return;
 
-  const MAX_ROI_PTS = 3200;
+  const MAX_ROI_PTS = 4200;
   const stride = Math.max(1, Math.floor(candidateIndices.length / MAX_ROI_PTS));
   const roiCount = Math.ceil(candidateIndices.length / stride);
 
@@ -493,6 +495,34 @@ function snap3DPointToCachedRoi(candidatePt, hintNormal) {
   };
 }
 
+/**
+ * Checks if a 3D point or screen click is close to Point 1 (index 0) when >= 3 points exist
+ * so clicking OR dragging the last point onto Point 1 immediately connects and closes the loop!
+ */
+function isPointNearFirstPoint(candidate3D, clientX, clientY) {
+  if (MARGIN_STATE.controlPoints.length < 3 || MARGIN_STATE.isClosed) return false;
+  const mm = MARGIN_STATE.mmScale || 1.0;
+  const pt1 = MARGIN_STATE.controlPoints[0];
+
+  // 1. Check 3D Euclidean proximity (within 0.95 mm of Point 1)
+  if (candidate3D && candidate3D.distanceTo(pt1) <= 0.95 * mm) {
+    return true;
+  }
+
+  // 2. Check 2D Screen-space pixel proximity (within 24px of Point 1's projected sphere on screen)
+  if (typeof clientX === 'number' && typeof clientY === 'number') {
+    const rect = renderer.domElement.getBoundingClientRect();
+    const projected = pt1.clone().project(camera);
+    const sx = (projected.x * 0.5 + 0.5) * rect.width + rect.left;
+    const sy = (-projected.y * 0.5 + 0.5) * rect.height + rect.top;
+    if (Math.hypot(clientX - sx, clientY - sy) <= 24) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function bindCanvasPointerInteractions() {
   const domEl = renderer.domElement;
   let downX = 0;
@@ -520,6 +550,13 @@ function bindCanvasPointerInteractions() {
       if (handleHits.length > 0) {
         const hitIdx = handleHits[0].object.userData.pointIndex;
         if (typeof hitIdx === 'number') {
+          // If loop is open and user directly clicks Point 1 (index 0) when >= 3 points exist -> Immediately Close Loop!
+          if (!MARGIN_STATE.isClosed && hitIdx === 0 && MARGIN_STATE.controlPoints.length >= 3) {
+            closeManualMarginLoop();
+            e.stopImmediatePropagation();
+            return;
+          }
+
           draggingHandleIdx = hitIdx;
           setActiveControlPoint(hitIdx);
           dpadPanelEl?.classList.add('visible');
@@ -549,15 +586,24 @@ function bindCanvasPointerInteractions() {
 
   const finishDragOrTap = (e) => {
     if (draggingHandleIdx !== -1) {
-      const tappedIdx = draggingHandleIdx;
+      const draggedIdx = draggingHandleIdx;
       draggingHandleIdx = -1;
       controls.enabled = true;
 
-      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      const elapsed = performance.now() - downTime;
-      if (dist <= 7 && elapsed <= 320 && tappedIdx === 0 && !MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
-        closeManualMarginLoop();
-        return;
+      // SNAP-TO-CLOSE: If user dragged the last point (index N-1) onto Point 1 (index 0), merge & close loop!
+      const N = MARGIN_STATE.controlPoints.length;
+      if (!MARGIN_STATE.isClosed && N >= 3 && draggedIdx === N - 1) {
+        const lastPt = MARGIN_STATE.controlPoints[draggedIdx];
+        if (isPointNearFirstPoint(lastPt, e.clientX, e.clientY)) {
+          // If there are >= 4 points and the user dragged the newly added point right onto Pt 1, remove the duplicate overlapping point and close loop
+          if (N >= 4) {
+            MARGIN_STATE.controlPoints.pop();
+            MARGIN_STATE.controlNormals.pop();
+            MARGIN_STATE.activePointIdx = 0;
+          }
+          closeManualMarginLoop();
+          return;
+        }
       }
 
       rebuildMargin3DObjects();
@@ -571,8 +617,17 @@ function bindCanvasPointerInteractions() {
     const elapsed = performance.now() - downTime;
     if (dist > 8 || elapsed > 360) return;
 
+    // If loop is open and >= 3 points exist, tapping within 24px of Point 1 on screen closes the loop immediately!
+    if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
+      if (isPointNearFirstPoint(null, e.clientX, e.clientY)) {
+        closeManualMarginLoop();
+        return;
+      }
+    }
+
     updatePointerNDC(e.clientX, e.clientY);
 
+    // 1. First tap on tooth (Seed Point / Point 1)
     if (MARGIN_STATE.awaitingSeedTap) {
       const targetMesh = getActiveScanMeshFn();
       if (!targetMesh) return;
@@ -583,24 +638,38 @@ function bindCanvasPointerInteractions() {
       return;
     }
 
-    if (MARGIN_STATE.mode === 'manual' && MARGIN_STATE.awaitingNextManualTap && !MARGIN_STATE.isLocked) {
+    // 2. In open manual mode, tapping anywhere on the tooth either places the armed point OR adds the next point sequentially!
+    if (MARGIN_STATE.mode === 'manual' && !MARGIN_STATE.isClosed && !MARGIN_STATE.isLocked && MARGIN_STATE.controlPoints.length >= 1) {
       const targetMesh = MARGIN_STATE.targetMesh || getActiveScanMeshFn();
       if (!targetMesh) return;
       const hits = raycaster.intersectObject(targetMesh, false);
       if (hits.length > 0) {
+        // Check if tap was right on Point 1 to close loop
+        if (isPointNearFirstPoint(hits[0].point, e.clientX, e.clientY)) {
+          closeManualMarginLoop();
+          return;
+        }
+
         const normalMatrix = new THREE.Matrix3().getNormalMatrix(targetMesh.matrixWorld);
         const worldNormal = hits[0].face
           ? hits[0].face.normal.clone().applyMatrix3(normalMatrix).normalize()
           : new THREE.Vector3(0, 1, 0);
 
-        const idx = MARGIN_STATE.activePointIdx;
-        MARGIN_STATE.controlPoints[idx].copy(hits[0].point);
-        MARGIN_STATE.controlNormals[idx].copy(worldNormal);
-        MARGIN_STATE.awaitingNextManualTap = false;
+        if (MARGIN_STATE.awaitingNextManualTap) {
+          const idx = MARGIN_STATE.activePointIdx;
+          MARGIN_STATE.controlPoints[idx].copy(hits[0].point);
+          MARGIN_STATE.controlNormals[idx].copy(worldNormal);
+          MARGIN_STATE.awaitingNextManualTap = false;
+        } else {
+          MARGIN_STATE.controlPoints.push(hits[0].point.clone());
+          MARGIN_STATE.controlNormals.push(worldNormal);
+          MARGIN_STATE.activePointIdx = MARGIN_STATE.controlPoints.length - 1;
+        }
+
         rebuildMargin3DObjects();
         updateDpadHeaderUI();
         syncTopDrawnMarginsBar();
-        onMarginUpdatedLiveCallback();
+        syncAimUI();
       }
     }
   };
@@ -638,10 +707,7 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     rebuildMargin3DObjects();
     updateDpadHeaderUI();
     dpadPanelEl?.classList.add('visible');
-    showHintBanner(
-      `✅ <b>Point 1 placed!</b> Adjust it with arrows/finger, then tap <b>➕ Add Pt</b> to add Point 2.`,
-      true
-    );
+    showHintBanner(`✅ <b>Pt 1 placed!</b> Tap next points on tooth (or use <b>➕ +Pt</b>). Tap <b>Pt 1</b> to close loop!`, true);
   }
 
   syncTopDrawnMarginsBar();
@@ -649,7 +715,6 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
 }
 
 function confirmCenterCrosshairPoint() {
-  // 1. Check if Crown CAD Mass Sculpting is active first!
   const crownAim = getCrownAimStatusFn();
   if (crownAim.active) {
     onCrownAimConfirmFn();
@@ -658,7 +723,7 @@ function confirmCenterCrosshairPoint() {
 
   const targetMesh = MARGIN_STATE.targetMesh || getActiveScanMeshFn();
   if (!targetMesh) {
-    showHintBanner('⚠️ Please load a 3D dental scan first!', true);
+    showHintBanner('⚠️ Please load a 3D dental scan first!', true, 2200);
     return;
   }
 
@@ -667,14 +732,19 @@ function confirmCenterCrosshairPoint() {
   const hits = raycaster.intersectObject(targetMesh, false);
 
   if (hits.length === 0) {
-    showHintBanner('⚠️ Crosshair (+) is not over the scan! Pan/Zoom the tooth under the center dot.', true);
-    setTimeout(() => showHintBanner('', false), 2500);
+    showHintBanner('⚠️ Crosshair (+) is not over the scan! Pan/Zoom the tooth under the center dot.', true, 2400);
     return;
   }
 
   if (MARGIN_STATE.awaitingSeedTap || MARGIN_STATE.controlPoints.length === 0) {
     handleFirstToothPointHit(targetMesh, hits[0]);
   } else if (MARGIN_STATE.mode === 'manual' && !MARGIN_STATE.isClosed && !MARGIN_STATE.isLocked) {
+    // If user aimed at Point 1 when >= 3 points exist, close the loop!
+    if (isPointNearFirstPoint(hits[0].point)) {
+      closeManualMarginLoop();
+      return;
+    }
+
     const normalMatrix = new THREE.Matrix3().getNormalMatrix(targetMesh.matrixWorld);
     const worldNormal = hits[0].face
       ? hits[0].face.normal.clone().applyMatrix3(normalMatrix).normalize()
@@ -727,6 +797,10 @@ export function addControlPointAfterActive() {
       raycaster.setFromCamera(pointerNDC, camera);
       const aimHits = raycaster.intersectObject(targetMesh, false);
       if (aimHits.length > 0 && aimHits[0].point.distanceTo(lastPt) > 0.35 * mm) {
+        if (isPointNearFirstPoint(aimHits[0].point)) {
+          closeManualMarginLoop();
+          return;
+        }
         const normalMatrix = new THREE.Matrix3().getNormalMatrix(targetMesh.matrixWorld);
         const wn = aimHits[0].face
           ? aimHits[0].face.normal.clone().applyMatrix3(normalMatrix).normalize()
@@ -734,7 +808,7 @@ export function addControlPointAfterActive() {
         MARGIN_STATE.controlPoints.push(aimHits[0].point.clone());
         MARGIN_STATE.controlNormals.push(wn);
         MARGIN_STATE.activePointIdx = MARGIN_STATE.controlPoints.length - 1;
-        MARGIN_STATE.awaitingNextManualTap = true;
+        MARGIN_STATE.awaitingNextManualTap = false;
         rebuildMargin3DObjects();
         updateDpadHeaderUI();
         syncTopDrawnMarginsBar();
@@ -765,9 +839,8 @@ export function addControlPointAfterActive() {
     syncAimUI();
 
     const ptNum = MARGIN_STATE.controlPoints.length;
-    const closeNote = ptNum >= 3 ? ' When finished, tap <b>🔗 Connect to Pt 1</b> to close the loop.' : '';
     showHintBanner(
-      `➕ <b>Point ${ptNum} added!</b> Move it with arrows/finger (or tap on the tooth).${closeNote}`,
+      `➕ <b>Pt ${ptNum} added!</b> Drag/nudge it. ${ptNum >= 3 ? 'Click/drag onto cyan <b>Pt 1</b> to close loop!' : ''}`,
       true
     );
   } else {
@@ -796,12 +869,11 @@ export function addControlPointAfterActive() {
 
 export function closeManualMarginLoop() {
   if (MARGIN_STATE.controlPoints.length < 3) {
-    showHintBanner('⚠️ Add at least 3 points before connecting back to Point 1!', true);
-    setTimeout(() => showHintBanner('', false), 2200);
+    showHintBanner('⚠️ Add at least 3 points before connecting back to Point 1!', true, 2200);
     return;
   }
 
-  MARGIN_STATE.isClosed = !MARGIN_STATE.isClosed;
+  MARGIN_STATE.isClosed = true;
   MARGIN_STATE.awaitingNextManualTap = false;
   rebuildMargin3DObjects();
   updateDpadHeaderUI();
@@ -809,13 +881,11 @@ export function closeManualMarginLoop() {
   syncAimUI();
   onMarginUpdatedLiveCallback();
 
-  if (MARGIN_STATE.isClosed) {
-    showHintBanner(
-      `🔗 <b>Margin Loop Closed (${MARGIN_STATE.controlPoints.length} Pts)!</b> Tap <b>✅ Lock & Crown</b> to design the 3D Crown.`,
-      true
-    );
-    setTimeout(() => showHintBanner('', false), 2800);
-  }
+  showHintBanner(
+    `🔗 <b>Margin Connected to Pt 1 (${MARGIN_STATE.controlPoints.length} Pts)!</b> Tap <b>✅ Lock & Crown</b> to build 3D Crown.`,
+    true,
+    3000
+  );
 }
 
 export function deleteActiveControlPoint() {
@@ -885,7 +955,7 @@ function buildHybridIsoElevationMargin(mesh, hitInfo) {
 
   if (candidateIndices.length < 30) return;
 
-  const MAX_ROI_PTS = 3000;
+  const MAX_ROI_PTS = 3500;
   const stride = Math.max(1, Math.floor(candidateIndices.length / MAX_ROI_PTS));
   const roiCount = Math.ceil(candidateIndices.length / stride);
 
@@ -1230,16 +1300,16 @@ export function rebuildMargin3DObjects() {
 
   pts.forEach((pt, idx) => {
     const isSelected = (!MARGIN_STATE.isLocked && idx === MARGIN_STATE.activePointIdx);
-    const isFirstPointTarget = (!MARGIN_STATE.isClosed && idx === 0 && pts.length >= 3 && !isSelected);
+    const isFirstPointTarget = (!MARGIN_STATE.isClosed && idx === 0 && pts.length >= 3);
 
     const mat = MARGIN_STATE.isLocked
       ? matHandleLocked
-      : (isSelected ? matHandleActive : (isFirstPointTarget ? matHandleFirst : matHandleNormal));
+      : (isFirstPointTarget ? matHandleFirst : (isSelected ? matHandleActive : matHandleNormal));
 
     const sphere = new THREE.Mesh(handleGeo, mat);
     const outVec = (norms[idx] || new THREE.Vector3(0, 1, 0)).clone().normalize();
     sphere.position.copy(pt).addScaledVector(outVec, 0.14 * mm);
-    sphere.scale.setScalar((isSelected ? 1.45 : (isFirstPointTarget ? 1.28 : 1.0)) * mm);
+    sphere.scale.setScalar((isFirstPointTarget ? 1.55 : (isSelected ? 1.42 : 1.0)) * mm);
     sphere.userData.pointIndex = idx;
     marginGroup.add(sphere);
     MARGIN_STATE.handleMeshes.push(sphere);
@@ -1281,11 +1351,11 @@ function setActiveControlPoint(index) {
 
   MARGIN_STATE.handleMeshes.forEach((m, idx) => {
     const isSelected = (!MARGIN_STATE.isLocked && idx === MARGIN_STATE.activePointIdx);
-    const isFirstPointTarget = (!MARGIN_STATE.isClosed && idx === 0 && count >= 3 && !isSelected);
+    const isFirstPointTarget = (!MARGIN_STATE.isClosed && idx === 0 && count >= 3);
     m.material = MARGIN_STATE.isLocked
       ? matHandleLocked
-      : (isSelected ? matHandleActive : (isFirstPointTarget ? matHandleFirst : matHandleNormal));
-    m.scale.setScalar((isSelected ? 1.45 : (isFirstPointTarget ? 1.28 : 1.0)) * mm);
+      : (isFirstPointTarget ? matHandleFirst : (isSelected ? matHandleActive : matHandleNormal));
+    m.scale.setScalar((isFirstPointTarget ? 1.55 : (isSelected ? 1.42 : 1.0)) * mm);
   });
 
   updateDpadHeaderUI();
@@ -1314,6 +1384,18 @@ function nudgeActivePoint(dxScreen, dyScreen) {
   MARGIN_STATE.controlPoints[idx].copy(snapped.point);
   MARGIN_STATE.controlNormals[idx].copy(snapped.normal);
 
+  // If user nudged the last point onto Point 1, auto-close loop!
+  const N = MARGIN_STATE.controlPoints.length;
+  if (!MARGIN_STATE.isClosed && N >= 3 && idx === N - 1 && isPointNearFirstPoint(snapped.point)) {
+    if (N >= 4) {
+      MARGIN_STATE.controlPoints.pop();
+      MARGIN_STATE.controlNormals.pop();
+      MARGIN_STATE.activePointIdx = 0;
+    }
+    closeManualMarginLoop();
+    return;
+  }
+
   rebuildMargin3DObjects();
   syncTopDrawnMarginsBar();
   onMarginUpdatedLiveCallback();
@@ -1321,7 +1403,7 @@ function nudgeActivePoint(dxScreen, dyScreen) {
 
 function updateDpadHeaderUI() {
   if (!dpadTitleEl) return;
-  const fdiLabel = MARGIN_STATE.selectedFdi ? `FDI #${MARGIN_STATE.selectedFdi}` : 'Tooth';
+  const fdiLabel = MARGIN_STATE.selectedFdi ? `#${MARGIN_STATE.selectedFdi}` : 'Tooth';
   const totalPts = MARGIN_STATE.controlPoints.length;
   const ptLabel = `Pt ${MARGIN_STATE.activePointIdx + 1}/${totalPts}`;
   dpadTitleEl.textContent = `🦷 ${fdiLabel} • ${ptLabel}`;
@@ -1329,9 +1411,7 @@ function updateDpadHeaderUI() {
   if (btnCloseLoop) {
     const showCloseBtn = (totalPts >= 3 && !MARGIN_STATE.isLocked);
     btnCloseLoop.classList.toggle('visible', showCloseBtn);
-    btnCloseLoop.textContent = MARGIN_STATE.isClosed
-      ? '🔓 Open Loop'
-      : '🔗 Connect to Pt 1 (Close Loop)';
+    btnCloseLoop.textContent = MARGIN_STATE.isClosed ? '🔓 Open' : '🔗 Close';
   }
 
   if (btnLockMargin) {
@@ -1375,7 +1455,20 @@ function bindDpadAndAimControls() {
 
   document.getElementById('btn-add-pt')?.addEventListener('click', addControlPointAfterActive);
   document.getElementById('btn-del-pt')?.addEventListener('click', deleteActiveControlPoint);
-  btnCloseLoop?.addEventListener('click', closeManualMarginLoop);
+  btnCloseLoop?.addEventListener('click', () => {
+    if (MARGIN_STATE.isClosed) {
+      MARGIN_STATE.isClosed = false;
+      rebuildMargin3DObjects();
+      updateDpadHeaderUI();
+    } else {
+      closeManualMarginLoop();
+    }
+  });
+
+  // Collapse / Expand D-Pad Dock so user can minimize it to a 1-line bar anytime
+  document.getElementById('btn-collapse-dpad')?.addEventListener('click', () => {
+    dpadPanelEl?.classList.toggle('minimized');
+  });
 
   document.getElementById('btn-delete-whole-margin')?.addEventListener('click', () => {
     if (MARGIN_STATE.selectedFdi) {
@@ -1418,8 +1511,7 @@ function bindDpadAndAimControls() {
 
   btnLockMargin?.addEventListener('click', () => {
     if (MARGIN_STATE.controlPoints.length < 3) {
-      showHintBanner('⚠️ Place at least 3 margin points before locking and building the crown!', true);
-      setTimeout(() => showHintBanner('', false), 2200);
+      showHintBanner('⚠️ Place at least 3 margin points before locking and building the crown!', true, 2200);
       return;
     }
     MARGIN_STATE.isClosed = true;
