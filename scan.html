@@ -8,21 +8,21 @@
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v41) -->
+  <!-- Exocad CAD Modular Stylesheet (v42) -->
   <link rel="stylesheet" href="./css/scan.css?v=41" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v41) -->
+  <!-- Three.js & Local Scan Modules Import Map (v42) -->
   <script type="importmap">
     {
       "imports": {
         "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
         "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
-        "./js/scan/main.js": "./js/scan/main.js?v=41",
+        "./js/scan/main.js": "./js/scan/main.js?v=42",
         "./js/scan/viewer.js": "./js/scan/viewer.js?v=37",
         "./js/scan/materials.js": "./js/scan/materials.js?v=37",
         "./js/scan/parsers.js": "./js/scan/parsers.js?v=37",
         "./js/scan/margin.js": "./js/scan/margin.js?v=41",
-        "./js/scan/crown.js": "./js/scan/crown.js?v=41"
+        "./js/scan/crown.js": "./js/scan/crown.js?v=42"
       }
     }
   </script>
@@ -55,13 +55,13 @@
     <span id="scan-role-pill" class="role-pill">Master Jaw</span>
   </section>
 
-  <!-- Top Bar for Drawn Margin Teeth Chips (Shows FDI # + Quick Delete Button) -->
+  <!-- Top Bar for Drawn Margin Teeth Chips -->
   <nav id="drawn-margins-bar" class="drawn-margins-bar" aria-label="Drawn Tooth Margins"></nav>
 
   <!-- Floating Instruction Banner -->
   <div id="margin-hint-banner" class="margin-hint-banner" aria-live="polite"></div>
 
-  <!-- Mobile Aim Crosshair Overlay (Always unobstructed in screen center) -->
+  <!-- Mobile Aim Crosshair Overlay -->
   <div id="aim-crosshair-overlay" class="aim-crosshair-overlay" aria-hidden="true">
     <div class="aim-reticle">
       <span class="reticle-ring"></span>
@@ -148,20 +148,19 @@
     </div>
   </section>
 
-  <!-- Ultra-Compact Low-Profile Bottom-Docked Margin D-Pad (Never blocks center Aim!) -->
+  <!-- Ultra-Compact Low-Profile Bottom-Docked Margin D-Pad -->
   <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
     <div class="dpad-header">
       <span id="dpad-title">🦷 FDI #48 • Pt 1/1</span>
       <div class="dpad-header-btns">
-        <button id="btn-close-loop" class="close-loop-btn" type="button" title="Connect last point to Point 1">🔗 Close</button>
+        <button id="btn-close-loop" class="close-loop-btn" type="button">🔗 Close</button>
         <button id="btn-lock-margin" class="dpad-lock-top-btn" type="button">✅ Lock & Crown</button>
-        <button id="btn-collapse-dpad" class="mini-close-btn" type="button" title="Minimize/Expand D-Pad">▾</button>
+        <button id="btn-collapse-dpad" class="mini-close-btn" type="button">▾</button>
         <button id="btn-close-dpad" class="mini-close-btn" type="button">✕</button>
       </div>
     </div>
 
     <div class="dpad-compact-body">
-      <!-- Left Column: Point Navigation & Add/Delete -->
       <div class="dpad-left-controls">
         <div class="dpad-row-2">
           <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev</button>
@@ -177,7 +176,6 @@
         </div>
       </div>
 
-      <!-- Right Column: Compact Directional Cross -->
       <div class="dpad-cross">
         <div></div>
         <button id="dpad-up" class="dpad-dir-btn" type="button">⬆️</button>
@@ -194,12 +192,10 @@
     </div>
   </aside>
 
-  <!-- ========================================================================
-       EXOCAD 6-PHASE DAG CROWN CAD & PRODUCTION PANEL (v41)
-       ======================================================================== -->
+  <!-- EXOCAD 6-PHASE DAG CROWN CAD & PRODUCTION PANEL (v42) -->
   <section id="crown-panel" class="crown-cad-panel" aria-label="Exocad Crown CAD Details">
     <div class="crown-panel-header">
-      <span id="crown-panel-title">👑 #48 • 💎 Zirconia (2-Manifold)</span>
+      <span id="crown-panel-title">👑 #48 • 💎 Zirconia</span>
       <div class="crown-header-actions">
         <button id="btn-crown-visibility" class="mini-tag-btn active" type="button" title="Show/Hide 3D Crown">👁️</button>
         <button id="btn-crown-ghost" class="mini-tag-btn" type="button" title="Translucent Intaglio Fit Check">👻 Fit</button>
@@ -207,12 +203,11 @@
         <button id="btn-crown-cut-occ" class="mini-tag-btn" type="button" title="Auto-Cut Antagonist Intersections">✂️ Cut</button>
         <button id="btn-crown-lib-glb" class="mini-tag-btn active" type="button" title="Non-Rigid Library Tooth Morph">🦷 Lib</button>
         <button id="btn-export-crown-stl" class="mini-tag-btn gold" type="button" title="Download Watertight Binary STL">💾 STL</button>
-        <button id="btn-collapse-crown" class="mini-close-btn" type="button" title="Minimize/Expand Panel">▾</button>
+        <button id="btn-collapse-crown" class="mini-close-btn" type="button">▾</button>
         <button id="btn-close-crown" class="mini-close-btn" type="button">✕</button>
       </div>
     </div>
 
-    <!-- Occlusal Contact Heatmap Color Legend -->
     <div id="heatmap-legend-bar" class="heatmap-legend-bar">
       <span class="hm-pill red">🔴 &lt;0.0 Penetrate</span>
       <span class="hm-pill yellow">🟡 0.1 Heavy</span>
@@ -221,7 +216,6 @@
     </div>
 
     <div class="crown-panel-body">
-      <!-- Row 1: Single Crown vs Multi-Unit / Bridge Switcher -->
       <div class="crown-type-row">
         <button id="btn-restoration-single" class="restoration-type-btn active" type="button">
           🦷 Single Crown (تکی)
@@ -231,7 +225,6 @@
         </button>
       </div>
 
-      <!-- Row 2: Clinical Material Selector -->
       <div class="crown-materials-strip">
         <button class="crown-mat-chip active" data-mat="zirconia" type="button">💎 Zirconia</button>
         <button class="crown-mat-chip" data-mat="emax" type="button">✨ E.max</button>
@@ -240,7 +233,6 @@
         <button class="crown-mat-chip" data-mat="composite" type="button">🦷 Composite</button>
       </div>
 
-      <!-- 4-Way Sub-Tab Navigation matching Exocad 6-Phase Pipeline -->
       <div class="crown-subtabs-4">
         <button class="crown-subtab-btn active" data-tab="bottom" type="button">1. Intaglio</button>
         <button class="crown-subtab-btn" data-tab="collar" type="button">2. Collar (5P)</button>
@@ -248,12 +240,12 @@
         <button class="crown-subtab-btn" data-tab="cam" type="button">4. CAM Mass</button>
       </div>
 
-      <!-- TAB 1 (Phases 1-3): Height-Field Blockout, Geodesic Cement Gap & Minkowski Drill Ball -->
+      <!-- TAB 1: Intaglio, Blockout & Minkowski Drill Ball -->
       <div class="crown-tab-pane active" data-pane="bottom">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Cement Gap ($g_{\text{cem}}$)</span>
+              <span>Cement Gap (فضای سمان)</span>
               <strong id="val-cement-gap">0.05 mm</strong>
             </div>
             <input id="slider-cement-gap" type="range" min="0.00" max="0.20" step="0.01" value="0.05" />
@@ -261,7 +253,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Margin Seal ($d_0$)</span>
+              <span>Margin Seal (حاشیه فیت)</span>
               <strong id="val-border-width">0.80 mm</strong>
             </div>
             <input id="slider-border-width" type="range" min="0.20" max="1.60" step="0.05" value="0.80" />
@@ -269,7 +261,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Draft Angle ($\theta_{\text{draft}}$)</span>
+              <span>Draft Angle (زاویه خروج)</span>
               <strong id="val-draft-angle">3°</strong>
             </div>
             <input id="slider-draft-angle" type="range" min="0" max="12" step="1" value="3" />
@@ -277,7 +269,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Drill Radius ($R_{\text{tool}}$)</span>
+              <span>Drill Radius (شعاع مته)</span>
               <strong id="val-drill-radius">0.50 mm</strong>
             </div>
             <input id="slider-drill-radius" type="range" min="0.20" max="1.00" step="0.05" value="0.50" />
@@ -285,20 +277,20 @@
         </div>
       </div>
 
-      <!-- TAB 2 (Phase 4): Exocad 5-Parameter Darboux Frame Margin Collar (Skirt) -->
+      <!-- TAB 2: 5-Parameter Darboux Margin Collar -->
       <div class="crown-tab-pane" data-pane="collar">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Horizontal ($w_h$)</span>
-              <strong id="val-margin-thick">0.15 mm</strong>
+              <span>Horizontal (لبه افقی)</span>
+              <strong id="val-margin-thick">0.18 mm</strong>
             </div>
-            <input id="slider-margin-thick" type="range" min="0.05" max="0.45" step="0.01" value="0.15" />
+            <input id="slider-margin-thick" type="range" min="0.05" max="0.45" step="0.01" value="0.18" />
           </div>
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Angled Len ($l_a$)</span>
+              <span>Angled Len (طول شیب)</span>
               <strong id="val-collar-angled">0.35 mm</strong>
             </div>
             <input id="slider-collar-angled" type="range" min="0.10" max="0.90" step="0.05" value="0.35" />
@@ -306,7 +298,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Emergence ($\theta_b$)</span>
+              <span>Emergence (زاویه طوق)</span>
               <strong id="val-collar-angle">45°</strong>
             </div>
             <input id="slider-collar-angle" type="range" min="15" max="75" step="1" value="45" />
@@ -314,7 +306,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Vertical ($h_v$)</span>
+              <span>Vertical (امتداد عمودی)</span>
               <strong id="val-collar-vert">0.20 mm</strong>
             </div>
             <input id="slider-collar-vert" type="range" min="0.00" max="0.80" step="0.05" value="0.20" />
@@ -322,7 +314,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Below Margin ($h_b$)</span>
+              <span>Below Margin (زیر مارجین)</span>
               <strong id="val-collar-below">0.00 mm</strong>
             </div>
             <input id="slider-collar-below" type="range" min="0.00" max="0.30" step="0.02" value="0.00" />
@@ -330,31 +322,31 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Min Wall ($t_{\text{min}}$ SDF)</span>
-              <strong id="val-min-thick">0.50 mm</strong>
+              <span>Min Wall (حداقل ضخامت)</span>
+              <strong id="val-min-thick">0.55 mm</strong>
             </div>
-            <input id="slider-min-thick" type="range" min="0.20" max="1.50" step="0.05" value="0.50" />
+            <input id="slider-min-thick" type="range" min="0.20" max="1.50" step="0.05" value="0.55" />
           </div>
         </div>
       </div>
 
-      <!-- TAB 3 (Phase 5): Non-Rigid ARAP Library Morphing, Occlusal Anatomy & Insertion Axis -->
+      <!-- TAB 3: ARAP Library Morphing & SDF Thickness -->
       <div class="crown-tab-pane" data-pane="morph">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
             <div class="param-label-line">
               <span>Occlusal Height</span>
-              <strong id="val-occ-height">2.90 mm</strong>
+              <strong id="val-occ-height">3.20 mm</strong>
             </div>
-            <input id="slider-occ-height" type="range" min="1.60" max="4.80" step="0.05" value="2.90" />
+            <input id="slider-occ-height" type="range" min="1.60" max="5.50" step="0.05" value="3.20" />
           </div>
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
               <span>Contour Bulge</span>
-              <strong id="val-contour-bulge">0.45 mm</strong>
+              <strong id="val-contour-bulge">0.55 mm</strong>
             </div>
-            <input id="slider-contour-bulge" type="range" min="0.00" max="1.20" step="0.05" value="0.45" />
+            <input id="slider-contour-bulge" type="range" min="0.00" max="1.40" step="0.05" value="0.55" />
           </div>
 
           <div class="param-slider-row compact">
@@ -383,7 +375,7 @@
 
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Rotate / Tilt</span>
+              <span>Rotate Crown</span>
               <strong id="val-crown-rot">0°</strong>
             </div>
             <input id="slider-crown-rot" type="range" min="-45" max="45" step="1" value="0" />
@@ -408,7 +400,7 @@
         </div>
       </div>
 
-      <!-- TAB 4: Manual Extra Mass Addition & CNC Milling Facilitation -->
+      <!-- TAB 4: CAM Extra Mass -->
       <div class="crown-tab-pane" data-pane="cam">
         <button id="btn-toggle-mass-brush" class="mass-brush-main-btn" type="button">
           🖌️ Activate Manual Mass Brush (افزودن توده دستی / Aim)
@@ -497,7 +489,7 @@
     </div>
   </section>
 
-  <!-- Dynamic Numeric Switcher (1, 2, 3... All, +) -->
+  <!-- Dynamic Numeric Switcher -->
   <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
 
   <!-- Bottom Control Bar -->
@@ -510,6 +502,6 @@
   </section>
 
   <!-- Modular Entry Point -->
-  <script type="module" src="./js/scan/main.js?v=41"></script>
+  <script type="module" src="./js/scan/main.js?v=42"></script>
 </body>
 </html>
