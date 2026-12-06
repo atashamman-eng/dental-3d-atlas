@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exocad DentalCAD Theme, Mobile Crosshair Aim, 32-Tooth FDI & 4-Tier Quality
+   Exocad DentalCAD Theme, Top Drawn-Margins Bar, Full Crown CAD & Heatmap
    ========================================================================== */
 
 :root {
@@ -169,19 +169,74 @@ body, html {
   flex-shrink: 0;
 }
 
-/* Floating Instruction Banner for Margin Placement */
+/* Top Bar for Drawn Margin Teeth Chips */
+.drawn-margins-bar {
+  position: fixed;
+  top: 104px;
+  left: 10px;
+  right: 10px;
+  z-index: 23;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.drawn-margins-bar.visible {
+  display: flex;
+}
+
+.margin-tooth-chip {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: rgba(18, 28, 36, 0.94);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(0, 230, 118, 0.55);
+  padding: 5px 7px 5px 11px;
+  border-radius: 11px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e6fff2;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.margin-tooth-chip.active {
+  border-color: #ffaa00;
+  box-shadow: 0 0 12px rgba(255, 170, 0, 0.35);
+}
+
+.chip-del-btn {
+  background: rgba(255, 82, 82, 0.22);
+  border: 1px solid rgba(255, 82, 82, 0.55);
+  color: #ff8a80;
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* Floating Instruction Banner */
 .margin-hint-banner {
   position: fixed;
-  top: 106px;
+  top: 142px;
   left: 12px;
   right: 12px;
   z-index: 24;
   background: rgba(16, 38, 29, 0.94);
   border: 1px solid rgba(0, 230, 118, 0.55);
   color: #e6fff2;
-  padding: 9px 13px;
+  padding: 8px 12px;
   border-radius: 12px;
-  font-size: 12px;
+  font-size: 11.5px;
   line-height: 1.45;
   text-align: center;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
@@ -252,7 +307,7 @@ body, html {
   position: fixed;
   bottom: 104px;
   left: 14px;
-  z-index: 25;
+  z-index: 29;
   background: linear-gradient(135deg, #00e676, #00b25b);
   border: 1px solid #80f8be;
   color: #041f11;
@@ -271,11 +326,7 @@ body, html {
   display: inline-flex;
 }
 
-.aim-confirm-btn:active {
-  transform: scale(0.95);
-}
-
-/* Popover Panels (Color, Quality, 32-Tooth FDI) */
+/* Popover Panels */
 .popover-panel {
   position: fixed;
   bottom: 106px;
@@ -309,7 +360,324 @@ body, html {
   text-align: center;
 }
 
-/* 32-Tooth FDI Arch Selector Grid & Point Count Bar */
+/* ==========================================================================
+   EXOCAD CROWN CAD DETAILS PANEL STYLES (v40)
+   ========================================================================== */
+.crown-cad-panel {
+  position: fixed;
+  bottom: 62px;
+  left: 50%;
+  transform: translateX(-50%) translateY(10px);
+  width: calc(100% - 14px);
+  max-width: 440px;
+  z-index: 27;
+  background: rgba(20, 25, 36, 0.96);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(226, 184, 87, 0.50);
+  border-radius: 17px;
+  padding: 10px 11px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72);
+  display: none;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.crown-cad-panel.visible {
+  display: flex;
+  transform: translateX(-50%) translateY(0);
+}
+
+.crown-cad-panel.minimized .crown-panel-body {
+  display: none;
+}
+
+.crown-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+#crown-panel-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--exo-gold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crown-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.mini-tag-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-col);
+  color: var(--text-main);
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mini-tag-btn.active {
+  background: rgba(0, 230, 118, 0.22);
+  border-color: #00e676;
+  color: #69f0ae;
+}
+
+.mini-tag-btn.gold {
+  background: rgba(226, 184, 87, 0.20);
+  border-color: rgba(226, 184, 87, 0.55);
+  color: var(--exo-gold);
+}
+
+/* Occlusal Contact Heatmap Legend Bar */
+.heatmap-legend-bar {
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  padding: 4px 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.heatmap-legend-bar.visible {
+  display: flex;
+}
+
+.hm-pill {
+  white-space: nowrap;
+}
+
+.crown-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.crown-type-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.restoration-type-btn {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-col);
+  color: var(--text-muted);
+  padding: 6px 6px;
+  border-radius: 9px;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.restoration-type-btn.active {
+  background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
+  border-color: #c28df5;
+  color: #ffffff;
+}
+
+.crown-materials-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+.crown-mat-chip {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-main);
+  padding: 5px 2px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.crown-mat-chip.active {
+  background: rgba(226, 184, 87, 0.24);
+  border-color: var(--exo-gold);
+  color: #fff5d6;
+  box-shadow: 0 0 10px rgba(226, 184, 87, 0.30);
+}
+
+.crown-subtabs-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  background: rgba(0, 0, 0, 0.28);
+  padding: 3px;
+  border-radius: 9px;
+}
+
+.crown-subtab-btn {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  padding: 6px 2px;
+  border-radius: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.crown-subtab-btn.active {
+  background: rgba(142, 68, 173, 0.42);
+  color: #ffffff;
+}
+
+.crown-tab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 2px;
+}
+
+.crown-tab-pane.active {
+  display: flex;
+}
+
+.morph-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.param-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  padding: 5px 8px;
+}
+
+.param-slider-row.compact {
+  padding: 4px 6px;
+}
+
+.param-slider-row.hidden-row {
+  display: none;
+}
+
+.param-label-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  color: #d0d7e2;
+}
+
+.param-label-line strong {
+  color: var(--exo-gold);
+  font-size: 10.5px;
+}
+
+.param-slider-row input[type="range"] {
+  width: 100%;
+  accent-color: #a55eea;
+  height: 16px;
+  cursor: pointer;
+}
+
+.crown-secondary-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-muted);
+  padding: 6px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* CAM Mass & Milling Tab Controls */
+.mass-brush-main-btn {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(0, 230, 118, 0.14);
+  border: 1px solid rgba(0, 230, 118, 0.45);
+  color: #69f0ae;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mass-brush-main-btn.active {
+  background: linear-gradient(135deg, #00e676, #00b25b);
+  border-color: #9cffd0;
+  color: #031e10;
+  box-shadow: 0 0 14px rgba(0, 230, 118, 0.45);
+}
+
+.mass-mode-row {
+  display: grid;
+  grid-template-columns: 1.2fr 1.2fr 0.8fr 0.8fr;
+  gap: 4px;
+}
+
+.mass-sub-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-main);
+  padding: 6px 4px;
+  border-radius: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mass-sub-btn.active {
+  background: rgba(142, 68, 173, 0.35);
+  border-color: #c28df5;
+  color: #ffffff;
+}
+
+.mass-sub-btn.danger {
+  border-color: rgba(255, 82, 82, 0.45);
+  color: #ff8a80;
+}
+
+.cam-toggles-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+}
+
+.cam-toggle-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-muted);
+  padding: 7px 5px;
+  border-radius: 9px;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.cam-toggle-btn.active {
+  background: rgba(226, 184, 87, 0.18);
+  border-color: rgba(226, 184, 87, 0.55);
+  color: var(--exo-gold);
+}
+
+/* 32-Tooth FDI Arch Selector Grid & Mode Switcher */
 .fdi-arch-panel {
   max-width: 420px;
   padding: 12px 10px;
@@ -326,6 +694,30 @@ body, html {
   padding: 0 4px;
 }
 
+.margin-mode-switcher {
+  display: grid;
+  grid-template-columns: 1.15fr 0.85fr;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.mode-switch-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-muted);
+  padding: 8px 6px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mode-switch-btn.active {
+  background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
+  border-color: #c28df5;
+  color: #ffffff;
+}
+
 .pt-count-bar {
   display: flex;
   align-items: center;
@@ -335,6 +727,10 @@ body, html {
   border-radius: 10px;
   padding: 6px 9px;
   margin-bottom: 8px;
+}
+
+.pt-count-bar.hidden-bar {
+  display: none;
 }
 
 .pt-count-label {
@@ -418,7 +814,6 @@ body, html {
   font-weight: 700;
   cursor: pointer;
   padding: 0;
-  transition: all 0.14s ease;
 }
 
 .fdi-tooth-btn.active,
@@ -426,7 +821,6 @@ body, html {
   background: linear-gradient(135deg, #00e676, #00b25b);
   border-color: #69f0ae;
   color: #062112;
-  box-shadow: 0 0 10px rgba(0, 230, 118, 0.45);
 }
 
 /* Compact Floating D-Pad Micro-Editor Panel */
@@ -434,7 +828,7 @@ body, html {
   position: fixed;
   right: 10px;
   bottom: 104px;
-  width: 200px;
+  width: 204px;
   z-index: 25;
   background: rgba(20, 25, 36, 0.94);
   backdrop-filter: blur(12px);
@@ -444,7 +838,7 @@ body, html {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
   display: none;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .dpad-panel.visible {
@@ -477,12 +871,11 @@ body, html {
   cursor: pointer;
 }
 
-.polarity-btn {
-  border-color: rgba(226, 184, 87, 0.45);
-  color: var(--exo-gold);
+.danger-btn {
+  border-color: rgba(255, 82, 82, 0.45);
+  color: #ff8a80;
 }
 
-/* Add Point / Delete Point Action Row */
 .dpad-edit-pts-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -496,16 +889,11 @@ body, html {
   font-weight: 700;
   cursor: pointer;
   border: 1px solid var(--border-col);
-  transition: transform 0.1s ease;
-}
-
-.pt-edit-btn:active {
-  transform: scale(0.94);
 }
 
 .pt-edit-btn.add {
-  background: rgba(0, 230, 118, 0.15);
-  border-color: rgba(0, 230, 118, 0.45);
+  background: rgba(0, 230, 118, 0.18);
+  border-color: rgba(0, 230, 118, 0.55);
   color: #69f0ae;
 }
 
@@ -513,6 +901,26 @@ body, html {
   background: rgba(255, 82, 82, 0.15);
   border-color: rgba(255, 82, 82, 0.45);
   color: #ff8a80;
+}
+
+.close-loop-btn {
+  width: 100%;
+  padding: 7px 6px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, #00d2ff, #0077b6);
+  border: 1px solid #80e8ff;
+  color: #031824;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.close-loop-btn.visible {
+  display: inline-flex;
 }
 
 .dpad-cross {
@@ -536,13 +944,6 @@ body, html {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.08s ease, background 0.12s ease;
-}
-
-.dpad-dir-btn:active {
-  background: rgba(255, 170, 0, 0.28);
-  border-color: #ffaa00;
-  transform: scale(0.93);
 }
 
 .dpad-step-btn {
@@ -559,7 +960,7 @@ body, html {
 
 .dpad-footer {
   display: grid;
-  grid-template-columns: 1fr 1.15fr;
+  grid-template-columns: 0.9fr 1.25fr;
   gap: 5px;
 }
 
@@ -567,9 +968,9 @@ body, html {
   background: rgba(255, 255, 255, 0.07);
   border: 1px solid var(--border-col);
   color: var(--text-main);
-  padding: 7px 6px;
+  padding: 7px 5px;
   border-radius: 9px;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -611,7 +1012,6 @@ body, html {
 .color-opt-btn.active {
   background: rgba(142, 68, 173, 0.25);
   border-color: #c28df5;
-  box-shadow: 0 0 12px var(--exo-purple-glow);
 }
 
 .color-circle {
@@ -652,14 +1052,13 @@ body, html {
 .quality-opt-btn.active {
   background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
   border-color: #c28df5;
-  box-shadow: 0 3px 12px var(--exo-purple-glow);
 }
 
 .quality-opt-btn.active small {
   color: #f0e6ff;
 }
 
-/* Numeric Model Switcher Bar (1, 2, 3... All, +) */
+/* Numeric Model Switcher Bar */
 .model-switcher {
   position: fixed;
   bottom: 58px;
@@ -701,7 +1100,6 @@ body, html {
   background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
   border-color: #c28df5;
   color: #ffffff;
-  box-shadow: 0 3px 14px var(--exo-purple-glow);
 }
 
 .num-btn .swatch-dot {
@@ -778,7 +1176,6 @@ body, html {
   border: none;
   border-radius: 13px;
   cursor: pointer;
-  box-shadow: 0 6px 18px var(--exo-purple-glow);
   margin-bottom: 9px;
 }
 
@@ -871,7 +1268,7 @@ body, html {
   backdrop-filter: blur(10px);
   border: 1px solid var(--border-col);
   color: var(--text-main);
-  padding: 9px 11px;
+  padding: 9px 10px;
   border-radius: 12px;
   font-size: 11.5px;
   font-weight: 600;
@@ -883,8 +1280,14 @@ body, html {
   border-color: rgba(0, 230, 118, 0.45);
 }
 
+.tool-pill.crown-border {
+  border-color: rgba(226, 184, 87, 0.55);
+  color: var(--exo-gold);
+}
+
 .tool-pill.active {
   background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
   border-color: #c28df5;
+  color: #ffffff;
   box-shadow: 0 3px 12px var(--exo-purple-glow);
 }
