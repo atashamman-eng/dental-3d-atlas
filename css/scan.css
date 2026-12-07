@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exocad DentalCAD Theme, Unobstructed Aim UI, Low-Profile Margin Dock & Crown
+   Exocad DentalCAD Theme, Unobstructed Aim UI, Crown & Implant Workflow (v43)
    ========================================================================== */
 
 :root {
@@ -224,7 +224,7 @@ body, html {
   cursor: pointer;
 }
 
-/* Compact Top Instruction Pill (Never covers the middle of screen!) */
+/* Compact Top Instruction Pill */
 .margin-hint-banner {
   position: fixed;
   top: 128px;
@@ -250,7 +250,7 @@ body, html {
   display: inline-block;
 }
 
-/* Mobile Crosshair Aim Overlay (Center 50%/50% is 100% clear) */
+/* Mobile Crosshair Aim Overlay */
 .aim-crosshair-overlay {
   position: fixed;
   inset: 0;
@@ -305,7 +305,6 @@ body, html {
   box-shadow: 0 0 8px #ffaa00;
 }
 
-/* Floating Aim Action Button: Sits cleanly below center reticle without blocking it */
 .aim-confirm-btn {
   position: fixed;
   top: calc(50% + 36px);
@@ -365,9 +364,7 @@ body, html {
   text-align: center;
 }
 
-/* ==========================================================================
-   ULTRA-COMPACT BOTTOM-DOCKED MARGIN D-PAD (Never obstructs center screen!)
-   ========================================================================== */
+/* Ultra-Compact Bottom-Docked Margin D-Pad */
 .dpad-panel {
   position: fixed;
   bottom: 56px;
@@ -542,15 +539,15 @@ body, html {
 }
 
 /* ==========================================================================
-   EXOCAD 6-PHASE CROWN CAD DETAILS PANEL STYLES (v41)
+   EXOCAD CROWN & IMPLANT CAD DETAILS PANEL STYLES (v43)
    ========================================================================== */
 .crown-cad-panel {
   position: fixed;
   bottom: 56px;
   left: 50%;
   transform: translateX(-50%);
-  width: calc(100% - 14px);
-  max-width: 435px;
+  width: calc(100% - 12px);
+  max-width: 445px;
   z-index: 27;
   background: rgba(18, 23, 34, 0.94);
   backdrop-filter: blur(12px);
@@ -644,26 +641,33 @@ body, html {
   gap: 5px;
 }
 
-.crown-type-row {
+.crown-type-row-3 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
 }
 
 .restoration-type-btn {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-col);
   color: var(--text-muted);
-  padding: 5px 6px;
+  padding: 5px 4px;
   border-radius: 8px;
   font-size: 10px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .restoration-type-btn.active {
   background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
   border-color: #c28df5;
+  color: #ffffff;
+}
+
+.restoration-type-btn.implant-btn.active {
+  background: linear-gradient(135deg, #00b4d8, #0077b6);
+  border-color: #90e0ef;
   color: #ffffff;
 }
 
@@ -692,10 +696,10 @@ body, html {
   color: #fff5d6;
 }
 
-.crown-subtabs-4 {
+.crown-subtabs-5 {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 3px;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 2px;
   background: rgba(0, 0, 0, 0.28);
   padding: 3px;
   border-radius: 8px;
@@ -705,16 +709,16 @@ body, html {
   background: transparent;
   border: none;
   color: var(--text-muted);
-  padding: 5px 2px;
+  padding: 5px 1px;
   border-radius: 6px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   cursor: pointer;
   white-space: nowrap;
 }
 
 .crown-subtab-btn.active {
-  background: rgba(142, 68, 173, 0.42);
+  background: rgba(142, 68, 173, 0.45);
   color: #ffffff;
 }
 
@@ -726,6 +730,36 @@ body, html {
 
 .crown-tab-pane.active {
   display: flex;
+}
+
+/* ICP Scanbody Match Bar */
+.icp-match-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  background: rgba(0, 180, 216, 0.12);
+  border: 1px solid rgba(0, 180, 216, 0.38);
+  border-radius: 8px;
+  padding: 4px 7px;
+}
+
+.icp-match-btn {
+  background: linear-gradient(135deg, #00b4d8, #0077b6);
+  border: 1px solid #90e0ef;
+  color: #ffffff;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.icp-badge {
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #69f0ae;
+  white-space: nowrap;
 }
 
 .morph-grid-2 {
