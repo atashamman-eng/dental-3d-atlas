@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exocad DentalCAD Theme, Unobstructed Aim UI, Crown & Implant Workflow (v43)
+   Exocad DentalCAD Theme, QC Gates Bar, Crown, Sculpt & Implant UI (v45)
    ========================================================================== */
 
 :root {
@@ -478,6 +478,12 @@ body, html {
   cursor: pointer;
 }
 
+.pt-nav-btn.active {
+  background: rgba(255, 42, 75, 0.24);
+  border-color: #ff4769;
+  color: #ff99ab;
+}
+
 .danger-btn {
   border-color: rgba(255, 82, 82, 0.45);
   color: #ff8a80;
@@ -539,7 +545,7 @@ body, html {
 }
 
 /* ==========================================================================
-   EXOCAD CROWN & IMPLANT CAD DETAILS PANEL STYLES (v43)
+   EXOCAD CROWN, QC GATES & IMPLANT CAD PANEL STYLES (v45)
    ========================================================================== */
 .crown-cad-panel {
   position: fixed;
@@ -557,14 +563,15 @@ body, html {
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
   display: none;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .crown-cad-panel.visible {
   display: flex;
 }
 
-.crown-cad-panel.minimized .crown-panel-body {
+.crown-cad-panel.minimized .crown-panel-body,
+.crown-cad-panel.minimized .qc-status-bar {
   display: none;
 }
 
@@ -612,6 +619,46 @@ body, html {
   background: rgba(226, 184, 87, 0.20);
   border-color: rgba(226, 184, 87, 0.55);
   color: var(--exo-gold);
+}
+
+/* Live QC Gates Bar */
+.qc-status-bar {
+  display: none;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  border-radius: 8px;
+  padding: 3px 6px;
+  font-size: 9px;
+  font-weight: 800;
+  overflow-x: auto;
+}
+
+.qc-status-bar.visible {
+  display: flex;
+}
+
+.qc-pill {
+  white-space: nowrap;
+  padding: 1px 5px;
+  border-radius: 5px;
+}
+
+.qc-pill.pass {
+  color: #69f0ae;
+  background: rgba(0, 230, 118, 0.12);
+}
+
+.qc-pill.warn {
+  color: #ffd54f;
+  background: rgba(255, 193, 7, 0.14);
+}
+
+.qc-pill.fail {
+  color: #ff8a80;
+  background: rgba(255, 82, 82, 0.18);
 }
 
 .heatmap-legend-bar {
@@ -824,21 +871,22 @@ body, html {
   color: #031e10;
 }
 
-.mass-mode-row {
+.mass-mode-row-5 {
   display: grid;
-  grid-template-columns: 1.2fr 1.2fr 0.8fr 0.8fr;
-  gap: 4px;
+  grid-template-columns: 1fr 1fr 1.2fr 1fr 0.65fr;
+  gap: 3px;
 }
 
 .mass-sub-btn {
   background: rgba(255, 255, 255, 0.06);
   border: 1px solid var(--border-col);
   color: var(--text-main);
-  padding: 5px 4px;
+  padding: 5px 3px;
   border-radius: 7px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .mass-sub-btn.active {
