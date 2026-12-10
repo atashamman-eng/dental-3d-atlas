@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Exocad 3D Dental Scan, Crown & Implant CAD</title>
+  <title>Exocad 3D Dental Scan, Crown, Bridge, Inlay & Implant CAD</title>
 
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v45) -->
-  <link rel="stylesheet" href="./css/scan.css?v=45" />
+  <!-- Exocad CAD Modular Stylesheet (v46) -->
+  <link rel="stylesheet" href="./css/scan.css?v=46" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v45) -->
+  <!-- Three.js & Local Scan Modules Import Map (v46) -->
   <script type="importmap">
     {
       "imports": {
@@ -23,7 +23,8 @@
         "./js/scan/parsers.js": "./js/scan/parsers.js?v=37",
         "./js/scan/kernel.js": "./js/scan/kernel.js?v=44",
         "./js/scan/margin.js": "./js/scan/margin.js?v=44",
-        "./js/scan/crown.js": "./js/scan/crown.js?v=45"
+        "./js/scan/bridge_inlay.js": "./js/scan/bridge_inlay.js?v=46",
+        "./js/scan/crown.js": "./js/scan/crown.js?v=46"
       }
     }
   </script>
@@ -197,15 +198,15 @@
     </div>
   </aside>
 
-  <!-- EXOCAD CROWN, SCULPTING & IMPLANT CAD PANEL (v45) -->
-  <section id="crown-panel" class="crown-cad-panel" aria-label="Exocad Crown & Implant CAD Details">
+  <!-- EXOCAD CROWN, BRIDGE, INLAY/ONLAY & IMPLANT CAD PANEL (v46) -->
+  <section id="crown-panel" class="crown-cad-panel" aria-label="Dental CAD Restoration Panel">
     <div class="crown-panel-header">
       <span id="crown-panel-title">👑 #48 • 💎 Zirconia</span>
       <div class="crown-header-actions">
-        <button id="btn-crown-visibility" class="mini-tag-btn active" type="button" title="Show/Hide 3D Crown">👁️</button>
-        <button id="btn-crown-ghost" class="mini-tag-btn" type="button" title="Translucent Intaglio Fit Check">👻 Fit</button>
+        <button id="btn-crown-visibility" class="mini-tag-btn active" type="button" title="Show/Hide 3D Mesh">👁️</button>
+        <button id="btn-crown-ghost" class="mini-tag-btn" type="button" title="Translucent Fit Check">👻 Fit</button>
         <button id="btn-crown-heatmap" class="mini-tag-btn" type="button" title="Occlusal Contact Heatmap">🔥 Map</button>
-        <button id="btn-crown-cut-occ" class="mini-tag-btn" type="button" title="Boolean Cut Antagonist Intersections">✂️ Cut</button>
+        <button id="btn-crown-cut-occ" class="mini-tag-btn" type="button" title="Boolean Cut Antagonist">✂️ Cut</button>
         <button id="btn-crown-lib-glb" class="mini-tag-btn active" type="button" title="Library Tooth Morph">🦷 Lib</button>
         <button id="btn-export-crown-stl" class="mini-tag-btn gold" type="button" title="Download Watertight Binary STL">💾 STL</button>
         <button id="btn-collapse-crown" class="mini-close-btn" type="button">▾</button>
@@ -213,7 +214,7 @@
       </div>
     </div>
 
-    <!-- Live QC Gates Bar (Watertight, Manifold, Margin Fit, Min Thickness) -->
+    <!-- Live QC Gates Bar -->
     <div id="qc-status-bar" class="qc-status-bar"></div>
 
     <div id="heatmap-legend-bar" class="heatmap-legend-bar">
@@ -224,16 +225,12 @@
     </div>
 
     <div class="crown-panel-body">
-      <div class="crown-type-row-3">
-        <button id="btn-restoration-single" class="restoration-type-btn active" type="button">
-          🦷 Single (تکی)
-        </button>
-        <button id="btn-restoration-multi" class="restoration-type-btn" type="button">
-          🌉 Bridge (چندتایی)
-        </button>
-        <button id="btn-restoration-implant" class="restoration-type-btn implant-btn" type="button">
-          🔩 Implant (پیچ‌شونده)
-        </button>
+      <!-- 4-Way Restoration Type Switcher -->
+      <div class="crown-type-row-4">
+        <button id="btn-restoration-single" class="restoration-type-btn active" type="button">🦷 Single</button>
+        <button id="btn-restoration-multi" class="restoration-type-btn" type="button">🌉 Bridge</button>
+        <button id="btn-restoration-inlay" class="restoration-type-btn inlay-btn" type="button">🧩 Inlay</button>
+        <button id="btn-restoration-implant" class="restoration-type-btn implant-btn" type="button">🔩 Implant</button>
       </div>
 
       <div class="crown-materials-strip">
@@ -248,7 +245,7 @@
         <button class="crown-subtab-btn active" data-tab="bottom" type="button">1. Intaglio</button>
         <button class="crown-subtab-btn" data-tab="collar" type="button">2. Thick</button>
         <button class="crown-subtab-btn" data-tab="morph" type="button">3. RBF</button>
-        <button class="crown-subtab-btn" data-tab="implant" type="button">4. Implant</button>
+        <button id="tab-btn-special" class="crown-subtab-btn" data-tab="special" type="button">4. Implant</button>
         <button class="crown-subtab-btn" data-tab="cam" type="button">5. Sculpt</button>
       </div>
 
@@ -403,83 +400,152 @@
           </div>
         </div>
 
-        <div id="row-connector-dia" class="param-slider-row compact hidden-row">
-          <div class="param-label-line">
-            <span>Bridge Connector Ø (قطر اتصال چندتایی)</span>
-            <strong id="val-connector-dia">3.20 mm</strong>
-          </div>
-          <input id="slider-connector-dia" type="range" min="1.80" max="5.00" step="0.10" value="3.20" />
+        <div class="cam-toggles-row">
+          <button id="btn-toggle-rbf-morph" class="cam-toggle-btn active" type="button">🧬 RBF Morph: ON</button>
+          <button id="btn-toggle-auto-heal" class="cam-toggle-btn active" type="button">✨ Auto-Heal: ON</button>
         </div>
 
         <div class="cam-toggles-row">
-          <button id="btn-toggle-rbf-morph" class="cam-toggle-btn active" type="button">
-            🧬 RBF Morph: ON
-          </button>
-          <button id="btn-toggle-auto-heal" class="cam-toggle-btn active" type="button">
-            ✨ Auto-Heal: ON
-          </button>
-        </div>
-
-        <div class="cam-toggles-row">
-          <button id="btn-set-insertion-axis" class="cam-toggle-btn active" type="button">
-            📐 Optimal Axis (Fibonacci)
-          </button>
-          <button id="btn-reset-morph" class="cam-toggle-btn" type="button">
-            🔄 Reset All Parameters
-          </button>
+          <button id="btn-set-insertion-axis" class="cam-toggle-btn active" type="button">📐 Optimal Axis (Fibonacci)</button>
+          <button id="btn-reset-morph" class="cam-toggle-btn" type="button">🔄 Reset All Parameters</button>
         </div>
       </div>
 
-      <!-- TAB 4: Implant Workflow (Real Kabsch/ICP, S-Shape & Screw Channel) -->
-      <div class="crown-tab-pane" data-pane="implant">
-        <div class="icp-match-bar">
-          <button id="btn-icp-scanbody-match" class="icp-match-btn" type="button">
-            🎯 Run ICP Match (تطبیق اسکن‌بادی)
-          </button>
-          <span id="icp-status-badge" class="icp-badge">🟢 Ready (Kabsch SVD)</span>
+      <!-- TAB 4: Dynamic Mode Controls (Bridge | Inlay/Onlay | Implant) -->
+      <div class="crown-tab-pane" data-pane="special">
+        <!-- 4A. BRIDGE SUB-PANE -->
+        <div id="special-sub-bridge" class="special-subpane hidden-subpane">
+          <div class="pontic-style-strip">
+            <button class="pontic-style-btn" data-pontic="hygienic" type="button">Hygienic (+2mm)</button>
+            <button class="pontic-style-btn active" data-pontic="modified_ridge_lap" type="button">Ridge-Lap (50µm)</button>
+            <button class="pontic-style-btn" data-pontic="ovate" type="button">Ovate (-1mm)</button>
+          </div>
+
+          <div class="morph-grid-2">
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Conn Width (عرض اتصال)</span>
+                <strong id="val-conn-width">3.40 mm</strong>
+              </div>
+              <input id="slider-conn-width" type="range" min="1.80" max="5.50" step="0.10" value="3.40" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Conn Height (ارتفاع اتصال)</span>
+                <strong id="val-conn-height">3.60 mm</strong>
+              </div>
+              <input id="slider-conn-height" type="range" min="1.80" max="5.50" step="0.10" value="3.60" />
+            </div>
+          </div>
+
+          <div class="icp-match-bar">
+            <span id="bridge-conn-area-badge" class="icp-badge">🟢 Area: 9.6 mm² (Min 9 mm²)</span>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <span style="font-size:9.5px;color:#d0d7e2;">Cutback:</span>
+              <strong id="val-cutback-depth" style="font-size:10px;color:#e2b857;">1.00 mm</strong>
+            </div>
+          </div>
+          <input id="slider-cutback-depth" type="range" min="0.40" max="1.60" step="0.10" value="1.00" style="width:100%;accent-color:#a55eea;height:14px;" />
+
+          <div class="cam-toggles-row">
+            <button id="btn-toggle-bridge-pontic" class="cam-toggle-btn active" type="button">🦷 Pontic: ON</button>
+            <button id="btn-toggle-framework-cutback" class="cam-toggle-btn" type="button">✂️ Cutback: OFF</button>
+          </div>
         </div>
 
-        <div class="morph-grid-2">
-          <div class="param-slider-row compact">
-            <div class="param-label-line">
-              <span>Screw Head Radius (شعاع پیچ)</span>
-              <strong id="val-screw-radius">1.05 mm</strong>
+        <!-- 4B. INLAY / ONLAY SUB-PANE -->
+        <div id="special-sub-inlay" class="special-subpane hidden-subpane">
+          <div class="morph-grid-2">
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Cavity Depth (عمق حفره)</span>
+                <strong id="val-cavity-depth">2.00 mm</strong>
+              </div>
+              <input id="slider-cavity-depth" type="range" min="1.00" max="4.00" step="0.10" value="2.00" />
             </div>
-            <input id="slider-screw-radius" type="range" min="0.70" max="1.60" step="0.05" value="1.05" />
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>G1 Patch Smooth (نرمی درز)</span>
+                <strong id="val-inlay-g1">0.70</strong>
+              </div>
+              <input id="slider-inlay-g1" type="range" min="0.10" max="1.00" step="0.05" value="0.70" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Class II Box (باکس مجاور)</span>
+                <strong id="val-prox-box">0.00 mm</strong>
+              </div>
+              <input id="slider-prox-box" type="range" min="0.00" max="1.80" step="0.10" value="0.00" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Cusp Cap (ضخامت کاسپ)</span>
+                <strong id="val-cusp-thick">1.20 mm</strong>
+              </div>
+              <input id="slider-cusp-thick" type="range" min="0.50" max="2.40" step="0.10" value="1.20" />
+            </div>
           </div>
 
-          <div class="param-slider-row compact">
-            <div class="param-label-line">
-              <span>Milling Tol (+0.15 mm)</span>
-              <strong id="val-screw-tol">0.15 mm</strong>
-            </div>
-            <input id="slider-screw-tol" type="range" min="0.05" max="0.35" step="0.01" value="0.15" />
-          </div>
-
-          <div class="param-slider-row compact">
-            <div class="param-label-line">
-              <span>S-Shape Concavity (مقعر لثه)</span>
-              <strong id="val-emergence-concavity">0.45 mm</strong>
-            </div>
-            <input id="slider-emergence-concavity" type="range" min="-0.40" max="1.10" step="0.05" value="0.45" />
-          </div>
-
-          <div class="param-slider-row compact">
-            <div class="param-label-line">
-              <span>Ti-Base Depth (عمق پلتفرم)</span>
-              <strong id="val-tibase-depth">1.60 mm</strong>
-            </div>
-            <input id="slider-tibase-depth" type="range" min="0.60" max="3.20" step="0.10" value="1.60" />
-          </div>
+          <button id="btn-toggle-cusp-coverage" class="mass-brush-main-btn" type="button">
+            🧩 Inlay Only (Tap to Enable Onlay Cusp Cap)
+          </button>
         </div>
 
-        <div class="cam-toggles-row">
-          <button id="btn-toggle-screw-channel" class="cam-toggle-btn active" type="button">
-            🕳️ Screw Channel (V_crown − V_screw): ON
-          </button>
-          <button id="btn-implant-type-switch" class="cam-toggle-btn" type="button">
-            🔩 Type: Screw-Retained Crown
-          </button>
+        <!-- 4C. IMPLANT SUB-PANE -->
+        <div id="special-sub-implant" class="special-subpane">
+          <div class="icp-match-bar">
+            <button id="btn-icp-scanbody-match" class="icp-match-btn" type="button">
+              🎯 Run ICP Match (تطبیق اسکن‌بادی)
+            </button>
+            <span id="icp-status-badge" class="icp-badge">🟢 Ready (Kabsch SVD)</span>
+          </div>
+
+          <div class="morph-grid-2">
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Screw Head Radius (شعاع پیچ)</span>
+                <strong id="val-screw-radius">1.05 mm</strong>
+              </div>
+              <input id="slider-screw-radius" type="range" min="0.70" max="1.60" step="0.05" value="1.05" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Milling Tol (+0.15 mm)</span>
+                <strong id="val-screw-tol">0.15 mm</strong>
+              </div>
+              <input id="slider-screw-tol" type="range" min="0.05" max="0.35" step="0.01" value="0.15" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>S-Shape Concavity (مقعر لثه)</span>
+                <strong id="val-emergence-concavity">0.45 mm</strong>
+              </div>
+              <input id="slider-emergence-concavity" type="range" min="-0.40" max="1.10" step="0.05" value="0.45" />
+            </div>
+
+            <div class="param-slider-row compact">
+              <div class="param-label-line">
+                <span>Ti-Base Depth (عمق پلتفرم)</span>
+                <strong id="val-tibase-depth">1.60 mm</strong>
+              </div>
+              <input id="slider-tibase-depth" type="range" min="0.60" max="3.20" step="0.10" value="1.60" />
+            </div>
+          </div>
+
+          <div class="cam-toggles-row">
+            <button id="btn-toggle-screw-channel" class="cam-toggle-btn active" type="button">
+              🕳️ Screw Channel (V_crown − V_screw): ON
+            </button>
+            <button id="btn-implant-type-switch" class="cam-toggle-btn" type="button">
+              🔩 Type: Screw-Retained Crown
+            </button>
+          </div>
         </div>
       </div>
 
