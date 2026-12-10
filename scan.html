@@ -8,10 +8,10 @@
   <!-- Telegram Mini-App SDK -->
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <!-- Exocad CAD Modular Stylesheet (v43) -->
+  <!-- Exocad CAD Modular Stylesheet -->
   <link rel="stylesheet" href="./css/scan.css?v=43" />
 
-  <!-- Three.js & Local Scan Modules Import Map (v43) -->
+  <!-- Three.js & Local Scan Modules Import Map (v44) -->
   <script type="importmap">
     {
       "imports": {
@@ -21,7 +21,8 @@
         "./js/scan/viewer.js": "./js/scan/viewer.js?v=37",
         "./js/scan/materials.js": "./js/scan/materials.js?v=37",
         "./js/scan/parsers.js": "./js/scan/parsers.js?v=37",
-        "./js/scan/margin.js": "./js/scan/margin.js?v=41",
+        "./js/scan/kernel.js": "./js/scan/kernel.js?v=44",
+        "./js/scan/margin.js": "./js/scan/margin.js?v=44",
         "./js/scan/crown.js": "./js/scan/crown.js?v=43"
       }
     }
@@ -116,10 +117,10 @@
 
     <div class="margin-mode-switcher">
       <button id="btn-mode-manual" class="mode-switch-btn active" type="button">
-        ✏️ Manual (Point-by-Point)
+        ✏️ Manual (κ₂ Snap)
       </button>
       <button id="btn-mode-auto" class="mode-switch-btn" type="button">
-        🤖 Auto Margin
+        🤖 Auto κ₂ Ridge
       </button>
     </div>
 
@@ -171,6 +172,10 @@
           <button id="btn-del-pt" class="pt-edit-btn del" type="button">🗑️ -Pt</button>
         </div>
         <div class="dpad-row-2">
+          <button id="btn-auto-axis" class="pt-nav-btn" type="button" title="Optimal Fibonacci Insertion Axis">📐 Axis</button>
+          <button id="btn-toggle-undercut" class="pt-nav-btn" type="button" title="Undercut & Blockout Wax Preview">🔴 Cut</button>
+        </div>
+        <div class="dpad-row-2">
           <button id="btn-repick-margin" class="pt-nav-btn" type="button">🔄 Reset</button>
           <button id="btn-delete-whole-margin" class="pt-nav-btn danger-btn" type="button">🗑️ Del</button>
         </div>
@@ -192,9 +197,7 @@
     </div>
   </aside>
 
-  <!-- ========================================================================
-       EXOCAD CROWN & IMPLANT CAD PRODUCTION PANEL (v43)
-       ======================================================================== -->
+  <!-- EXOCAD CROWN & IMPLANT CAD PRODUCTION PANEL -->
   <section id="crown-panel" class="crown-cad-panel" aria-label="Exocad Crown & Implant CAD Details">
     <div class="crown-panel-header">
       <span id="crown-panel-title">👑 #48 • 💎 Zirconia</span>
@@ -203,7 +206,7 @@
         <button id="btn-crown-ghost" class="mini-tag-btn" type="button" title="Translucent Intaglio Fit Check">👻 Fit</button>
         <button id="btn-crown-heatmap" class="mini-tag-btn" type="button" title="Occlusal Contact Heatmap">🔥 Map</button>
         <button id="btn-crown-cut-occ" class="mini-tag-btn" type="button" title="Boolean Cut Antagonist Intersections">✂️ Cut</button>
-        <button id="btn-crown-lib-glb" class="mini-tag-btn active" type="button" title="Laplacian Library Tooth Morph">🦷 Lib</button>
+        <button id="btn-crown-lib-glb" class="mini-tag-btn active" type="button" title="Library Tooth Morph">🦷 Lib</button>
         <button id="btn-export-crown-stl" class="mini-tag-btn gold" type="button" title="Download Watertight Binary STL">💾 STL</button>
         <button id="btn-collapse-crown" class="mini-close-btn" type="button">▾</button>
         <button id="btn-close-crown" class="mini-close-btn" type="button">✕</button>
@@ -218,7 +221,6 @@
     </div>
 
     <div class="crown-panel-body">
-      <!-- Row 1: 3-Way Restoration Type Switcher (Single / Multi-Unit Bridge / Implant Screw-Retained) -->
       <div class="crown-type-row-3">
         <button id="btn-restoration-single" class="restoration-type-btn active" type="button">
           🦷 Single (تکی)
@@ -231,7 +233,6 @@
         </button>
       </div>
 
-      <!-- Row 2: Clinical Material Selector -->
       <div class="crown-materials-strip">
         <button class="crown-mat-chip active" data-mat="zirconia" type="button">💎 Zirconia</button>
         <button class="crown-mat-chip" data-mat="emax" type="button">✨ E.max</button>
@@ -240,7 +241,6 @@
         <button class="crown-mat-chip" data-mat="composite" type="button">🦷 Composite</button>
       </div>
 
-      <!-- 5-Way Sub-Tab Navigation -->
       <div class="crown-subtabs-5">
         <button class="crown-subtab-btn active" data-tab="bottom" type="button">1. Cement</button>
         <button class="crown-subtab-btn" data-tab="collar" type="button">2. Thickness</button>
@@ -249,7 +249,7 @@
         <button class="crown-subtab-btn" data-tab="cam" type="button">5. CAM Mass</button>
       </div>
 
-      <!-- TAB 1: Exocad Offset Surface & 3-Part Cement Space (Cement Gap, Extra Occlusal Gap, Margin Ramp) -->
+      <!-- TAB 1: Cement Space -->
       <div class="crown-tab-pane active" data-pane="bottom">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
@@ -302,7 +302,7 @@
         </div>
       </div>
 
-      <!-- TAB 2: Dual Minimum Thickness (0.6mm Wall / 1.0mm Occlusal), Enforce Toggle & Darboux Collar -->
+      <!-- TAB 2: Dual Minimum Thickness & Collar -->
       <div class="crown-tab-pane" data-pane="collar">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
@@ -348,7 +348,7 @@
         </div>
       </div>
 
-      <!-- TAB 3: Laplacian Morphing to Equator, Affine Placement & Boolean Cut Offset -->
+      <!-- TAB 3: Morphing & Placement -->
       <div class="crown-tab-pane" data-pane="morph">
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
@@ -418,7 +418,7 @@
         </div>
       </div>
 
-      <!-- TAB 4: Exocad Implant Workflow (Scanbody ICP Match, S-Shape Emergence Profile & Screw Channel) -->
+      <!-- TAB 4: Implant Workflow -->
       <div class="crown-tab-pane" data-pane="implant">
         <div class="icp-match-bar">
           <button id="btn-icp-scanbody-match" class="icp-match-btn" type="button">
@@ -430,7 +430,7 @@
         <div class="morph-grid-2">
           <div class="param-slider-row compact">
             <div class="param-label-line">
-              <span>Screw Head Radius ($r_{\text{screw}}$)</span>
+              <span>Screw Head Radius (شعاع پیچ)</span>
               <strong id="val-screw-radius">1.05 mm</strong>
             </div>
             <input id="slider-screw-radius" type="range" min="0.70" max="1.60" step="0.05" value="1.05" />
@@ -463,7 +463,7 @@
 
         <div class="cam-toggles-row">
           <button id="btn-toggle-screw-channel" class="cam-toggle-btn active" type="button">
-            🕳️ Screw Channel ($V_{\text{crown}} - V_{\text{screw}}$): ON
+            🕳️ Screw Channel (V_crown - V_screw): ON
           </button>
           <button id="btn-implant-type-switch" class="cam-toggle-btn" type="button">
             🔩 Type: Screw-Retained Crown
@@ -471,7 +471,7 @@
         </div>
       </div>
 
-      <!-- TAB 5: Manual Extra Mass Addition & CNC Milling Facilitation -->
+      <!-- TAB 5: Manual Extra Mass & CNC Milling -->
       <div class="crown-tab-pane" data-pane="cam">
         <button id="btn-toggle-mass-brush" class="mass-brush-main-btn" type="button">
           🖌️ Activate Manual Mass Brush (افزودن توده دستی / Aim)
