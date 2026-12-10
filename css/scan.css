@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Exocad DentalCAD Theme, QC Gates Bar, Crown, Sculpt & Implant UI (v45)
+   Exocad DentalCAD Theme, QC Gates Bar, Crown, Bridge, Inlay & Implant (v46)
    ========================================================================== */
 
 :root {
@@ -545,7 +545,7 @@ body, html {
 }
 
 /* ==========================================================================
-   EXOCAD CROWN, QC GATES & IMPLANT CAD PANEL STYLES (v45)
+   EXOCAD CROWN, BRIDGE, INLAY/ONLAY, QC GATES & IMPLANT CAD PANEL (v46)
    ========================================================================== */
 .crown-cad-panel {
   position: fixed;
@@ -694,6 +694,12 @@ body, html {
   gap: 4px;
 }
 
+.crown-type-row-4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
 .restoration-type-btn {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border-col);
@@ -709,6 +715,12 @@ body, html {
 .restoration-type-btn.active {
   background: linear-gradient(135deg, var(--exo-purple-light), var(--exo-purple));
   border-color: #c28df5;
+  color: #ffffff;
+}
+
+.restoration-type-btn.inlay-btn.active {
+  background: linear-gradient(135deg, #00b894, #00896f);
+  border-color: #7ef2d4;
   color: #ffffff;
 }
 
@@ -777,6 +789,41 @@ body, html {
 
 .crown-tab-pane.active {
   display: flex;
+}
+
+/* Phase 3: Bridge Pontic Strip & Special Sub-Panes */
+.special-subpane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.special-subpane.hidden-subpane {
+  display: none;
+}
+
+.pontic-style-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.pontic-style-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-col);
+  color: var(--text-muted);
+  padding: 5px 3px;
+  border-radius: 7px;
+  font-size: 9px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pontic-style-btn.active {
+  background: rgba(165, 94, 234, 0.34);
+  border-color: #c28df5;
+  color: #ffffff;
 }
 
 /* ICP Scanbody Match Bar */
