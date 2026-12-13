@@ -1,0 +1,2502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>3D Dental CAD Designer</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+  <style>
+    :root {
+      --bg-main: #0b0f17;
+      --bg-panel: rgba(16, 22, 34, 0.94);
+      --bg-card: rgba(25, 34, 52, 0.92);
+      --bg-hover: rgba(42, 57, 86, 0.95);
+      --border: rgba(148, 163, 184, 0.18);
+      --border-active: rgba(56, 189, 248, 0.72);
+      --text-primary: #f1f5f9;
+      --text-secondary: #94a3b8;
+      --accent: #38bdf8;
+      --accent-strong: #0284c7;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --crown: #f59e0b;
+      --coping: #06b6d4;
+      --pontic: #a855f7;
+      --veneer: #ec4899;
+      --inlay: #10b981;
+      --implant: #3b82f6;
+      --radius: 12px;
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      overflow: hidden; background: var(--bg-main); color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-size: 13px;
+    }
+
+    #viewport-wrap {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      touch-action: none; background: radial-gradient(circle at 50% 38%, #182338 0%, #0b0f17 78%);
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+
+    /* Top Header Bar */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px;
+      background: linear-gradient(180deg, rgba(11,15,23,0.95) 0%, rgba(11,15,23,0.72) 100%);
+      border-bottom: 1px solid var(--border);
+      backdrop-filter: blur(10px);
+    }
+    .brand {
+      display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px;
+      letter-spacing: 0.2px; white-space: nowrap;
+    }
+    .brand-badge {
+      padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
+      background: rgba(56, 189, 248, 0.16); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+    .top-actions { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .icon-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+      background: var(--bg-card); color: var(--text-primary);
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+    .icon-btn:hover, .icon-btn.active {
+      border-color: var(--border-active); background: rgba(56, 189, 248, 0.18); color: #fff;
+    }
+    .icon-btn.primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(125,211,252,0.45);
+    }
+    .icon-btn.success {
+      background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.45);
+    }
+    .icon-btn.danger {
+      background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
+    }
+
+    /* Active Unit & Camera Floating Strip */
+    .hud-strip {
+      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 25;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      pointer-events: none;
+    }
+    .hud-group {
+      display: flex; align-items: center; gap: 5px; flex-wrap: wrap; pointer-events: auto;
+    }
+    .unit-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
+      color: var(--text-primary); cursor: pointer; backdrop-filter: blur(8px);
+    }
+    .unit-chip.active {
+      border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.45);
+      background: rgba(14, 116, 144, 0.35);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+
+    .cam-pills {
+      display: flex; gap: 4px; background: rgba(15, 23, 42, 0.82);
+      padding: 3px; border-radius: 9px; border: 1px solid var(--border);
+      backdrop-filter: blur(8px);
+    }
+    .cam-pill {
+      padding: 4px 7px; border-radius: 6px; border: none; background: transparent;
+      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .cam-pill:hover, .cam-pill.active { background: rgba(56,189,248,0.2); color: #fff; }
+
+    /* Toast Notification */
+    #toast {
+      position: fixed; top: 96px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      z-index: 60; padding: 8px 14px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #fff; font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
+      transition: all 0.22s ease; max-width: 90vw; text-align: center;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Bottom Dock CAD Workflow */
+    .dock {
+      position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
+      background: var(--bg-panel); border-top: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      padding-bottom: var(--safe-bottom);
+      transition: transform 0.24s ease;
+    }
+    .dock-header {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 6px 10px 4px; border-bottom: 1px solid rgba(148,163,184,0.12);
+    }
+    .step-tabs {
+      display: flex; gap: 4px; overflow-x: auto; flex: 1;
+    }
+    .step-tab {
+      padding: 6px 10px; border-radius: 8px; border: 1px solid transparent;
+      background: transparent; color: var(--text-secondary);
+      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .step-tab.active {
+      background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.4); color: #fff;
+    }
+    .collapse-btn {
+      margin-left: 6px; padding: 5px 9px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary);
+      font-size: 12px; cursor: pointer;
+    }
+    .dock-body {
+      max-height: 37vh; overflow-y: auto; padding: 10px 12px 12px;
+    }
+    .dock.collapsed .dock-body { display: none; }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    /* Controls Layout */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+    .section-title {
+      font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px;
+      color: var(--text-secondary); margin: 10px 0 6px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .section-title:first-child { margin-top: 0; }
+
+    .card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 9px 10px; margin-bottom: 8px;
+    }
+    .btn {
+      width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border);
+      background: rgba(30, 41, 59, 0.9); color: var(--text-primary);
+      font-size: 12px; font-weight: 600; cursor: pointer;
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      transition: all 0.14s ease;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn.active {
+      background: rgba(56, 189, 248, 0.22); border-color: var(--accent); color: #fff;
+    }
+    .btn.primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(125,211,252,0.5); color: #fff;
+    }
+    .btn.success {
+      background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.5); color: #fff;
+    }
+    .btn.warning {
+      background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.55); color: #fde68a;
+    }
+    .btn.danger {
+      background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fecaca;
+    }
+    .btn.sm { padding: 6px 8px; font-size: 11px; }
+
+    .slider-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 7px;
+    }
+    .slider-row:last-child { margin-bottom: 0; }
+    .slider-label { font-size: 11px; color: var(--text-secondary); min-width: 98px; }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .slider-val {
+      font-size: 11px; font-weight: 700; color: var(--accent);
+      min-width: 46px; text-align: right; font-variant-numeric: tabular-nums;
+    }
+
+    select, input[type="text"], input[type="number"] {
+      width: 100%; padding: 7px 9px; border-radius: 8px;
+      border: 1px solid var(--border); background: #0f172a; color: #fff;
+      font-size: 12px; outline: none;
+    }
+    select:focus, input:focus { border-color: var(--accent); }
+
+    /* Modal for DentalDB 32-Tooth Order Setup */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 50;
+      background: rgba(4, 8, 16, 0.82); backdrop-filter: blur(8px);
+      display: flex; align-items: center; justify-content: center; padding: 10px;
+    }
+    .modal-backdrop.hidden { display: none; }
+    .modal {
+      width: 100%; max-width: 720px; max-height: 92vh; overflow-y: auto;
+      background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 16px; padding: 14px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .modal-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .modal-title { font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+
+    /* Odontogram 32-Tooth Chart */
+    .restoration-palette {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px;
+      margin-bottom: 10px;
+    }
+    .pal-btn {
+      padding: 7px 6px; border-radius: 9px; border: 1px solid var(--border);
+      background: #162033; color: var(--text-primary);
+      font-size: 11px; font-weight: 700; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+    }
+    .pal-btn.active { border-color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,0.35); background: #223250; }
+
+    .arch-box {
+      background: #090e18; border: 1px solid var(--border); border-radius: 12px;
+      padding: 8px; margin-bottom: 8px;
+    }
+    .arch-label {
+      display: flex; justify-content: space-between; font-size: 10px; font-weight: 700;
+      color: var(--text-secondary); margin-bottom: 5px; padding: 0 2px;
+    }
+    .teeth-row {
+      display: grid; grid-template-columns: repeat(8, 1fr) 6px repeat(8, 1fr); gap: 3px;
+      align-items: center;
+    }
+    .midline { width: 2px; height: 28px; background: rgba(56,189,248,0.4); margin: 0 auto; border-radius: 2px; }
+    .tooth-cell {
+      aspect-ratio: 0.78; min-height: 36px; border-radius: 7px;
+      border: 1px solid rgba(148,163,184,0.22); background: #141d2e;
+      color: #cbd5e1; font-size: 11px; font-weight: 700; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      position: relative; padding: 1px; transition: transform 0.1s ease;
+    }
+    .tooth-cell:active { transform: scale(0.94); }
+    .tooth-cell .tag { font-size: 8px; font-weight: 800; opacity: 0.92; margin-top: 1px; letter-spacing: 0.2px; }
+    .tooth-cell[data-type="crown"]   { background: rgba(245, 158, 11, 0.24); border-color: var(--crown); color: #fef3c7; }
+    .tooth-cell[data-type="coping"]  { background: rgba(6, 182, 212, 0.24);  border-color: var(--coping); color: #cffafe; }
+    .tooth-cell[data-type="pontic"]  { background: rgba(168, 85, 247, 0.28); border-color: var(--pontic); color: #f3e8ff; }
+    .tooth-cell[data-type="veneer"]  { background: rgba(236, 72, 153, 0.25); border-color: var(--veneer); color: #fce7f3; }
+    .tooth-cell[data-type="inlay"]   { background: rgba(16, 185, 129, 0.25); border-color: var(--inlay); color: #d1fae5; }
+    .tooth-cell[data-type="implant"] { background: rgba(59, 130, 246, 0.28); border-color: var(--implant); color: #dbeafe; }
+
+    .bridge-summary {
+      background: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.35);
+      border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px;
+    }
+    .bridge-item {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 4px 0; border-bottom: 1px solid rgba(168,85,247,0.16);
+    }
+    .bridge-item:last-child { border-bottom: none; }
+
+    /* Heatmap Legend */
+    .heatmap-legend {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      margin-top: 6px; font-size: 10px; color: var(--text-secondary);
+    }
+    .legend-bar {
+      flex: 1; height: 8px; border-radius: 99px;
+      background: linear-gradient(90deg, #ef4444 0%, #f59e0b 30%, #22c55e 65%, #3b82f6 100%);
+    }
+
+    .status-line {
+      font-size: 11px; color: var(--text-secondary);
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 5px 8px; border-radius: 8px; background: rgba(15,23,42,0.7);
+      border: 1px solid rgba(148,163,184,0.14); margin-bottom: 8px;
+    }
+    .status-line b { color: #fff; }
+
+    /* Desktop Side Dock Optimization */
+    @media (min-width: 960px) {
+      .dock {
+        top: 48px; bottom: 0; left: auto; right: 0; width: 370px;
+        border-top: none; border-left: 1px solid var(--border);
+      }
+      .dock-body { max-height: calc(100vh - 98px); }
+      .hud-strip { right: 382px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- 3D Viewport -->
+  <div id="viewport-wrap"></div>
+
+  <!-- Top Bar -->
+  <div class="topbar">
+    <div class="brand">
+      <span>👑 Dental CAD</span>
+      <span class="brand-badge" id="lib-badge">DannyDesigner 5</span>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn primary" id="btn-open-db">🦷 Order (FDI)</button>
+      <button class="icon-btn" id="btn-demo-quick">⚡ Demo</button>
+      <button class="icon-btn success" id="btn-export-quick">💾 STL</button>
+    </div>
+  </div>
+
+  <!-- Floating HUD: Selected Units & Camera Views -->
+  <div class="hud-strip">
+    <div class="hud-group" id="unit-chips-container"></div>
+    <div class="cam-pills">
+      <button class="cam-pill" data-view="occlusal">Top</button>
+      <button class="cam-pill" data-view="buccal">Front</button>
+      <button class="cam-pill" data-view="lingual">Back</button>
+      <button class="cam-pill" data-view="mesial">Side</button>
+      <button class="cam-pill" data-view="reset">Reset</button>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast"></div>
+
+  <!-- Hidden File Inputs -->
+  <input type="file" id="input-prep-file" accept=".stl,.ply,.obj,.glb,.gltf,.zip" hidden />
+  <input type="file" id="input-antag-file" accept=".stl,.ply,.obj,.glb,.gltf,.zip" hidden />
+
+  <!-- Bottom / Side CAD Workflow Dock -->
+  <div class="dock" id="cad-dock">
+    <div class="dock-header">
+      <div class="step-tabs">
+        <button class="step-tab active" data-tab="tab-scan">1. Scans</button>
+        <button class="step-tab" data-tab="tab-margin">2. Margin</button>
+        <button class="step-tab" data-tab="tab-design">3. Design</button>
+        <button class="step-tab" data-tab="tab-sculpt">4. Sculpt</button>
+        <button class="step-tab" data-tab="tab-qc">5. QC &amp; Export</button>
+      </div>
+      <button class="collapse-btn" id="btn-collapse-dock" title="Toggle Panel">▾</button>
+    </div>
+
+    <div class="dock-body">
+      <!-- TAB 1: SCANS & LAYERS -->
+      <div class="tab-pane active" id="tab-scan">
+        <div class="status-line">
+          <span>Active Unit: <b id="status-active-unit">#16 Crown</b></span>
+          <span id="status-scan-info">No scan loaded</span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn primary" id="btn-load-prep">📂 Load Prep Scan</button>
+          <button class="btn" id="btn-load-antag">🦷 Load Antagonist</button>
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn warning" id="btn-load-demo">⚡ Generate Demo Prep</button>
+          <button class="btn" id="btn-open-db-2">📋 Edit FDI / Bridge</button>
+        </div>
+
+        <div class="card">
+          <div class="section-title">
+            <span>Layer Visibility &amp; Opacity</span>
+            <button class="cam-pill" id="btn-wireframe-toggle">Wireframe</button>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Prep Jaw</span>
+            <input type="range" id="op-prep" min="0" max="100" value="100" />
+            <span class="slider-val" id="op-prep-val">100%</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Antagonist</span>
+            <input type="range" id="op-antag" min="0" max="100" value="55" />
+            <span class="slider-val" id="op-antag-val">55%</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Restoration</span>
+            <input type="range" id="op-crown" min="10" max="100" value="100" />
+            <span class="slider-val" id="op-crown-val">100%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 2: MARGIN LINE & INSERTION AXIS -->
+      <div class="tab-pane" id="tab-margin">
+        <div class="status-line">
+          <span>Unit: <b id="margin-unit-label">#16</b></span>
+          <span>Points: <b id="margin-pts-count">0</b></span>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn primary" id="btn-toggle-margin-draw">✏️ Draw Margin: OFF</button>
+          <button class="btn success" id="btn-auto-demo-margin">✨ Auto-Trace Ring</button>
+        </div>
+        <div class="grid-3" style="margin-bottom:8px;">
+          <button class="btn sm" id="btn-margin-undo">↩ Undo Pt</button>
+          <button class="btn sm danger" id="btn-margin-clear">🗑 Clear</button>
+          <button class="btn sm" id="btn-axis-from-view">🎯 Axis=View</button>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>Clinical Margin &amp; Intaglio Parameters</span></div>
+          <div class="slider-row">
+            <span class="slider-label">Cement Gap</span>
+            <input type="range" id="param-cement-gap" min="0.02" max="0.15" step="0.01" value="0.05" />
+            <span class="slider-val" id="val-cement-gap">0.05 mm</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Margin Seal Band</span>
+            <input type="range" id="param-adapt-height" min="0.8" max="4.0" step="0.1" value="2.0" />
+            <span class="slider-val" id="val-adapt-height">2.0 mm</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Min Wall Thick.</span>
+            <input type="range" id="param-min-thick" min="0.3" max="1.5" step="0.05" value="0.60" />
+            <span class="slider-val" id="val-min-thick">0.60 mm</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 3: LIBRARY PLACEMENT, ADAPTATION & BRIDGE CONNECTORS -->
+      <div class="tab-pane" id="tab-design">
+        <div class="card">
+          <div class="section-title">
+            <span>Tooth Anatomy Library</span>
+            <span id="lib-tooth-status" style="color:var(--accent);">Ready</span>
+          </div>
+          <div class="grid-2" style="margin-bottom:8px;">
+            <select id="select-library"></select>
+            <button class="btn primary" id="btn-place-tooth">🦷 Place / Reload</button>
+          </div>
+          <div class="grid-4" style="margin-bottom:6px;">
+            <button class="btn sm active" data-gizmo="translate">Move</button>
+            <button class="btn sm" data-gizmo="rotate">Rotate</button>
+            <button class="btn sm" data-gizmo="scale">Scale</button>
+            <button class="btn sm" data-gizmo="off">Gizmo Off</button>
+          </div>
+          <div class="grid-3">
+            <button class="btn sm" id="btn-rot-x90">↻ X 90°</button>
+            <button class="btn sm" id="btn-rot-z180">⇅ Flip 180°</button>
+            <button class="btn sm" id="btn-mirror-tooth">⇄ Mirror</button>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn success" id="btn-adapt-margin">🧲 Adapt to Margin</button>
+          <button class="btn primary" id="btn-build-connectors">🌉 Build Connectors</button>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>Fine Scale &amp; Bridge Connector</span></div>
+          <div class="slider-row">
+            <span class="slider-label">Mesio-Distal</span>
+            <input type="range" id="scale-md" min="0.60" max="1.60" step="0.02" value="1.00" />
+            <span class="slider-val" id="val-scale-md">1.00×</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Bucco-Lingual</span>
+            <input type="range" id="scale-bl" min="0.60" max="1.60" step="0.02" value="1.00" />
+            <span class="slider-val" id="val-scale-bl">1.00×</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Occlusal Height</span>
+            <input type="range" id="scale-oc" min="0.60" max="1.60" step="0.02" value="1.00" />
+            <span class="slider-val" id="val-scale-oc">1.00×</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Connector Area</span>
+            <input type="range" id="conn-area" min="6" max="20" step="0.5" value="12.0" />
+            <span class="slider-val" id="val-conn-area">12.0 mm²</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB 4: FREE-FORM SCULPTING -->
+      <div class="tab-pane" id="tab-sculpt">
+        <div class="card">
+          <div class="section-title">
+            <span>Free-Form Wax / Ceramic Knife</span>
+            <span id="sculpt-mode-badge" style="color:var(--warning);">OFF</span>
+          </div>
+          <div class="grid-4" style="margin-bottom:8px;">
+            <button class="btn sm active" data-brush="off">Off</button>
+            <button class="btn sm" data-brush="add">＋ Add</button>
+            <button class="btn sm" data-brush="remove">－ Remove</button>
+            <button class="btn sm" data-brush="smooth">〰 Smooth</button>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Brush Radius</span>
+            <input type="range" id="brush-radius" min="0.6" max="5.0" step="0.1" value="2.0" />
+            <span class="slider-val" id="val-brush-radius">2.0 mm</span>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Brush Strength</span>
+            <input type="range" id="brush-strength" min="0.05" max="0.60" step="0.05" value="0.20" />
+            <span class="slider-val" id="val-brush-strength">0.20</span>
+          </div>
+        </div>
+        <div class="grid-2">
+          <button class="btn" id="btn-sculpt-undo">↩ Undo Sculpt</button>
+          <button class="btn danger" id="btn-sculpt-reset">⟲ Reset Shape</button>
+        </div>
+      </div>
+
+      <!-- TAB 5: QC ANALYSIS & EXPORT -->
+      <div class="tab-pane" id="tab-qc">
+        <div class="card">
+          <div class="section-title"><span>Antagonist Occlusal Contact Map</span></div>
+          <div class="grid-2" style="margin-bottom:6px;">
+            <button class="btn warning" id="btn-toggle-heatmap">🌡 Contact Heatmap</button>
+            <button class="btn" id="btn-auto-cut-occl">✂️ Auto-Cut Intersect</button>
+          </div>
+          <div class="heatmap-legend">
+            <span>&lt;0mm</span>
+            <div class="legend-bar"></div>
+            <span>&gt;0.6mm</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>2D / 3D Cross-Section Inspector</span></div>
+          <div class="grid-4" style="margin-bottom:8px;">
+            <button class="btn sm active" data-clip="off">Off</button>
+            <button class="btn sm" data-clip="x">Slice X</button>
+            <button class="btn sm" data-clip="y">Slice Y</button>
+            <button class="btn sm" data-clip="z">Slice Z</button>
+          </div>
+          <div class="slider-row">
+            <span class="slider-label">Slice Position</span>
+            <input type="range" id="clip-pos" min="-25" max="25" step="0.2" value="0" />
+            <span class="slider-val" id="val-clip-pos">0.0 mm</span>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:6px;">
+          <button class="btn success" id="btn-export-stl-all">💾 Export Full STL</button>
+          <button class="btn primary" id="btn-export-stl-unit">📄 Export Unit STL</button>
+        </div>
+        <div class="grid-2">
+          <button class="btn" id="btn-export-glb">📦 Export GLB</button>
+          <button class="btn" id="btn-export-json">🧾 Case JSON</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- DentalDB Modal: 32-Tooth FDI Chart, Material, Bridge & Library -->
+  <div class="modal-backdrop" id="dentaldb-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <div class="modal-title">🦷 DentalDB — Case &amp; 32-Tooth FDI Order</div>
+        <button class="icon-btn" id="btn-close-db">✕</button>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div>
+          <div class="section-title" style="margin-top:0;">Case / Patient Name</div>
+          <input type="text" id="db-case-name" value="Case_001_Crown" placeholder="Patient / Lab ID" />
+        </div>
+        <div>
+          <div class="section-title" style="margin-top:0;">Material Preset</div>
+          <select id="db-material">
+            <option value="zirconia">Zirconia Multilayer (0.6mm / 50µm)</option>
+            <option value="emax">Lithium Disilicate E.max (0.8mm / 60µm)</option>
+            <option value="pmma">PMMA Provisional (0.8mm / 50µm)</option>
+            <option value="crco">Cr-Co Metal Alloy (0.4mm / 40µm)</option>
+            <option value="titanium">Titanium / Implant (0.5mm / 40µm)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="section-title">
+        <span>1. Select Restoration Brush (Tap teeth below)</span>
+        <button class="cam-pill" id="btn-clear-all-teeth" style="color:#fca5a5;">Clear All</button>
+      </div>
+      <div class="restoration-palette" id="restoration-palette">
+        <button class="pal-btn active" data-rtype="crown"><span class="dot" style="background:var(--crown)"></span>Crown</button>
+        <button class="pal-btn" data-rtype="pontic"><span class="dot" style="background:var(--pontic)"></span>Pontic</button>
+        <button class="pal-btn" data-rtype="coping"><span class="dot" style="background:var(--coping)"></span>Coping</button>
+        <button class="pal-btn" data-rtype="veneer"><span class="dot" style="background:var(--veneer)"></span>Veneer</button>
+        <button class="pal-btn" data-rtype="inlay"><span class="dot" style="background:var(--inlay)"></span>Inlay</button>
+        <button class="pal-btn" data-rtype="implant"><span class="dot" style="background:var(--implant)"></span>Implant</button>
+        <button class="pal-btn" data-rtype="none">✕ Erase</button>
+      </div>
+
+      <!-- Upper Arch -->
+      <div class="arch-box">
+        <div class="arch-label">
+          <span>Q1 — UPPER RIGHT (18 → 11)</span>
+          <span>Q2 — UPPER LEFT (21 → 28)</span>
+        </div>
+        <div class="teeth-row" id="upper-arch-row"></div>
+      </div>
+
+      <!-- Lower Arch -->
+      <div class="arch-box">
+        <div class="arch-label">
+          <span>Q4 — LOWER RIGHT (48 → 41)</span>
+          <span>Q3 — LOWER LEFT (31 → 38)</span>
+        </div>
+        <div class="teeth-row" id="lower-arch-row"></div>
+      </div>
+
+      <!-- Auto Bridge Span Summary -->
+      <div class="bridge-summary" id="bridge-summary-box">
+        <div style="font-weight:700; margin-bottom:4px; color:#d8b4fe;">🌉 Bridge &amp; Multi-Unit Detection</div>
+        <div id="bridge-summary-content" style="color:var(--text-secondary);">Select 2+ adjacent teeth (e.g. 14 Crown + 15 Pontic + 16 Crown) to form a bridge.</div>
+      </div>
+
+      <div class="grid-2" style="margin-bottom:10px;">
+        <div>
+          <div class="section-title" style="margin-top:0;">Tooth Library Set</div>
+          <select id="db-library"></select>
+        </div>
+        <div>
+          <div class="section-title" style="margin-top:0;">Quick Presets</div>
+          <div class="grid-2">
+            <button class="btn sm" id="preset-single-crown">Single #16</button>
+            <button class="btn sm" id="preset-3unit-bridge">Bridge 14-16</button>
+          </div>
+        </div>
+      </div>
+
+      <button class="btn primary" id="btn-start-cad" style="padding:11px; font-size:13px;">
+        🚀 Confirm Order &amp; Enter 3D CAD Workspace
+      </button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { TransformControls } from 'three/addons/controls/TransformControls.js';
+    import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+    import { PLYLoader } from 'three/addons/loaders/PLYLoader.js';
+    import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { STLExporter } from 'three/addons/exporters/STLExporter.js';
+    import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+
+    // =========================================================================
+    // Telegram WebApp Init
+    // =========================================================================
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#0b0f17');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0f17');
+    }
+
+    // =========================================================================
+    // Constants & Clinical Presets
+    // =========================================================================
+    const UPPER_ORDER = [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28];
+    const LOWER_ORDER = [48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
+
+    const RESTORATION_META = {
+      crown:   { label: 'Crown',   short: 'CRN', color: '#f59e0b' },
+      coping:  { label: 'Coping',  short: 'COP', color: '#06b6d4' },
+      pontic:  { label: 'Pontic',  short: 'PNT', color: '#a855f7' },
+      veneer:  { label: 'Veneer',  short: 'VNR', color: '#ec4899' },
+      inlay:   { label: 'Inlay',   short: 'INL', color: '#10b981' },
+      implant: { label: 'Implant', short: 'IMP', color: '#3b82f6' },
+      none:    { label: 'None',    short: '',    color: '#64748b' }
+    };
+
+    const MATERIAL_PRESETS = {
+      zirconia: { name: 'Zirconia Multilayer', color: 0xf3efe4, roughness: 0.26, metalness: 0.04, cementGap: 0.05, minThick: 0.60 },
+      emax:     { name: 'Lithium Disilicate E.max', color: 0xf7f2e8, roughness: 0.20, metalness: 0.02, cementGap: 0.06, minThick: 0.80 },
+      pmma:     { name: 'PMMA Provisional', color: 0xeee5cf, roughness: 0.36, metalness: 0.00, cementGap: 0.05, minThick: 0.80 },
+      crco:     { name: 'Cr-Co Metal Alloy', color: 0xbac4d1, roughness: 0.24, metalness: 0.86, cementGap: 0.04, minThick: 0.40 },
+      titanium: { name: 'Titanium / Implant', color: 0x9aa6b8, roughness: 0.28, metalness: 0.82, cementGap: 0.04, minThick: 0.50 }
+    };
+
+    const FALLBACK_MANIFEST = {
+      version: '1.0',
+      libraries: [
+        {
+          id: 'dannydesigner_5',
+          name: 'DannyDesigner 5 (Natural)',
+          path: './libraries/teeth/dannydesigner_5',
+          teeth: [11,12,13,14,15,16,17,18,21,22,23,24,25,26,27,28,31,32,33,34,35,36,37,41,42,43,44,45,46,47],
+          pontics: []
+        }
+      ]
+    };
+
+    // Approximate anatomical widths (mm) per FDI digit (1=central .. 8=3rd molar)
+    const FDI_TARGET_MM = { 1: 8.6, 2: 6.8, 3: 7.8, 4: 7.2, 5: 7.0, 6: 10.6, 7: 9.8, 8: 8.8 };
+
+    // =========================================================================
+    // Application State
+    // =========================================================================
+    const state = {
+      manifest: FALLBACK_MANIFEST,
+      selectedLibId: 'dannydesigner_5',
+      selectedMaterial: 'zirconia',
+      caseName: 'Case_001_Crown',
+      paletteBrush: 'crown',
+      orderTeeth: { 16: 'crown' },
+      bridgeLinks: new Set(),
+      activeFdi: 16,
+      units: new Map(),
+      connectorsGroup: new THREE.Group(),
+      prepMesh: null,
+      antagMesh: null,
+      scanCenterOffset: new THREE.Vector3(),
+      drawMarginMode: false,
+      gizmoMode: 'translate',
+      sculptBrush: 'off',
+      brushRadius: 2.0,
+      brushStrength: 0.20,
+      cementGap: 0.05,
+      adaptHeight: 2.0,
+      minThick: 0.60,
+      connectorArea: 12.0,
+      wireframe: false,
+      clipAxis: 'off',
+      clipPlane: new THREE.Plane(new THREE.Vector3(-1, 0, 0), 0),
+      isSculpting: false,
+      sculptSnapshotTaken: false
+    };
+
+    // =========================================================================
+    // Three.js Scene Setup
+    // =========================================================================
+    const wrap = document.getElementById('viewport-wrap');
+    const scene = new THREE.Scene();
+
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 2000);
+    camera.position.set(0, 32, 42);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.08;
+    renderer.localClippingEnabled = true;
+    wrap.appendChild(renderer.domElement);
+
+    // Clinical Studio Lighting
+    const hemiLight = new THREE.HemisphereLight(0xf8fbff, 0x263248, 1.05);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
+    keyLight.position.set(35, 65, 45);
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(0xcce7ff, 0.75);
+    fillLight.position.set(-45, 25, -35);
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(0xffe9d2, 0.55);
+    rimLight.position.set(0, -35, 30);
+    scene.add(rimLight);
+
+    // Subtle Grid Floor
+    const gridHelper = new THREE.GridHelper(120, 24, 0x334155, 0x1e293b);
+    gridHelper.position.y = -18;
+    gridHelper.material.opacity = 0.35;
+    gridHelper.material.transparent = true;
+    scene.add(gridHelper);
+
+    const scansRoot = new THREE.Group();
+    const restorationsRoot = new THREE.Group();
+    const overlaysRoot = new THREE.Group();
+    scene.add(scansRoot, restorationsRoot, overlaysRoot, state.connectorsGroup);
+
+    // OrbitControls & TransformControls
+    const orbit = new OrbitControls(camera, renderer.domElement);
+    orbit.enableDamping = true;
+    orbit.dampingFactor = 0.08;
+    orbit.minDistance = 4;
+    orbit.maxDistance = 350;
+
+    const transformControls = new TransformControls(camera, renderer.domElement);
+    transformControls.setSize(0.75);
+    transformControls.addEventListener('dragging-changed', (e) => {
+      orbit.enabled = !e.value;
+    });
+    transformControls.addEventListener('objectChange', () => {
+      if (state.bridgeLinks.size > 0 && state.connectorsGroup.children.length > 0) {
+        rebuildConnectors(true);
+      }
+    });
+    scene.add(transformControls);
+
+    // Brush visual cursor
+    const brushRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.88, 1.0, 32),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthTest: false })
+    );
+    brushRing.visible = false;
+    scene.add(brushRing);
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+
+    // Loaders & Exporters
+    const stlLoader = new STLLoader();
+    const plyLoader = new PLYLoader();
+    const objLoader = new OBJLoader();
+    const gltfLoader = new GLTFLoader();
+    const stlExporter = new STLExporter();
+    const gltfExporter = new GLTFExporter();
+
+    // =========================================================================
+    // Toast Helper
+    // =========================================================================
+    let toastTimer = null;
+    function showToast(msg, duration = 2600) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), duration);
+    }
+
+    // =========================================================================
+    // Manifest & Tooth Library Management
+    // =========================================================================
+    async function loadManifest() {
+      try {
+        const res = await fetch(`./libraries/teeth/manifest.json?v=${Date.now()}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.libraries) && data.libraries.length > 0) {
+            state.manifest = data;
+            state.selectedLibId = data.libraries[0].id;
+          }
+        }
+      } catch (err) {
+        console.warn('Using fallback manifest:', err);
+      }
+      populateLibrarySelectors();
+    }
+
+    function populateLibrarySelectors() {
+      const libs = state.manifest.libraries || FALLBACK_MANIFEST.libraries;
+      const selects = [document.getElementById('select-library'), document.getElementById('db-library')];
+      selects.forEach(sel => {
+        sel.innerHTML = '';
+        libs.forEach(lib => {
+          const opt = document.createElement('option');
+          opt.value = lib.id;
+          opt.textContent = `${lib.name} (${(lib.teeth || []).length} teeth)`;
+          sel.appendChild(opt);
+        });
+        sel.value = state.selectedLibId;
+      });
+      const activeLib = getActiveLibrary();
+      document.getElementById('lib-badge').textContent = activeLib.name.split('(')[0].trim();
+    }
+
+    function getActiveLibrary() {
+      return (state.manifest.libraries || FALLBACK_MANIFEST.libraries).find(l => l.id === state.selectedLibId)
+        || FALLBACK_MANIFEST.libraries[0];
+    }
+
+    // =========================================================================
+    // DentalDB 32-Tooth Odontogram & Bridge Logic
+    // =========================================================================
+    function buildOdontogram() {
+      const renderRow = (containerId, fdiList) => {
+        const row = document.getElementById(containerId);
+        row.innerHTML = '';
+        fdiList.forEach((fdi, idx) => {
+          if (idx === 8) {
+            const mid = document.createElement('div');
+            mid.className = 'midline';
+            row.appendChild(mid);
+          }
+          const cell = document.createElement('button');
+          cell.type = 'button';
+          cell.className = 'tooth-cell';
+          cell.dataset.fdi = String(fdi);
+          updateToothCellDOM(cell, fdi);
+          cell.addEventListener('click', () => {
+            if (state.paletteBrush === 'none') {
+              delete state.orderTeeth[fdi];
+            } else if (state.orderTeeth[fdi] === state.paletteBrush) {
+              delete state.orderTeeth[fdi];
+            } else {
+              state.orderTeeth[fdi] = state.paletteBrush;
+            }
+            updateToothCellDOM(cell, fdi);
+            autoDetectBridges();
+            renderBridgeSummary();
+          });
+          row.appendChild(cell);
+        });
+      };
+      renderRow('upper-arch-row', UPPER_ORDER);
+      renderRow('lower-arch-row', LOWER_ORDER);
+      autoDetectBridges();
+      renderBridgeSummary();
+    }
+
+    function updateToothCellDOM(cell, fdi) {
+      const rtype = state.orderTeeth[fdi];
+      if (rtype && RESTORATION_META[rtype]) {
+        cell.dataset.type = rtype;
+        cell.innerHTML = `<span>${fdi}</span><span class="tag">${RESTORATION_META[rtype].short}</span>`;
+      } else {
+        delete cell.dataset.type;
+        cell.innerHTML = `<span>${fdi}</span><span class="tag" style="opacity:0.25;">•</span>`;
+      }
+    }
+
+    function getOrderedBridgePairs() {
+      const pairs = [];
+      for (const arch of [UPPER_ORDER, LOWER_ORDER]) {
+        for (let i = 0; i < arch.length - 1; i++) {
+          const a = arch[i], b = arch[i + 1];
+          if (state.orderTeeth[a] && state.orderTeeth[b]) {
+            pairs.push([a, b]);
+          }
+        }
+      }
+      return pairs;
+    }
+
+    function autoDetectBridges() {
+      const validPairs = getOrderedBridgePairs();
+      const validKeys = new Set(validPairs.map(([a, b]) => `${a}-${b}`));
+      for (const k of Array.from(state.bridgeLinks)) {
+        if (!validKeys.has(k)) state.bridgeLinks.delete(k);
+      }
+      for (const [a, b] of validPairs) {
+        const key = `${a}-${b}`;
+        if (state.orderTeeth[a] === 'pontic' || state.orderTeeth[b] === 'pontic') {
+          state.bridgeLinks.add(key);
+        }
+      }
+    }
+
+    function renderBridgeSummary() {
+      const box = document.getElementById('bridge-summary-content');
+      const pairs = getOrderedBridgePairs();
+      const selectedCount = Object.keys(state.orderTeeth).length;
+      if (selectedCount === 0) {
+        box.innerHTML = 'No teeth selected yet. Tap any tooth in the chart above.';
+        return;
+      }
+      if (pairs.length === 0) {
+        box.innerHTML = `Selected <b>${selectedCount}</b> single unit(s): ${Object.keys(state.orderTeeth).join(', ')}.`;
+        return;
+      }
+      box.innerHTML = '';
+      pairs.forEach(([a, b]) => {
+        const key = `${a}-${b}`;
+        const linked = state.bridgeLinks.has(key);
+        const item = document.createElement('div');
+        item.className = 'bridge-item';
+        item.innerHTML = `
+          <span><b>#${a}</b> (${RESTORATION_META[state.orderTeeth[a]].short}) ↔ <b>#${b}</b> (${RESTORATION_META[state.orderTeeth[b]].short})</span>
+          <button type="button" class="btn sm ${linked ? 'primary' : ''}" style="width:auto;padding:4px 10px;">
+            ${linked ? '🔗 Connector ON' : '⛓ Split Units'}
+          </button>
+        `;
+        item.querySelector('button').addEventListener('click', () => {
+          if (state.bridgeLinks.has(key)) state.bridgeLinks.delete(key);
+          else state.bridgeLinks.add(key);
+          renderBridgeSummary();
+        });
+        box.appendChild(item);
+      });
+    }
+
+    function syncUnitsWithOrder() {
+      const fdis = Object.keys(state.orderTeeth).map(Number);
+      if (fdis.length === 0) {
+        state.orderTeeth[16] = 'crown';
+        fdis.push(16);
+      }
+
+      for (const [fdi, unit] of state.units.entries()) {
+        if (!state.orderTeeth[fdi]) {
+          if (transformControls.object === unit.mesh) transformControls.detach();
+          if (unit.mesh) restorationsRoot.remove(unit.mesh);
+          if (unit.marginGroup) overlaysRoot.remove(unit.marginGroup);
+          if (unit.axisArrow) overlaysRoot.remove(unit.axisArrow);
+          state.units.delete(fdi);
+        }
+      }
+
+      fdis.forEach(fdi => {
+        if (!state.units.has(fdi)) {
+          const marginGroup = new THREE.Group();
+          overlaysRoot.add(marginGroup);
+          state.units.set(fdi, {
+            fdi,
+            type: state.orderTeeth[fdi],
+            marginPts: [],
+            marginGroup,
+            axisArrow: null,
+            insertionAxis: new THREE.Vector3(0, fdi >= 31 ? 1 : -1, 0),
+            mesh: null,
+            basePositions: null,
+            undoStack: [],
+            adapted: false,
+            heatmapOn: false
+          });
+        } else {
+          state.units.get(fdi).type = state.orderTeeth[fdi];
+        }
+      });
+
+      if (!state.units.has(state.activeFdi)) {
+        state.activeFdi = fdis[0];
+      }
+      renderUnitChips();
+      selectActiveUnit(state.activeFdi);
+    }
+
+    function renderUnitChips() {
+      const container = document.getElementById('unit-chips-container');
+      container.innerHTML = '';
+      for (const [fdi, unit] of state.units.entries()) {
+        const meta = RESTORATION_META[unit.type] || RESTORATION_META.crown;
+        const chip = document.createElement('button');
+        chip.className = `unit-chip ${fdi === state.activeFdi ? 'active' : ''}`;
+        chip.innerHTML = `<span class="dot" style="background:${meta.color}"></span>#${fdi} ${meta.short}`;
+        chip.addEventListener('click', () => selectActiveUnit(fdi));
+        container.appendChild(chip);
+      }
+    }
+
+    function selectActiveUnit(fdi) {
+      if (!state.units.has(fdi)) return;
+      state.activeFdi = fdi;
+      const unit = state.units.get(fdi);
+      const meta = RESTORATION_META[unit.type] || RESTORATION_META.crown;
+      document.getElementById('status-active-unit').textContent = `#${fdi} ${meta.label}`;
+      document.getElementById('margin-unit-label').textContent = `#${fdi} (${meta.label})`;
+      document.getElementById('margin-pts-count').textContent = String(unit.marginPts.length);
+
+      renderUnitChips();
+      attachGizmoToActiveUnit();
+
+      if (unit.mesh) {
+        document.getElementById('scale-md').value = Math.abs(unit.mesh.scale.x).toFixed(2);
+        document.getElementById('val-scale-md').textContent = `${Math.abs(unit.mesh.scale.x).toFixed(2)}×`;
+        document.getElementById('scale-oc').value = Math.abs(unit.mesh.scale.y).toFixed(2);
+        document.getElementById('val-scale-oc').textContent = `${Math.abs(unit.mesh.scale.y).toFixed(2)}×`;
+        document.getElementById('scale-bl').value = Math.abs(unit.mesh.scale.z).toFixed(2);
+        document.getElementById('val-scale-bl').textContent = `${Math.abs(unit.mesh.scale.z).toFixed(2)}×`;
+      }
+    }
+
+    function getActiveUnit() {
+      return state.units.get(state.activeFdi);
+    }
+
+    // =========================================================================
+    // Materials & Clipping Plane Helpers
+    // =========================================================================
+    function getActiveClipPlanes() {
+      return state.clipAxis === 'off' ? [] : [state.clipPlane];
+    }
+
+    function createRestorationMaterial(useVertexColors = false) {
+      const preset = MATERIAL_PRESETS[state.selectedMaterial] || MATERIAL_PRESETS.zirconia;
+      const opacity = parseFloat(document.getElementById('op-crown').value) / 100;
+      return new THREE.MeshStandardMaterial({
+        color: useVertexColors ? 0xffffff : preset.color,
+        vertexColors: useVertexColors,
+        roughness: preset.roughness,
+        metalness: useVertexColors ? 0.05 : preset.metalness,
+        side: THREE.DoubleSide,
+        wireframe: state.wireframe,
+        transparent: opacity < 0.99,
+        opacity,
+        clippingPlanes: getActiveClipPlanes()
+      });
+    }
+
+    function updateAllClippingPlanes() {
+      const planes = getActiveClipPlanes();
+      const apply = (obj) => {
+        if (!obj) return;
+        obj.traverse(c => {
+          if (c.isMesh && c.material) {
+            c.material.clippingPlanes = planes;
+            c.material.needsUpdate = true;
+          }
+        });
+      };
+      apply(state.prepMesh);
+      apply(state.antagMesh);
+      apply(restorationsRoot);
+      apply(state.connectorsGroup);
+    }
+
+    function refreshRestorationMaterials() {
+      for (const unit of state.units.values()) {
+        if (unit.mesh) {
+          unit.mesh.material = createRestorationMaterial(unit.heatmapOn);
+        }
+      }
+      state.connectorsGroup.traverse(c => {
+        if (c.isMesh) c.material = createRestorationMaterial(false);
+      });
+    }
+
+    // =========================================================================
+    // Scan Loading (STL, PLY, OBJ, GLB, ZIP) & Demo Prep Generator
+    // =========================================================================
+    function parseGeometryFromBuffer(ext, arrayBuffer, textData) {
+      if (ext === 'stl') {
+        const g = stlLoader.parse(arrayBuffer);
+        g.computeVertexNormals();
+        return g;
+      }
+      if (ext === 'ply') {
+        const g = plyLoader.parse(arrayBuffer);
+        g.computeVertexNormals();
+        return g;
+      }
+      if (ext === 'obj') {
+        const group = objLoader.parse(textData);
+        let firstGeo = null;
+        group.traverse(c => { if (c.isMesh && !firstGeo) firstGeo = c.geometry; });
+        if (!firstGeo) throw new Error('No mesh found inside OBJ');
+        firstGeo.computeVertexNormals();
+        return firstGeo;
+      }
+      throw new Error(`Unsupported extension .${ext}`);
+    }
+
+    async function load3DFileToBufferGeo(file) {
+      const name = file.name.toLowerCase();
+      const ext = name.split('.').pop();
+
+      if (ext === 'zip') {
+        const zip = await JSZip.loadAsync(file);
+        const candidates = [];
+        zip.forEach((relPath, entry) => {
+          if (!entry.dir && /\.(stl|ply|obj|glb)$/i.test(relPath)) candidates.push(entry);
+        });
+        if (candidates.length === 0) throw new Error('No 3D scan (.stl/.ply/.obj/.glb) found in ZIP');
+        candidates.sort((a, b) => (b._data?.uncompressedSize || 0) - (a._data?.uncompressedSize || 0));
+        const chosen = candidates[0];
+        const subExt = chosen.name.toLowerCase().split('.').pop();
+        if (subExt === 'glb') {
+          const buf = await chosen.async('arraybuffer');
+          return { geometry: await parseGlbGeometry(buf), label: chosen.name };
+        }
+        const buf = await chosen.async('arraybuffer');
+        const txt = subExt === 'obj' ? await chosen.async('text') : null;
+        return { geometry: parseGeometryFromBuffer(subExt, buf, txt), label: chosen.name };
+      }
+
+      if (ext === 'glb' || ext === 'gltf') {
+        const buf = await file.arrayBuffer();
+        return { geometry: await parseGlbGeometry(buf), label: file.name };
+      }
+
+      const buf = await file.arrayBuffer();
+      const txt = ext === 'obj' ? await file.text() : null;
+      return { geometry: parseGeometryFromBuffer(ext, buf, txt), label: file.name };
+    }
+
+    function parseGlbGeometry(arrayBuffer) {
+      return new Promise((resolve, reject) => {
+        gltfLoader.parse(arrayBuffer, '', (gltf) => {
+          let found = null;
+          gltf.scene.updateMatrixWorld(true);
+          gltf.scene.traverse(c => {
+            if (c.isMesh && !found) {
+              const g = c.geometry.clone();
+              g.applyMatrix4(c.matrixWorld);
+              g.computeVertexNormals();
+              found = g;
+            }
+          });
+          if (!found) reject(new Error('No mesh geometry inside GLB'));
+          else resolve(found);
+        }, reject);
+      });
+    }
+
+    function mountScanMesh(geometry, isAntagonist, label) {
+      geometry.computeBoundingBox();
+      const bb = geometry.boundingBox;
+      const center = bb.getCenter(new THREE.Vector3());
+
+      if (!isAntagonist) {
+        state.scanCenterOffset.copy(center);
+        geometry.translate(-center.x, -center.y, -center.z);
+        if (state.prepMesh) scansRoot.remove(state.prepMesh);
+
+        const hasColors = !!geometry.attributes.color;
+        const mat = new THREE.MeshStandardMaterial({
+          color: hasColors ? 0xffffff : 0xdccbb8,
+          vertexColors: hasColors,
+          roughness: 0.52,
+          metalness: 0.04,
+          side: THREE.DoubleSide,
+          wireframe: state.wireframe,
+          clippingPlanes: getActiveClipPlanes()
+        });
+        state.prepMesh = new THREE.Mesh(geometry, mat);
+        state.prepMesh.name = 'PrepScan';
+        scansRoot.add(state.prepMesh);
+
+        document.getElementById('status-scan-info').textContent = label.slice(0, 22);
+        frameObject(state.prepMesh);
+        showToast(`✅ Prep scan loaded: ${label}`);
+      } else {
+        const off = state.prepMesh ? state.scanCenterOffset : center;
+        geometry.translate(-off.x, -off.y, -off.z);
+        if (state.antagMesh) scansRoot.remove(state.antagMesh);
+
+        const op = parseFloat(document.getElementById('op-antag').value) / 100;
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0x94b8d8,
+          roughness: 0.45,
+          metalness: 0.05,
+          transparent: op < 0.99,
+          opacity: op,
+          side: THREE.DoubleSide,
+          wireframe: state.wireframe,
+          clippingPlanes: getActiveClipPlanes()
+        });
+        state.antagMesh = new THREE.Mesh(geometry, mat);
+        state.antagMesh.name = 'AntagonistScan';
+        scansRoot.add(state.antagMesh);
+        showToast(`✅ Antagonist loaded: ${label}`);
+      }
+    }
+
+    // Realistic Clinical Demo Prep Generator (Gingiva + Prepared Die + Adjacent Teeth + Antagonist)
+    function generateDemoPrepCase() {
+      if (state.prepMesh) scansRoot.remove(state.prepMesh);
+      if (state.antagMesh) scansRoot.remove(state.antagMesh);
+
+      const prepGroup = new THREE.Group();
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: 0xd9a0a8, roughness: 0.48, metalness: 0.03, side: THREE.DoubleSide, clippingPlanes: getActiveClipPlanes()
+      });
+      const dieMat = new THREE.MeshStandardMaterial({
+        color: 0xead8c0, roughness: 0.42, metalness: 0.04, side: THREE.DoubleSide, clippingPlanes: getActiveClipPlanes()
+      });
+
+      const ridgeGeo = new THREE.BoxGeometry(36, 8, 14, 36, 8, 14);
+      const rPos = ridgeGeo.attributes.position;
+      for (let i = 0; i < rPos.count; i++) {
+        const x = rPos.getX(i), y = rPos.getY(i), z = rPos.getZ(i);
+        const archCurve = -0.008 * x * x;
+        const roundTop = y > 0 ? Math.cos((z / 7) * 1.1) * 1.1 : 0;
+        rPos.setXYZ(i, x, y - 4 + roundTop, z + archCurve);
+      }
+      ridgeGeo.computeVertexNormals();
+      const ridgeMesh = new THREE.Mesh(ridgeGeo, baseMat);
+      prepGroup.add(ridgeMesh);
+
+      const diePoints = [
+        new THREE.Vector2(0.01, 0.0),
+        new THREE.Vector2(4.4, 0.0),
+        new THREE.Vector2(4.5, 0.7),
+        new THREE.Vector2(3.9, 1.1),
+        new THREE.Vector2(3.3, 5.2),
+        new THREE.Vector2(2.6, 5.9),
+        new THREE.Vector2(0.01, 5.5)
+      ];
+      const dieGeo = new THREE.LatheGeometry(diePoints, 56);
+      dieGeo.scale(1.08, 1.0, 0.94);
+      dieGeo.computeVertexNormals();
+      const dieMesh = new THREE.Mesh(dieGeo, dieMat);
+      dieMesh.name = 'DemoDie';
+      prepGroup.add(dieMesh);
+
+      [-10.5, 10.5].forEach((xOff) => {
+        const adjGeo = new THREE.CylinderGeometry(4.2, 3.8, 7.8, 36, 12);
+        const p = adjGeo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
+          let ny = vy;
+          if (vy > 2.5) {
+            const cusp = Math.sin(vx * 0.9) * Math.cos(vz * 0.9) * 0.85;
+            ny += cusp;
+          }
+          p.setXYZ(i, vx * 1.05, ny + 4.0, vz * 0.95);
+        }
+        adjGeo.computeVertexNormals();
+        const adjMesh = new THREE.Mesh(adjGeo, dieMat);
+        adjMesh.position.set(xOff, 0, -0.008 * xOff * xOff);
+        prepGroup.add(adjMesh);
+      });
+
+      state.prepMesh = prepGroup;
+      state.prepMesh.name = 'PrepScan';
+      scansRoot.add(state.prepMesh);
+
+      const antagGeo = new THREE.BoxGeometry(34, 5.5, 12, 34, 6, 14);
+      const aPos = antagGeo.attributes.position;
+      for (let i = 0; i < aPos.count; i++) {
+        const x = aPos.getX(i), y = aPos.getY(i), z = aPos.getZ(i);
+        let ny = y;
+        if (y < 0) {
+          ny -= Math.abs(Math.sin(x * 0.55) * Math.cos(z * 0.55)) * 1.6;
+        }
+        aPos.setXYZ(i, x, ny + 12.2, z - 0.008 * x * x);
+      }
+      antagGeo.computeVertexNormals();
+      const op = parseFloat(document.getElementById('op-antag').value) / 100;
+      const antagMat = new THREE.MeshStandardMaterial({
+        color: 0x94b8d8, roughness: 0.45, metalness: 0.05,
+        transparent: op < 0.99, opacity: op, side: THREE.DoubleSide,
+        clippingPlanes: getActiveClipPlanes()
+      });
+      state.antagMesh = new THREE.Mesh(antagGeo, antagMat);
+      state.antagMesh.name = 'AntagonistScan';
+      scansRoot.add(state.antagMesh);
+
+      document.getElementById('status-scan-info').textContent = 'Demo Prep + Antagonist';
+      frameObject(state.prepMesh);
+      showToast('⚡ Demo prepared die + antagonist ready! Go to Step 2 (Margin) or Step 3 (Design).');
+    }
+
+    function frameObject(obj) {
+      const box = new THREE.Box3().setFromObject(obj);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z, 12);
+      orbit.target.copy(center);
+      camera.position.set(center.x + maxDim * 0.45, center.y + maxDim * 0.85, center.z + maxDim * 1.15);
+      orbit.update();
+    }
+
+    // =========================================================================
+    // Margin Line Drawing & Insertion Axis Computation
+    // =========================================================================
+    function getPrepRaycastTargets() {
+      const list = [];
+      if (state.prepMesh) {
+        state.prepMesh.traverse(c => { if (c.isMesh) list.push(c); });
+      }
+      return list;
+    }
+
+    function addMarginPoint(worldPoint) {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      unit.marginPts.push(worldPoint.clone());
+      rebuildMarginVisuals(unit);
+      document.getElementById('margin-pts-count').textContent = String(unit.marginPts.length);
+    }
+
+    function computeInsertionAxis(pts) {
+      if (pts.length < 3) return new THREE.Vector3(0, 1, 0);
+      const n = new THREE.Vector3();
+      for (let i = 0; i < pts.length; i++) {
+        const cur = pts[i];
+        const nxt = pts[(i + 1) % pts.length];
+        n.x += (cur.y - nxt.y) * (cur.z + nxt.z);
+        n.y += (cur.z - nxt.z) * (cur.x + nxt.x);
+        n.z += (cur.x - nxt.x) * (cur.y + nxt.y);
+      }
+      if (n.lengthSq() < 1e-6) return new THREE.Vector3(0, 1, 0);
+      n.normalize();
+      if (n.y < 0) n.negate();
+      return n;
+    }
+
+    function getMarginCentroid(pts) {
+      const c = new THREE.Vector3();
+      pts.forEach(p => c.add(p));
+      return pts.length ? c.divideScalar(pts.length) : c;
+    }
+
+    function rebuildMarginVisuals(unit) {
+      while (unit.marginGroup.children.length > 0) {
+        const child = unit.marginGroup.children[0];
+        child.geometry?.dispose();
+        child.material?.dispose();
+        unit.marginGroup.remove(child);
+      }
+      if (unit.axisArrow) {
+        overlaysRoot.remove(unit.axisArrow);
+        unit.axisArrow = null;
+      }
+
+      const pts = unit.marginPts;
+      if (pts.length === 0) return;
+
+      const dotGeo = new THREE.SphereGeometry(0.24, 12, 12);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+      pts.forEach((p, idx) => {
+        const m = new THREE.Mesh(dotGeo, idx === 0 ? new THREE.MeshBasicMaterial({ color: 0xfacc15 }) : dotMat);
+        m.position.copy(p);
+        unit.marginGroup.add(m);
+      });
+
+      if (pts.length >= 3) {
+        const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
+        const tubeGeo = new THREE.TubeGeometry(curve, Math.max(64, pts.length * 10), 0.14, 8, true);
+        const tubeMat = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+        unit.marginGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+        unit.insertionAxis = computeInsertionAxis(pts);
+        const centroid = getMarginCentroid(pts);
+        unit.axisArrow = new THREE.ArrowHelper(unit.insertionAxis, centroid, 10, 0x38bdf8, 1.8, 1.0);
+        overlaysRoot.add(unit.axisArrow);
+      } else if (pts.length === 2) {
+        const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+        unit.marginGroup.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0x22c55e })));
+      }
+    }
+
+    function autoTraceDemoMargin() {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      if (!state.prepMesh) generateDemoPrepCase();
+
+      const fdis = Array.from(state.units.keys());
+      const unitIdx = fdis.indexOf(unit.fdi);
+      const xCenter = fdis.length > 1 ? (unitIdx - (fdis.length - 1) / 2) * 9.5 : 0;
+      const pts = [];
+      const count = 16;
+      for (let i = 0; i < count; i++) {
+        const a = (i / count) * Math.PI * 2;
+        const px = xCenter + Math.cos(a) * 4.55;
+        const pz = Math.sin(a) * 4.15 - 0.008 * xCenter * xCenter;
+        const py = 0.85 + Math.cos(a * 2) * 0.22;
+        pts.push(new THREE.Vector3(px, py, pz));
+      }
+      unit.marginPts = pts;
+      rebuildMarginVisuals(unit);
+      document.getElementById('margin-pts-count').textContent = String(pts.length);
+      showToast(`✨ Margin line traced for #${unit.fdi} (${pts.length} control points)`);
+    }
+
+    // =========================================================================
+    // Tooth Library GLB Loading & Placement
+    // =========================================================================
+    function resolveLibraryToothUrl(fdi, type) {
+      const lib = getActiveLibrary();
+      const available = new Set(lib.teeth || []);
+      let resolvedFdi = fdi;
+      let fallbackNote = '';
+
+      if (!available.has(resolvedFdi)) {
+        if (resolvedFdi === 38 && available.has(37)) { resolvedFdi = 37; fallbackNote = ' (using #37 morphology)'; }
+        else if (resolvedFdi === 48 && available.has(47)) { resolvedFdi = 47; fallbackNote = ' (using #47 morphology)'; }
+        else if (available.size > 0) {
+          resolvedFdi = Array.from(available)[0];
+          fallbackNote = ` (fallback #${resolvedFdi})`;
+        }
+      }
+
+      if (type === 'pontic' && Array.isArray(lib.pontics) && lib.pontics.includes(resolvedFdi)) {
+        return { url: `${lib.path}/pontics/tooth-${resolvedFdi}.glb`, fallbackNote };
+      }
+      return { url: `${lib.path}/tooth-${resolvedFdi}.glb`, fallbackNote };
+    }
+
+    function createProceduralFallbackTooth(fdi) {
+      const digit = fdi % 10;
+      const width = FDI_TARGET_MM[digit] || 9.0;
+      const geo = new THREE.SphereGeometry(width * 0.5, 42, 32);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        if (y > 0) {
+          const cusp = digit >= 6
+            ? Math.cos(x * 0.65) * Math.cos(z * 0.65) * 0.9
+            : (digit >= 4 ? Math.abs(Math.sin(z * 0.5)) * 0.7 : 0.25);
+          y = y * 0.95 + cusp;
+        } else {
+          const factor = 1.0 - Math.min(0.28, Math.abs(y) / (width * 1.4));
+          x *= factor; z *= factor;
+        }
+        p.setXYZ(i, x, y, z * 0.92);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    async function loadGlbToothGeometry(url) {
+      return new Promise((resolve, reject) => {
+        gltfLoader.load(url, (gltf) => {
+          let merged = null;
+          gltf.scene.updateMatrixWorld(true);
+          gltf.scene.traverse(c => {
+            if (c.isMesh && !merged) {
+              merged = c.geometry.clone();
+              merged.applyMatrix4(c.matrixWorld);
+            }
+          });
+          if (!merged) reject(new Error('Empty GLB scene'));
+          else {
+            merged.computeVertexNormals();
+            resolve(merged);
+          }
+        }, undefined, reject);
+      });
+    }
+
+    async function placeToothForActiveUnit() {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      const statusEl = document.getElementById('lib-tooth-status');
+      statusEl.textContent = 'Loading GLB...';
+
+      const { url, fallbackNote } = resolveLibraryToothUrl(unit.fdi, unit.type);
+      let geo = null;
+
+      try {
+        geo = await loadGlbToothGeometry(url);
+        statusEl.textContent = `GLB Loaded${fallbackNote}`;
+      } catch (e1) {
+        try {
+          geo = await loadGlbToothGeometry(`./teeth/tooth-${unit.fdi}.glb`);
+          statusEl.textContent = 'Legacy GLB';
+        } catch (e2) {
+          geo = createProceduralFallbackTooth(unit.fdi);
+          statusEl.textContent = 'Procedural Fallback';
+          showToast('⚠️ Library GLB not found — using procedural tooth preview.');
+        }
+      }
+
+      geo.computeBoundingBox();
+      const bb = geo.boundingBox;
+      const center = bb.getCenter(new THREE.Vector3());
+      geo.translate(-center.x, -center.y, -center.z);
+
+      if (state.selectedLibId === 'dannydesigner_5') {
+        geo.rotateX(-Math.PI / 2);
+      }
+
+      geo.computeBoundingBox();
+      const curSize = geo.boundingBox.getSize(new THREE.Vector3());
+      const maxSpan = Math.max(curSize.x, curSize.z, 0.001);
+
+      let targetWidth = FDI_TARGET_MM[unit.fdi % 10] || 9.5;
+      let targetPos = new THREE.Vector3(0, 4.6, 0);
+
+      if (unit.marginPts.length >= 3) {
+        const mBox = new THREE.Box3().setFromPoints(unit.marginPts);
+        const mSize = mBox.getSize(new THREE.Vector3());
+        const mCenter = getMarginCentroid(unit.marginPts);
+        targetWidth = Math.max(mSize.x, mSize.z, 5.5) * 1.12;
+        targetPos.copy(mCenter).addScaledVector(unit.insertionAxis, targetWidth * 0.42);
+      } else {
+        const fdis = Array.from(state.units.keys());
+        const idx = fdis.indexOf(unit.fdi);
+        targetPos.set((idx - (fdis.length - 1) / 2) * 9.5, 4.6, 0);
+      }
+
+      const uniformScale = targetWidth / maxSpan;
+      geo.scale(uniformScale, uniformScale, uniformScale);
+      geo.computeVertexNormals();
+
+      if (unit.mesh) {
+        if (transformControls.object === unit.mesh) transformControls.detach();
+        restorationsRoot.remove(unit.mesh);
+        unit.mesh.geometry.dispose();
+      }
+
+      const mesh = new THREE.Mesh(geo, createRestorationMaterial(false));
+      mesh.position.copy(targetPos);
+
+      const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit.insertionAxis.clone().normalize());
+      mesh.quaternion.copy(quat);
+      mesh.name = `Unit_${unit.fdi}_${unit.type}`;
+      mesh.userData.fdi = unit.fdi;
+
+      restorationsRoot.add(mesh);
+      unit.mesh = mesh;
+      unit.basePositions = new Float32Array(geo.attributes.position.array);
+      unit.undoStack = [];
+      unit.adapted = false;
+      unit.heatmapOn = false;
+
+      attachGizmoToActiveUnit();
+      selectActiveUnit(unit.fdi);
+      showToast(`🦷 Placed #${unit.fdi} from ${getActiveLibrary().name}${fallbackNote}`);
+    }
+
+    function attachGizmoToActiveUnit() {
+      const unit = getActiveUnit();
+      if (!unit || !unit.mesh || state.gizmoMode === 'off' || state.drawMarginMode || state.sculptBrush !== 'off') {
+        transformControls.detach();
+        return;
+      }
+      transformControls.setMode(state.gizmoMode);
+      transformControls.attach(unit.mesh);
+    }
+
+    // =========================================================================
+    // Margin Adaptation Engine (Cervical Skirt Snap + Intaglio Spacer)
+    // =========================================================================
+    function adaptActiveUnitToMargin() {
+      const unit = getActiveUnit();
+      if (!unit || !unit.mesh) {
+        showToast('⚠️ Place a tooth first (Step 3).');
+        return;
+      }
+      if (unit.marginPts.length < 3) {
+        showToast('⚠️ Draw or Auto-Trace the Margin Line first (Step 2).');
+        return;
+      }
+
+      const posAttr = unit.mesh.geometry.attributes.position;
+      unit.undoStack.push(new Float32Array(posAttr.array));
+      if (unit.undoStack.length > 12) unit.undoStack.shift();
+
+      unit.mesh.updateMatrixWorld(true);
+      const worldMat = unit.mesh.matrixWorld.clone();
+      const invWorldMat = worldMat.clone().invert();
+
+      const curve = new THREE.CatmullRomCurve3(unit.marginPts, true, 'centripetal', 0.5);
+      const marginSamples = curve.getPoints(180);
+      const axis = unit.insertionAxis.clone().normalize();
+      const marginCenter = getMarginCentroid(marginSamples);
+
+      const worldVerts = [];
+      let minH = Infinity, maxH = -Infinity;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < posAttr.count; i++) {
+        v.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
+        const rel = v.clone().sub(marginCenter);
+        const h = rel.dot(axis);
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+        worldVerts.push({ pos: v.clone(), h });
+      }
+
+      const blendBand = Math.max(0.8, state.adaptHeight);
+      const crownHeight = Math.max(2.0, maxH - minH);
+      const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.45);
+      const marginOffsetOut = unit.type === 'coping' ? 0.0 : state.cementGap;
+
+      for (let i = 0; i < worldVerts.length; i++) {
+        const w = worldVerts[i];
+        if (w.h <= cervicalThreshold) {
+          const t = Math.max(0, Math.min(1, (cervicalThreshold - w.h) / Math.max(0.01, cervicalThreshold - minH)));
+          const weight = 0.5 - 0.5 * Math.cos(t * Math.PI);
+
+          let bestDistSq = Infinity;
+          let closest = marginSamples[0];
+          for (let j = 0; j < marginSamples.length; j++) {
+            const dSq = w.pos.distanceToSquared(marginSamples[j]);
+            if (dSq < bestDistSq) { bestDistSq = dSq; closest = marginSamples[j]; }
+          }
+
+          const radial = closest.clone().sub(marginCenter);
+          radial.addScaledVector(axis, -radial.dot(axis));
+          if (radial.lengthSq() > 1e-6) radial.normalize();
+
+          const targetPt = closest.clone().addScaledVector(radial, marginOffsetOut);
+          if (t > 0.72) {
+            const snapT = (t - 0.72) / 0.28;
+            w.pos.lerp(targetPt, Math.min(1, weight * 0.85 + snapT * 0.15));
+          } else {
+            const horizTarget = new THREE.Vector3(targetPt.x, w.pos.y, targetPt.z);
+            w.pos.lerp(horizTarget, weight * 0.78);
+          }
+
+          w.pos.applyMatrix4(invWorldMat);
+          posAttr.setXYZ(i, w.pos.x, w.pos.y, w.pos.z);
+        }
+      }
+
+      posAttr.needsUpdate = true;
+      unit.mesh.geometry.computeVertexNormals();
+      unit.adapted = true;
+      showToast(`🧲 Margin seal & ${state.cementGap.toFixed(2)}mm spacer adapted for #${unit.fdi}`);
+    }
+
+    // =========================================================================
+    // Bridge Connector Generator
+    // =========================================================================
+    function rebuildConnectors(silent = false) {
+      while (state.connectorsGroup.children.length > 0) {
+        const c = state.connectorsGroup.children[0];
+        c.geometry?.dispose();
+        c.material?.dispose();
+        state.connectorsGroup.remove(c);
+      }
+
+      if (state.bridgeLinks.size === 0) {
+        if (!silent) showToast('ℹ️ Define adjacent teeth in Order (FDI) to build bridge connectors.');
+        return;
+      }
+
+      let built = 0;
+      const area = state.connectorArea;
+      const radius = Math.sqrt(area / Math.PI);
+
+      for (const linkKey of state.bridgeLinks) {
+        const [fdiA, fdiB] = linkKey.split('-').map(Number);
+        const unitA = state.units.get(fdiA);
+        const unitB = state.units.get(fdiB);
+        if (!unitA?.mesh || !unitB?.mesh) continue;
+
+        const boxA = new THREE.Box3().setFromObject(unitA.mesh);
+        const boxB = new THREE.Box3().setFromObject(unitB.mesh);
+        const cA = boxA.getCenter(new THREE.Vector3());
+        const cB = boxB.getCenter(new THREE.Vector3());
+
+        const dir = cB.clone().sub(cA);
+        const dist = dir.length();
+        if (dist < 1.0) continue;
+
+        const mid = cA.clone().add(cB).multiplyScalar(0.5);
+        const length = Math.max(dist * 0.72, 3.0);
+        const cylGeo = new THREE.CylinderGeometry(radius * 1.08, radius * 1.08, length, 24, 12);
+
+        const p = cylGeo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const yNorm = p.getY(i) / (length * 0.5);
+          const flare = 1.0 + 0.16 * (yNorm * yNorm);
+          p.setXYZ(i, p.getX(i) * flare * 1.15, p.getY(i), p.getZ(i) * flare * 0.88);
+        }
+        cylGeo.computeVertexNormals();
+
+        const connMesh = new THREE.Mesh(cylGeo, createRestorationMaterial(false));
+        connMesh.position.copy(mid);
+        connMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        connMesh.name = `Connector_${fdiA}_${fdiB}`;
+        state.connectorsGroup.add(connMesh);
+        built++;
+      }
+
+      if (!silent) {
+        showToast(built > 0
+          ? `🌉 Built ${built} bridge connector(s) (${area.toFixed(1)} mm²)`
+          : '⚠️ Place both adjacent teeth before building connectors.');
+      }
+    }
+
+    // =========================================================================
+    // Free-Form Soft-Falloff Sculpting (Add / Remove / Smooth)
+    // =========================================================================
+    function applySculptStroke(unit, worldHitPoint) {
+      if (!unit?.mesh || state.sculptBrush === 'off') return;
+      const geo = unit.mesh.geometry;
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+
+      if (!state.sculptSnapshotTaken) {
+        unit.undoStack.push(new Float32Array(pos.array));
+        if (unit.undoStack.length > 15) unit.undoStack.shift();
+        state.sculptSnapshotTaken = true;
+      }
+
+      unit.mesh.updateMatrixWorld(true);
+      const invMat = unit.mesh.matrixWorld.clone().invert();
+      const localHit = worldHitPoint.clone().applyMatrix4(invMat);
+
+      const avgScale = (Math.abs(unit.mesh.scale.x) + Math.abs(unit.mesh.scale.y) + Math.abs(unit.mesh.scale.z)) / 3;
+      const localRadius = state.brushRadius / Math.max(0.05, avgScale);
+      const rSq = localRadius * localRadius;
+      const localDelta = (state.brushStrength * 0.32) / Math.max(0.05, avgScale);
+
+      const v = new THREE.Vector3();
+      const n = new THREE.Vector3();
+
+      if (state.sculptBrush === 'add' || state.sculptBrush === 'remove') {
+        const sign = state.sculptBrush === 'add' ? 1 : -1;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const dSq = v.distanceToSquared(localHit);
+          if (dSq < rSq) {
+            const t = 1.0 - Math.sqrt(dSq) / localRadius;
+            const falloff = t * t * (3.0 - 2.0 * t);
+            n.fromBufferAttribute(norm, i).normalize();
+            v.addScaledVector(n, sign * localDelta * falloff);
+            pos.setXYZ(i, v.x, v.y, v.z);
+          }
+        }
+      } else if (state.sculptBrush === 'smooth') {
+        const affected = [];
+        const avg = new THREE.Vector3();
+        let wSum = 0;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const dSq = v.distanceToSquared(localHit);
+          if (dSq < rSq) {
+            const t = 1.0 - Math.sqrt(dSq) / localRadius;
+            const w = t * t;
+            affected.push({ i, v: v.clone(), w });
+            avg.addScaledVector(v, w);
+            wSum += w;
+          }
+        }
+        if (wSum > 0) {
+          avg.divideScalar(wSum);
+          const alpha = Math.min(0.45, state.brushStrength * 0.55);
+          for (const item of affected) {
+            item.v.lerp(avg, alpha * item.w);
+            pos.setXYZ(item.i, item.v.x, item.v.y, item.v.z);
+          }
+        }
+      }
+
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
+
+    // =========================================================================
+    // Antagonist Occlusal Contact Heatmap & Auto-Cut Occlusion
+    // =========================================================================
+    function buildAntagonistSpatialGrid(cellSize = 1.6) {
+      if (!state.antagMesh) return null;
+      const grid = new Map();
+      const v = new THREE.Vector3();
+      const addMesh = (m) => {
+        m.updateMatrixWorld(true);
+        const pos = m.geometry.attributes.position;
+        const step = pos.count > 45000 ? Math.ceil(pos.count / 45000) : 1;
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+          const gx = Math.floor(v.x / cellSize);
+          const gy = Math.floor(v.y / cellSize);
+          const gz = Math.floor(v.z / cellSize);
+          const key = `${gx},${gy},${gz}`;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push(v.clone());
+        }
+      };
+      state.antagMesh.traverse(c => { if (c.isMesh) addMesh(c); });
+      return { grid, cellSize };
+    }
+
+    function queryNearestAntagDist(spatial, pt) {
+      const { grid, cellSize } = spatial;
+      const gx = Math.floor(pt.x / cellSize);
+      const gy = Math.floor(pt.y / cellSize);
+      const gz = Math.floor(pt.z / cellSize);
+      let bestSq = Infinity;
+      let bestPt = null;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const dSq = pt.distanceToSquared(bucket[k]);
+              if (dSq < bestSq) { bestSq = dSq; bestPt = bucket[k]; }
+            }
+          }
+        }
+      }
+      return { dist: Math.sqrt(bestSq), point: bestPt };
+    }
+
+    function toggleOcclusalHeatmap(forceAutoCut = false) {
+      const unit = getActiveUnit();
+      if (!unit?.mesh) { showToast('⚠️ Place a restoration first.'); return; }
+      if (!state.antagMesh) { showToast('⚠️ Load an Antagonist scan or Demo Prep first.'); return; }
+
+      if (!forceAutoCut && unit.heatmapOn) {
+        unit.heatmapOn = false;
+        unit.mesh.material = createRestorationMaterial(false);
+        showToast('🌡 Heatmap turned OFF');
+        return;
+      }
+
+      const spatial = buildAntagonistSpatialGrid(1.8);
+      unit.mesh.updateMatrixWorld(true);
+      const worldMat = unit.mesh.matrixWorld.clone();
+      const invMat = worldMat.clone().invert();
+      const geo = unit.mesh.geometry;
+      const pos = geo.attributes.position;
+
+      if (forceAutoCut) {
+        unit.undoStack.push(new Float32Array(pos.array));
+      }
+
+      const colors = new Float32Array(pos.count * 3);
+      const v = new THREE.Vector3();
+      const c = new THREE.Color();
+      let heavyContacts = 0;
+
+      const antagCenter = new THREE.Box3().setFromObject(state.antagMesh).getCenter(new THREE.Vector3());
+      const unitCenter = new THREE.Box3().setFromObject(unit.mesh).getCenter(new THREE.Vector3());
+      const antagIsAbove = antagCenter.y >= unitCenter.y;
+
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+        const { dist, point } = queryNearestAntagDist(spatial, v);
+        let signedDist = dist;
+
+        if (point) {
+          const penetrating = antagIsAbove ? (v.y > point.y) : (v.y < point.y);
+          if (penetrating && dist < 1.8) {
+            signedDist = -dist;
+            heavyContacts++;
+            if (forceAutoCut) {
+              const targetY = antagIsAbove ? (point.y - 0.05) : (point.y + 0.05);
+              v.y = targetY;
+              v.applyMatrix4(invMat);
+              pos.setXYZ(i, v.x, v.y, v.z);
+              signedDist = 0.05;
+            }
+          }
+        }
+
+        if (signedDist <= 0.05) c.setHex(0xef4444);
+        else if (signedDist <= 0.25) c.setHex(0xf59e0b);
+        else if (signedDist <= 0.60) c.setHex(0x22c55e);
+        else c.setHex(0x3b82f6);
+
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+
+      if (forceAutoCut) {
+        pos.needsUpdate = true;
+        geo.computeVertexNormals();
+      }
+
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      unit.heatmapOn = true;
+      unit.mesh.material = createRestorationMaterial(true);
+
+      showToast(forceAutoCut
+        ? `✂️ Auto-Cut relieved ${heavyContacts} occlusal contact vertices`
+        : `🌡 Heatmap active — ${heavyContacts} tight/penetrating points detected`);
+    }
+
+    // =========================================================================
+    // STL / GLB / JSON Export
+    // =========================================================================
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 400);
+    }
+
+    function buildExportGroup(onlyActiveUnit = false) {
+      const expGroup = new THREE.Group();
+      const addCloned = (mesh) => {
+        mesh.updateMatrixWorld(true);
+        const clonedGeo = mesh.geometry.clone();
+        clonedGeo.applyMatrix4(mesh.matrixWorld);
+        expGroup.add(new THREE.Mesh(clonedGeo, new THREE.MeshStandardMaterial()));
+      };
+
+      if (onlyActiveUnit) {
+        const u = getActiveUnit();
+        if (u?.mesh) addCloned(u.mesh);
+      } else {
+        for (const u of state.units.values()) {
+          if (u.mesh) addCloned(u.mesh);
+        }
+        state.connectorsGroup.traverse(c => { if (c.isMesh) addCloned(c); });
+      }
+      return expGroup;
+    }
+
+    function exportSTL(onlyActiveUnit = false) {
+      const expGroup = buildExportGroup(onlyActiveUnit);
+      if (expGroup.children.length === 0) {
+        showToast('⚠️ No restoration mesh placed to export.');
+        return;
+      }
+      const dataView = stlExporter.parse(expGroup, { binary: true });
+      const blob = new Blob([dataView], { type: 'application/octet-stream' });
+      const safeName = (state.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fname = onlyActiveUnit ? `${safeName}_Tooth_${state.activeFdi}.stl` : `${safeName}_FullRestoration.stl`;
+      triggerDownload(blob, fname);
+      showToast(`💾 Exported ${fname}`);
+    }
+
+    function exportGLB() {
+      const expGroup = buildExportGroup(false);
+      if (expGroup.children.length === 0) {
+        showToast('⚠️ No restoration mesh placed to export.');
+        return;
+      }
+      gltfExporter.parse(expGroup, (result) => {
+        const blob = new Blob([result], { type: 'model/gltf-binary' });
+        const safeName = (state.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
+        triggerDownload(blob, `${safeName}_Restoration.glb`);
+        showToast(`📦 Exported ${safeName}_Restoration.glb`);
+      }, (err) => {
+        console.error(err);
+        showToast('❌ GLB export failed');
+      }, { binary: true });
+    }
+
+    function exportCaseJSON() {
+      const payload = {
+        caseName: state.caseName,
+        timestamp: new Date().toISOString(),
+        material: state.selectedMaterial,
+        library: state.selectedLibId,
+        parameters: {
+          cementGap_mm: state.cementGap,
+          adaptHeight_mm: state.adaptHeight,
+          minThickness_mm: state.minThick,
+          connectorArea_mm2: state.connectorArea
+        },
+        teeth: state.orderTeeth,
+        bridgeLinks: Array.from(state.bridgeLinks)
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+      triggerDownload(blob, `${state.caseName || 'DentalCAD'}_Order.json`);
+      showToast('🧾 Case JSON exported');
+    }
+
+    // =========================================================================
+    // Pointer Interaction (Margin Picking & Free-Form Sculpting)
+    // =========================================================================
+    let pointerDownXY = null;
+
+    function updateNDC(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      pointerDownXY = { x: e.clientX, y: e.clientY };
+
+      if (state.sculptBrush !== 'off') {
+        const unit = getActiveUnit();
+        if (unit?.mesh) {
+          updateNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObject(unit.mesh, false);
+          if (hits.length > 0) {
+            state.isSculpting = true;
+            state.sculptSnapshotTaken = false;
+            orbit.enabled = false;
+            applySculptStroke(unit, hits[0].point);
+          }
+        }
+      }
+    });
+
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (state.sculptBrush !== 'off') {
+        const unit = getActiveUnit();
+        if (unit?.mesh) {
+          updateNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObject(unit.mesh, false);
+          if (hits.length > 0) {
+            brushRing.visible = true;
+            brushRing.position.copy(hits[0].point);
+            const wNorm = hits[0].face.normal.clone().transformDirection(unit.mesh.matrixWorld);
+            brushRing.lookAt(hits[0].point.clone().add(wNorm));
+            brushRing.scale.setScalar(state.brushRadius);
+            if (state.isSculpting) {
+              applySculptStroke(unit, hits[0].point);
+            }
+          } else {
+            brushRing.visible = false;
+          }
+        }
+      } else {
+        brushRing.visible = false;
+      }
+    });
+
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (state.isSculpting) {
+        state.isSculpting = false;
+        orbit.enabled = true;
+        return;
+      }
+      if (!pointerDownXY) return;
+      const distMoved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+      pointerDownXY = null;
+
+      if (state.drawMarginMode && distMoved < 8) {
+        const targets = getPrepRaycastTargets();
+        if (targets.length === 0) {
+          showToast('⚠️ Load a Prep Scan or Demo Prep first.');
+          return;
+        }
+        updateNDC(e);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(targets, false);
+        if (hits.length > 0) {
+          addMarginPoint(hits[0].point);
+        }
+      }
+    });
+
+    // =========================================================================
+    // UI Event Wiring
+    // =========================================================================
+    document.querySelectorAll('.step-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.step-tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.tab).classList.add('active');
+        document.getElementById('cad-dock').classList.remove('collapsed');
+
+        if (btn.dataset.tab !== 'tab-sculpt' && state.sculptBrush !== 'off') {
+          setSculptBrush('off');
+        }
+        if (btn.dataset.tab !== 'tab-margin' && state.drawMarginMode) {
+          setDrawMarginMode(false);
+        }
+      });
+    });
+
+    document.getElementById('btn-collapse-dock').addEventListener('click', () => {
+      const dock = document.getElementById('cad-dock');
+      dock.classList.toggle('collapsed');
+      document.getElementById('btn-collapse-dock').textContent = dock.classList.contains('collapsed') ? '▴' : '▾';
+    });
+
+    document.querySelectorAll('.cam-pill[data-view]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const target = orbit.target.clone();
+        const dist = Math.max(22, camera.position.distanceTo(target));
+        const v = btn.dataset.view;
+        if (v === 'occlusal') camera.position.set(target.x, target.y + dist, target.z + 0.01);
+        else if (v === 'buccal') camera.position.set(target.x, target.y + dist * 0.15, target.z + dist);
+        else if (v === 'lingual') camera.position.set(target.x, target.y + dist * 0.15, target.z - dist);
+        else if (v === 'mesial') camera.position.set(target.x + dist, target.y + dist * 0.2, target.z);
+        else if (v === 'reset') {
+          if (state.prepMesh) frameObject(state.prepMesh);
+          else { orbit.target.set(0, 0, 0); camera.position.set(0, 32, 42); }
+        }
+        orbit.update();
+      });
+    });
+
+    const modal = document.getElementById('dentaldb-modal');
+    const openDB = () => modal.classList.remove('hidden');
+    const closeDB = () => modal.classList.add('hidden');
+    document.getElementById('btn-open-db').addEventListener('click', openDB);
+    document.getElementById('btn-open-db-2').addEventListener('click', openDB);
+    document.getElementById('btn-close-db').addEventListener('click', closeDB);
+
+    document.querySelectorAll('.pal-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.pal-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.paletteBrush = btn.dataset.rtype;
+      });
+    });
+
+    document.getElementById('btn-clear-all-teeth').addEventListener('click', () => {
+      state.orderTeeth = {};
+      state.bridgeLinks.clear();
+      buildOdontogram();
+    });
+
+    document.getElementById('preset-single-crown').addEventListener('click', () => {
+      state.orderTeeth = { 16: 'crown' };
+      state.bridgeLinks.clear();
+      buildOdontogram();
+    });
+
+    document.getElementById('preset-3unit-bridge').addEventListener('click', () => {
+      state.orderTeeth = { 14: 'crown', 15: 'pontic', 16: 'crown' };
+      state.bridgeLinks = new Set(['15-14', '16-15']);
+      buildOdontogram();
+    });
+
+    document.getElementById('db-material').addEventListener('change', (e) => {
+      state.selectedMaterial = e.target.value;
+      const p = MATERIAL_PRESETS[state.selectedMaterial];
+      if (p) {
+        state.cementGap = p.cementGap;
+        state.minThick = p.minThick;
+        document.getElementById('param-cement-gap').value = p.cementGap;
+        document.getElementById('val-cement-gap').textContent = `${p.cementGap.toFixed(2)} mm`;
+        document.getElementById('param-min-thick').value = p.minThick;
+        document.getElementById('val-min-thick').textContent = `${p.minThick.toFixed(2)} mm`;
+      }
+      refreshRestorationMaterials();
+    });
+
+    const syncLibrarySelection = (val) => {
+      state.selectedLibId = val;
+      document.getElementById('select-library').value = val;
+      document.getElementById('db-library').value = val;
+      document.getElementById('lib-badge').textContent = getActiveLibrary().name.split('(')[0].trim();
+    };
+    document.getElementById('select-library').addEventListener('change', e => syncLibrarySelection(e.target.value));
+    document.getElementById('db-library').addEventListener('change', e => syncLibrarySelection(e.target.value));
+
+    document.getElementById('btn-start-cad').addEventListener('click', () => {
+      state.caseName = document.getElementById('db-case-name').value.trim() || 'DentalCAD_Case';
+      syncUnitsWithOrder();
+      closeDB();
+      showToast(`✅ Order ready: ${Object.keys(state.orderTeeth).length} unit(s), ${MATERIAL_PRESETS[state.selectedMaterial].name}`);
+    });
+
+    document.getElementById('btn-load-prep').addEventListener('click', () => document.getElementById('input-prep-file').click());
+    document.getElementById('btn-load-antag').addEventListener('click', () => document.getElementById('input-antag-file').click());
+
+    document.getElementById('input-prep-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        showToast('⏳ Loading prep scan...');
+        const { geometry, label } = await load3DFileToBufferGeo(file);
+        mountScanMesh(geometry, false, label);
+      } catch (err) {
+        showToast(`❌ Scan load error: ${err.message}`, 3600);
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('input-antag-file').addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        showToast('⏳ Loading antagonist scan...');
+        const { geometry, label } = await load3DFileToBufferGeo(file);
+        mountScanMesh(geometry, true, label);
+      } catch (err) {
+        showToast(`❌ Antagonist load error: ${err.message}`, 3600);
+      }
+      e.target.value = '';
+    });
+
+    document.getElementById('btn-load-demo').addEventListener('click', generateDemoPrepCase);
+    document.getElementById('btn-demo-quick').addEventListener('click', () => {
+      closeDB();
+      syncUnitsWithOrder();
+      generateDemoPrepCase();
+    });
+
+    const setMeshOpacity = (root, val) => {
+      if (!root) return;
+      root.visible = val > 0.01;
+      root.traverse(c => {
+        if (c.isMesh && c.material) {
+          c.material.transparent = val < 0.99;
+          c.material.opacity = val;
+          c.material.needsUpdate = true;
+        }
+      });
+    };
+
+    document.getElementById('op-prep').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('op-prep-val').textContent = `${v}%`;
+      setMeshOpacity(state.prepMesh, v / 100);
+    });
+    document.getElementById('op-antag').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('op-antag-val').textContent = `${v}%`;
+      setMeshOpacity(state.antagMesh, v / 100);
+    });
+    document.getElementById('op-crown').addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      document.getElementById('op-crown-val').textContent = `${v}%`;
+      setMeshOpacity(restorationsRoot, v / 100);
+      setMeshOpacity(state.connectorsGroup, v / 100);
+    });
+
+    document.getElementById('btn-wireframe-toggle').addEventListener('click', (e) => {
+      state.wireframe = !state.wireframe;
+      e.target.classList.toggle('active', state.wireframe);
+      [state.prepMesh, state.antagMesh, restorationsRoot, state.connectorsGroup].forEach(obj => {
+        if (!obj) return;
+        obj.traverse(c => { if (c.isMesh && c.material) c.material.wireframe = state.wireframe; });
+      });
+    });
+
+    function setDrawMarginMode(on) {
+      state.drawMarginMode = on;
+      const btn = document.getElementById('btn-toggle-margin-draw');
+      btn.textContent = on ? '✏️ Draw Margin: ON (Tap Scan)' : '✏️ Draw Margin: OFF';
+      btn.classList.toggle('warning', on);
+      btn.classList.toggle('primary', !on);
+      if (on) setSculptBrush('off');
+      attachGizmoToActiveUnit();
+    }
+
+    document.getElementById('btn-toggle-margin-draw').addEventListener('click', () => setDrawMarginMode(!state.drawMarginMode));
+    document.getElementById('btn-auto-demo-margin').addEventListener('click', autoTraceDemoMargin);
+    document.getElementById('btn-margin-undo').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u || u.marginPts.length === 0) return;
+      u.marginPts.pop();
+      rebuildMarginVisuals(u);
+      document.getElementById('margin-pts-count').textContent = String(u.marginPts.length);
+    });
+    document.getElementById('btn-margin-clear').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u) return;
+      u.marginPts = [];
+      rebuildMarginVisuals(u);
+      document.getElementById('margin-pts-count').textContent = '0';
+    });
+    document.getElementById('btn-axis-from-view').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u) return;
+      const dir = camera.position.clone().sub(orbit.target).normalize();
+      u.insertionAxis.copy(dir);
+      if (u.axisArrow) overlaysRoot.remove(u.axisArrow);
+      const origin = u.marginPts.length ? getMarginCentroid(u.marginPts) : (u.mesh ? u.mesh.position.clone() : new THREE.Vector3());
+      u.axisArrow = new THREE.ArrowHelper(u.insertionAxis, origin, 10, 0x38bdf8, 1.8, 1.0);
+      overlaysRoot.add(u.axisArrow);
+      showToast('🎯 Insertion axis locked to current camera view');
+    });
+
+    document.getElementById('param-cement-gap').addEventListener('input', (e) => {
+      state.cementGap = parseFloat(e.target.value);
+      document.getElementById('val-cement-gap').textContent = `${state.cementGap.toFixed(2)} mm`;
+    });
+    document.getElementById('param-adapt-height').addEventListener('input', (e) => {
+      state.adaptHeight = parseFloat(e.target.value);
+      document.getElementById('val-adapt-height').textContent = `${state.adaptHeight.toFixed(1)} mm`;
+    });
+    document.getElementById('param-min-thick').addEventListener('input', (e) => {
+      state.minThick = parseFloat(e.target.value);
+      document.getElementById('val-min-thick').textContent = `${state.minThick.toFixed(2)} mm`;
+    });
+
+    document.getElementById('btn-place-tooth').addEventListener('click', placeToothForActiveUnit);
+    document.getElementById('btn-adapt-margin').addEventListener('click', adaptActiveUnitToMargin);
+    document.getElementById('btn-build-connectors').addEventListener('click', () => rebuildConnectors(false));
+
+    document.querySelectorAll('[data-gizmo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-gizmo]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.gizmoMode = btn.dataset.gizmo;
+        attachGizmoToActiveUnit();
+      });
+    });
+
+    document.getElementById('btn-rot-x90').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (u?.mesh) { u.mesh.rotateX(Math.PI / 2); showToast('↻ Rotated X +90°'); }
+    });
+    document.getElementById('btn-rot-z180').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (u?.mesh) { u.mesh.rotateZ(Math.PI); showToast('⇅ Flipped 180°'); }
+    });
+    document.getElementById('btn-mirror-tooth').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (u?.mesh) {
+        u.mesh.scale.x *= -1;
+        showToast('⇄ Mirrored Mesial/Distal');
+      }
+    });
+
+    const bindScaleSlider = (id, valId, axis) => {
+      document.getElementById(id).addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        document.getElementById(valId).textContent = `${v.toFixed(2)}×`;
+        const u = getActiveUnit();
+        if (u?.mesh) {
+          const sign = u.mesh.scale[axis] < 0 ? -1 : 1;
+          u.mesh.scale[axis] = v * sign;
+        }
+      });
+    };
+    bindScaleSlider('scale-md', 'val-scale-md', 'x');
+    bindScaleSlider('scale-oc', 'val-scale-oc', 'y');
+    bindScaleSlider('scale-bl', 'val-scale-bl', 'z');
+
+    document.getElementById('conn-area').addEventListener('input', (e) => {
+      state.connectorArea = parseFloat(e.target.value);
+      document.getElementById('val-conn-area').textContent = `${state.connectorArea.toFixed(1)} mm²`;
+      if (state.connectorsGroup.children.length > 0) rebuildConnectors(true);
+    });
+
+    function setSculptBrush(mode) {
+      state.sculptBrush = mode;
+      document.querySelectorAll('[data-brush]').forEach(b => b.classList.toggle('active', b.dataset.brush === mode));
+      document.getElementById('sculpt-mode-badge').textContent = mode.toUpperCase();
+      if (mode !== 'off') setDrawMarginMode(false);
+      else brushRing.visible = false;
+      attachGizmoToActiveUnit();
+    }
+
+    document.querySelectorAll('[data-brush]').forEach(btn => {
+      btn.addEventListener('click', () => setSculptBrush(btn.dataset.brush));
+    });
+    document.getElementById('brush-radius').addEventListener('input', (e) => {
+      state.brushRadius = parseFloat(e.target.value);
+      document.getElementById('val-brush-radius').textContent = `${state.brushRadius.toFixed(1)} mm`;
+    });
+    document.getElementById('brush-strength').addEventListener('input', (e) => {
+      state.brushStrength = parseFloat(e.target.value);
+      document.getElementById('val-brush-strength').textContent = state.brushStrength.toFixed(2);
+    });
+    document.getElementById('btn-sculpt-undo').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u?.mesh || u.undoStack.length === 0) { showToast('Nothing to undo'); return; }
+      const prev = u.undoStack.pop();
+      u.mesh.geometry.attributes.position.array.set(prev);
+      u.mesh.geometry.attributes.position.needsUpdate = true;
+      u.mesh.geometry.computeVertexNormals();
+      showToast('↩ Undid last sculpt/adapt step');
+    });
+    document.getElementById('btn-sculpt-reset').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u?.mesh || !u.basePositions) return;
+      u.undoStack.push(new Float32Array(u.mesh.geometry.attributes.position.array));
+      u.mesh.geometry.attributes.position.array.set(u.basePositions);
+      u.mesh.geometry.attributes.position.needsUpdate = true;
+      u.mesh.geometry.computeVertexNormals();
+      showToast('⟲ Reset tooth geometry to original library mesh');
+    });
+
+    document.getElementById('btn-toggle-heatmap').addEventListener('click', () => toggleOcclusalHeatmap(false));
+    document.getElementById('btn-auto-cut-occl').addEventListener('click', () => toggleOcclusalHeatmap(true));
+
+    document.querySelectorAll('[data-clip]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-clip]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.clipAxis = btn.dataset.clip;
+        const pos = parseFloat(document.getElementById('clip-pos').value);
+        if (state.clipAxis === 'x') state.clipPlane.set(new THREE.Vector3(-1, 0, 0), pos);
+        else if (state.clipAxis === 'y') state.clipPlane.set(new THREE.Vector3(0, -1, 0), pos);
+        else if (state.clipAxis === 'z') state.clipPlane.set(new THREE.Vector3(0, 0, -1), pos);
+        updateAllClippingPlanes();
+      });
+    });
+
+    document.getElementById('clip-pos').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      document.getElementById('val-clip-pos').textContent = `${v.toFixed(1)} mm`;
+      state.clipPlane.constant = v;
+    });
+
+    document.getElementById('btn-export-stl-all').addEventListener('click', () => exportSTL(false));
+    document.getElementById('btn-export-quick').addEventListener('click', () => exportSTL(false));
+    document.getElementById('btn-export-stl-unit').addEventListener('click', () => exportSTL(true));
+    document.getElementById('btn-export-glb').addEventListener('click', exportGLB);
+    document.getElementById('btn-export-json').addEventListener('click', exportCaseJSON);
+
+    // =========================================================================
+    // Resize & Render Loop
+    // =========================================================================
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function animate() {
+      requestAnimationFrame(animate);
+      orbit.update();
+      renderer.render(scene, camera);
+    }
+
+    buildOdontogram();
+    syncUnitsWithOrder();
+    loadManifest();
+    animate();
+  </script>
+</body>
+</html>
