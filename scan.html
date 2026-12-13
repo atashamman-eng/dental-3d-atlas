@@ -50,24 +50,24 @@
     /* Top Header */
     .topbar {
       position: fixed; top: 0; left: 0; right: 0; z-index: 30;
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
       padding: 8px 10px;
       background: linear-gradient(180deg, rgba(9,13,22,0.96) 0%, rgba(9,13,22,0.74) 100%);
       border-bottom: 1px solid var(--border);
       backdrop-filter: blur(10px);
     }
     .brand {
-      display: flex; align-items: center; gap: 7px; font-weight: 800; font-size: 13px;
+      display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13px;
       white-space: nowrap;
     }
     .brand-badge {
       padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
       background: rgba(34, 197, 94, 0.16); color: #86efac; border: 1px solid rgba(34, 197, 94, 0.35);
     }
-    .top-actions { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .top-actions { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
     .icon-btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg-card); color: var(--text-primary);
       font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
       text-decoration: none; transition: all 0.15s ease;
@@ -122,19 +122,25 @@
     /* Empty State Overlay */
     #empty-overlay {
       position: fixed; inset: 0; z-index: 15; pointer-events: none;
-      display: flex; align-items: center; justify-content: center; padding: 20px;
+      display: flex; align-items: center; justify-content: center; padding: 18px;
     }
     #empty-overlay.hidden { display: none; }
     .empty-card {
-      pointer-events: auto; width: 100%; max-width: 390px;
-      background: rgba(15, 23, 42, 0.9); border: 1px dashed rgba(56, 189, 248, 0.45);
-      border-radius: 18px; padding: 22px 18px; text-align: center;
+      pointer-events: auto; width: 100%; max-width: 400px;
+      background: rgba(15, 23, 42, 0.92); border: 1px dashed rgba(56, 189, 248, 0.45);
+      border-radius: 18px; padding: 20px 16px; text-align: center;
       backdrop-filter: blur(12px); box-shadow: 0 20px 50px rgba(0,0,0,0.55);
-      margin-bottom: 120px;
+      margin-bottom: 110px;
     }
-    .empty-icon { font-size: 38px; margin-bottom: 8px; }
+    .empty-icon { font-size: 36px; margin-bottom: 6px; }
     .empty-title { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
-    .empty-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 14px; }
+    .empty-desc { font-size: 12px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 12px; }
+    .empty-stack { display: flex; flex-direction: column; gap: 8px; }
+    .badge-row { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+    .format-pill {
+      font-size: 10px; font-weight: 700; padding: 3px 7px; border-radius: 999px;
+      background: rgba(56, 189, 248, 0.12); border: 1px solid rgba(56, 189, 248, 0.28); color: #7dd3fc;
+    }
 
     /* Toast */
     #toast {
@@ -186,7 +192,7 @@
       border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary);
       font-size: 12px; cursor: pointer;
     }
-    .dock-body { max-height: 36vh; overflow-y: auto; padding: 10px 12px 12px; }
+    .dock-body { max-height: 37vh; overflow-y: auto; padding: 10px 12px 12px; }
     .dock.collapsed .dock-body { display: none; }
 
     .tab-pane { display: none; }
@@ -221,6 +227,20 @@
     .btn.warning { background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
     .btn.danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
     .btn.sm { padding: 6px 8px; font-size: 11px; }
+
+    /* Exocad Color Swatches */
+    .swatch-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .swatch-btn {
+      display: flex; align-items: center; justify-content: center; gap: 5px;
+      padding: 6px 5px; border-radius: 8px; border: 1px solid var(--border);
+      background: rgba(15, 23, 42, 0.85); color: var(--text-primary);
+      font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .swatch-btn.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.2); color: #fff; }
+    .swatch-dot {
+      width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.35);
+      display: inline-block; flex-shrink: 0;
+    }
 
     .slider-row {
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
@@ -261,6 +281,10 @@
       background: #1e293b; color: #e2e8f0; font-size: 11px; cursor: pointer;
     }
     .mini-icon.off { opacity: 0.45; }
+    .layer-color-input {
+      width: 24px; height: 24px; padding: 0; border: 1px solid var(--border);
+      border-radius: 6px; background: transparent; cursor: pointer;
+    }
 
     /* Measurement List */
     .measure-item {
@@ -282,17 +306,21 @@
 
     @media (min-width: 960px) {
       .dock {
-        top: 48px; bottom: 0; left: auto; right: 0; width: 360px;
+        top: 48px; bottom: 0; left: auto; right: 0; width: 365px;
         border-top: none; border-left: 1px solid var(--border);
       }
       .dock-body { max-height: calc(100vh - 98px); }
-      .hud-strip { right: 372px; }
-      #file-hint-banner { right: 372px; }
-      .empty-card { margin-right: 340px; margin-bottom: 0; }
+      .hud-strip { right: 377px; }
+      #file-hint-banner { right: 377px; }
+      .empty-card { margin-right: 345px; margin-bottom: 0; }
     }
   </style>
 </head>
 <body>
+  <!-- Hidden File Inputs (NO accept attr so Android/Telegram WebView allows .STL/.PLY/.OBJ/.ZIP!) -->
+  <input id="file-input-single" type="file" style="display:none" />
+  <input id="file-input-multi" type="file" multiple style="display:none" />
+
   <div id="viewport-wrap"></div>
 
   <!-- Top Bar -->
@@ -302,8 +330,9 @@
       <span class="brand-badge">VIEWER</span>
     </div>
     <div class="top-actions">
-      <button class="icon-btn primary" id="btn-top-open">📂 Open Scan</button>
-      <button class="icon-btn" id="btn-snapshot" title="Save HD Screenshot">📸</button>
+      <button class="icon-btn" id="btn-top-add" type="button">➕ Add</button>
+      <button class="icon-btn primary" id="btn-top-load" type="button">📂 Load</button>
+      <button class="icon-btn" id="btn-snapshot" type="button" title="Save HD Screenshot">📸</button>
       <a class="icon-btn gold" href="./design.html" id="link-to-cad">👑 CAD</a>
     </div>
   </div>
@@ -311,7 +340,7 @@
   <!-- Hint Banner if file query param came from Telegram Bot -->
   <div id="file-hint-banner">
     <span>📎 Ready to inspect: <b id="hint-filename"></b></span>
-    <button class="btn sm primary" id="btn-hint-pick" style="width:auto;padding:5px 10px;">Select File</button>
+    <button class="btn sm primary" id="btn-hint-pick" type="button" style="width:auto;padding:5px 10px;">Select File</button>
   </div>
 
   <!-- Floating HUD -->
@@ -322,27 +351,41 @@
       <span>Tris: <b id="stat-tris">0</b></span>
     </div>
     <div class="cam-pills">
-      <button class="cam-pill" data-view="top">Top</button>
-      <button class="cam-pill" data-view="bottom">Bot</button>
-      <button class="cam-pill" data-view="front">Front</button>
-      <button class="cam-pill" data-view="right">R</button>
-      <button class="cam-pill" data-view="left">L</button>
-      <button class="cam-pill" id="btn-toggle-ortho">Ortho</button>
-      <button class="cam-pill" data-view="reset">Reset</button>
+      <button class="cam-pill" data-view="top" type="button">Top</button>
+      <button class="cam-pill" data-view="bottom" type="button">Bot</button>
+      <button class="cam-pill" data-view="front" type="button">Front</button>
+      <button class="cam-pill" data-view="right" type="button">R</button>
+      <button class="cam-pill" data-view="left" type="button">L</button>
+      <button class="cam-pill" id="btn-toggle-ortho" type="button">Ortho</button>
+      <button class="cam-pill" data-view="reset" type="button">Reset</button>
     </div>
   </div>
 
-  <!-- Empty State Dropzone -->
+  <!-- Empty State Dropzone (Exact Android-Safe Dual File Picker Buttons) -->
   <div id="empty-overlay">
     <div class="empty-card">
       <div class="empty-icon">🦷</div>
       <div class="empty-title">3D Intraoral Scan Viewer</div>
       <div class="empty-desc">
-        Load <b>STL, PLY (Color), OBJ, GLB</b> or multi-jaw <b>ZIP</b> archives directly on your device with zero server upload delay.
+        Select a 3D dental scan (<b>.STL</b>, <b>.PLY</b>, <b>.OBJ</b>, <b>.GLB</b>) or a <b>.ZIP</b> archive containing multiple jaws.
       </div>
-      <div class="grid-2">
-        <button class="btn primary" id="btn-empty-load">📂 Select Scan(s)</button>
-        <button class="btn warning" id="btn-empty-demo">⚡ Demo Arches</button>
+      <div class="empty-stack">
+        <button class="btn primary" id="btn-pick-single" type="button" style="padding:10px;">
+          📂 Select Scan File or .ZIP Archive
+        </button>
+        <button class="btn" id="btn-pick-multi" type="button" style="padding:10px;">
+          📑 Select Multiple Scan Files (1, 2, 3...)
+        </button>
+        <button class="btn warning" id="btn-empty-demo" type="button" style="padding:9px;">
+          🧪 Load Sample Upper &amp; Lower Jaws
+        </button>
+      </div>
+      <div class="badge-row">
+        <span class="format-pill">.STL</span>
+        <span class="format-pill">.PLY (Color)</span>
+        <span class="format-pill">.OBJ</span>
+        <span class="format-pill">.GLB</span>
+        <span class="format-pill">.ZIP</span>
       </div>
     </div>
   </div>
@@ -356,28 +399,28 @@
   <!-- Toast -->
   <div id="toast"></div>
 
-  <!-- Multi-File Input -->
-  <input type="file" id="scan-file-input" accept=".stl,.ply,.obj,.glb,.gltf,.zip" multiple hidden />
-
   <!-- Bottom / Side Dock -->
   <div class="dock" id="viewer-dock">
     <div class="dock-header">
       <div class="step-tabs">
-        <button class="step-tab active" data-tab="tab-layers">1. Scans &amp; Jaws</button>
-        <button class="step-tab" data-tab="tab-display">2. Display &amp; Quality</button>
-        <button class="step-tab" data-tab="tab-measure">3. Measure &amp; Slice</button>
-        <button class="step-tab" data-tab="tab-occlusion">4. Occlusion Map</button>
+        <button class="step-tab active" data-tab="tab-layers" type="button">1. Scans &amp; Jaws</button>
+        <button class="step-tab" data-tab="tab-display" type="button">2. Color &amp; Quality</button>
+        <button class="step-tab" data-tab="tab-measure" type="button">3. Measure &amp; Slice</button>
+        <button class="step-tab" data-tab="tab-occlusion" type="button">4. Occlusion Map</button>
       </div>
-      <button class="collapse-btn" id="btn-collapse-dock">▾</button>
+      <button class="collapse-btn" id="btn-collapse-dock" type="button">▾</button>
     </div>
 
     <div class="dock-body">
       <!-- TAB 1: SCANS & LAYERS -->
       <div class="tab-pane active" id="tab-layers">
-        <div class="grid-3" style="margin-bottom:8px;">
-          <button class="btn sm primary" id="btn-add-files">＋ Add Files</button>
-          <button class="btn sm warning" id="btn-demo-arches">⚡ Demo Jaws</button>
-          <button class="btn sm danger" id="btn-clear-all">🗑 Clear All</button>
+        <div class="grid-2" style="margin-bottom:6px;">
+          <button class="btn sm primary" id="btn-tab-add-single" type="button">📂 Add Single / ZIP</button>
+          <button class="btn sm" id="btn-tab-add-multi" type="button">📑 Add Multiple Files</button>
+        </div>
+        <div class="grid-2" style="margin-bottom:8px;">
+          <button class="btn sm warning" id="btn-demo-arches" type="button">🧪 Demo Jaws</button>
+          <button class="btn sm danger" id="btn-clear-all" type="button">🗑 Clear All</button>
         </div>
 
         <div class="section-title">
@@ -386,34 +429,52 @@
         </div>
         <div id="layers-list">
           <div class="card" style="text-align:center;color:var(--text-secondary);font-size:12px;">
-            No scans loaded yet. Tap <b>Add Files</b> to open Upper/Lower STL, PLY, OBJ, GLB or ZIP.
+            No scans loaded yet. Use the buttons above to load STL, PLY, OBJ, GLB or ZIP files.
           </div>
         </div>
       </div>
 
-      <!-- TAB 2: DISPLAY, SHADING & RENDER QUALITY -->
+      <!-- TAB 2: COLOR, SHADING & 4-TIER RENDER QUALITY -->
       <div class="tab-pane" id="tab-display">
         <div class="card">
-          <div class="section-title"><span>4-Stage Render Quality</span></div>
+          <div class="section-title"><span>🎨 Exocad Model Color</span></div>
+          <div class="swatch-grid">
+            <button class="swatch-btn active" data-exocolor="#E2B857" type="button">
+              <span class="swatch-dot" style="background:#E2B857;"></span>Yellow
+            </button>
+            <button class="swatch-btn" data-exocolor="#E6D7B8" type="button">
+              <span class="swatch-dot" style="background:#E6D7B8;"></span>Cream
+            </button>
+            <button class="swatch-btn" data-exocolor="#58B89C" type="button">
+              <span class="swatch-dot" style="background:#58B89C;"></span>Green
+            </button>
+            <button class="swatch-btn" data-exocolor="#F4F4F6" type="button">
+              <span class="swatch-dot" style="background:#F4F4F6;"></span>White
+            </button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title"><span>⚡ 4-Tier Render Quality</span></div>
           <div class="grid-4">
-            <button class="btn sm" data-quality="low">1. Fast</button>
-            <button class="btn sm active" data-quality="standard">2. Std</button>
-            <button class="btn sm" data-quality="high">3. High</button>
-            <button class="btn sm" data-quality="ultra">4. Ultra</button>
+            <button class="btn sm" data-quality="low" type="button">Low</button>
+            <button class="btn sm" data-quality="fast" type="button">Normal</button>
+            <button class="btn sm active" data-quality="medium" type="button">Standard</button>
+            <button class="btn sm" data-quality="high" type="button">High HD</button>
           </div>
         </div>
 
         <div class="card">
           <div class="section-title"><span>Clinical Shading Mode</span></div>
           <div class="grid-3" style="margin-bottom:6px;">
-            <button class="btn sm active" data-shader="original">🎨 Natural</button>
-            <button class="btn sm" data-shader="stone">🗿 Stone</button>
-            <button class="btn sm" data-shader="ceramic">✨ Ceramic</button>
+            <button class="btn sm active" data-shader="original" type="button">🎨 Natural</button>
+            <button class="btn sm" data-shader="stone" type="button">🗿 Stone</button>
+            <button class="btn sm" data-shader="ceramic" type="button">✨ Ceramic</button>
           </div>
           <div class="grid-3">
-            <button class="btn sm" data-shader="clay">🧱 Clay</button>
-            <button class="btn sm" data-shader="xray">🩻 X-Ray</button>
-            <button class="btn sm" data-shader="wire">🕸 Wire</button>
+            <button class="btn sm" data-shader="clay" type="button">🧱 Clay</button>
+            <button class="btn sm" data-shader="xray" type="button">🩻 X-Ray</button>
+            <button class="btn sm" data-shader="wire" type="button">🕸 Wire</button>
           </div>
         </div>
 
@@ -430,8 +491,8 @@
             <span class="slider-val" id="val-jaw-explode">0.0 mm</span>
           </div>
           <div class="grid-2" style="margin-top:6px;">
-            <button class="btn sm" id="btn-toggle-grid">⊞ Grid: ON</button>
-            <button class="btn sm" id="btn-toggle-bg">🌗 Light BG</button>
+            <button class="btn sm" id="btn-toggle-grid" type="button">⊞ Grid: ON</button>
+            <button class="btn sm" id="btn-toggle-bg" type="button">🌗 Light BG</button>
           </div>
         </div>
       </div>
@@ -444,8 +505,8 @@
             <span id="ruler-status" style="color:var(--warning);">OFF</span>
           </div>
           <div class="grid-2" style="margin-bottom:8px;">
-            <button class="btn primary" id="btn-toggle-ruler">📏 Ruler: OFF</button>
-            <button class="btn danger" id="btn-clear-measures">🗑 Clear All</button>
+            <button class="btn primary" id="btn-toggle-ruler" type="button">📏 Ruler: OFF</button>
+            <button class="btn danger" id="btn-clear-measures" type="button">🗑 Clear All</button>
           </div>
           <div id="measurements-list" style="font-size:11px;color:var(--text-secondary);">
             Enable Ruler, then tap any 2 points on the scan to measure distance in mm.
@@ -455,13 +516,13 @@
         <div class="card">
           <div class="section-title">
             <span>Cross-Section Slicer</span>
-            <button class="cam-pill" id="btn-flip-clip">⇄ Flip Side</button>
+            <button class="cam-pill" id="btn-flip-clip" type="button">⇄ Flip Side</button>
           </div>
           <div class="grid-4" style="margin-bottom:8px;">
-            <button class="btn sm active" data-clip="off">Off</button>
-            <button class="btn sm" data-clip="x">Sagittal X</button>
-            <button class="btn sm" data-clip="y">Axial Y</button>
-            <button class="btn sm" data-clip="z">Coronal Z</button>
+            <button class="btn sm active" data-clip="off" type="button">Off</button>
+            <button class="btn sm" data-clip="x" type="button">Sagittal X</button>
+            <button class="btn sm" data-clip="y" type="button">Axial Y</button>
+            <button class="btn sm" data-clip="z" type="button">Coronal Z</button>
           </div>
           <div class="slider-row">
             <span class="slider-label">Slice Position</span>
@@ -479,8 +540,8 @@
             Computes true 3D clearance between the first two visible jaw layers (Upper vs Lower) to highlight occlusal contacts and bite clearances.
           </p>
           <div class="grid-2" style="margin-bottom:6px;">
-            <button class="btn warning" id="btn-run-occlusion">🌡 Compute Map</button>
-            <button class="btn" id="btn-reset-occlusion">⟲ Clear Map</button>
+            <button class="btn warning" id="btn-run-occlusion" type="button">🌡 Compute Map</button>
+            <button class="btn" id="btn-reset-occlusion" type="button">⟲ Clear Map</button>
           </div>
           <div class="heatmap-legend">
             <span>&lt;0.1mm Contact</span>
@@ -523,10 +584,12 @@
     // State
     // =========================================================================
     const state = {
-      layers: [],              // { id, name, role: 'upper'|'lower'|'bite'|'scan', mesh, hasVertexColors, defaultColor, visible, opacity, baseY, occlusionOn }
+      layers: [],
       nextLayerId: 1,
-      sharedOffset: null,      // THREE.Vector3 so multi-jaw scans stay in true occlusion!
-      quality: 'standard',
+      sharedOffset: null,
+      appendNextPick: false,
+      activeExoHex: '#E2B857',
+      quality: 'medium',
       shaderMode: 'original',
       jawExplode: 0,
       lightBg: false,
@@ -535,7 +598,7 @@
       rulerMode: false,
       rulerPendingPoint: null,
       rulerPendingPin: null,
-      measurements: [],        // { id, p1, p2, dist, group }
+      measurements: [],
       nextMeasureId: 1,
       clipAxis: 'off',
       clipFlip: 1,
@@ -621,7 +684,7 @@
     // UI Helpers (Toast & Loader)
     // =========================================================================
     let toastTimer = null;
-    function showToast(msg, duration = 2600) {
+    function showToast(msg, duration = 2800) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
@@ -635,22 +698,22 @@
     }
 
     // =========================================================================
-    // Quality & Material Engine
+    // 4-Tier Render Quality & Material Engine
     // =========================================================================
     function applyQualityPreset(preset) {
       state.quality = preset;
       const dpr = window.devicePixelRatio || 1;
       if (preset === 'low') {
-        renderer.setPixelRatio(1);
+        renderer.setPixelRatio(0.85);
         renderer.toneMapping = THREE.LinearToneMapping;
-      } else if (preset === 'standard') {
+      } else if (preset === 'fast') {
+        renderer.setPixelRatio(1.0);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      } else if (preset === 'medium') {
         renderer.setPixelRatio(Math.min(dpr, 1.5));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      } else if (preset === 'high') {
-        renderer.setPixelRatio(Math.min(dpr, 2.0));
-        renderer.toneMapping = THREE.ACESFilmicToneMapping;
       } else {
-        renderer.setPixelRatio(Math.min(dpr, 2.5));
+        renderer.setPixelRatio(Math.min(dpr, 2.25));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
       }
       document.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('active', b.dataset.quality === preset));
@@ -680,6 +743,8 @@
       }
 
       const mode = state.shaderMode;
+      const baseColor = new THREE.Color(layer.colorHex);
+
       if (mode === 'xray') {
         return new THREE.MeshPhysicalMaterial({
           color: 0x38bdf8,
@@ -695,7 +760,7 @@
 
       if (mode === 'wire') {
         return new THREE.MeshStandardMaterial({
-          color: layer.defaultColor,
+          color: baseColor,
           roughness: 0.5,
           metalness: 0.05,
           wireframe: true,
@@ -706,9 +771,8 @@
       }
 
       if (mode === 'stone') {
-        const stoneColor = layer.role === 'lower' ? 0xd9c6a5 : (layer.role === 'upper' ? 0xe8d9be : 0xdccbb2);
         return new THREE.MeshStandardMaterial({
-          color: stoneColor,
+          color: baseColor,
           roughness: 0.72,
           metalness: 0.02,
           side: THREE.DoubleSide,
@@ -721,9 +785,9 @@
       if (mode === 'ceramic') {
         return new THREE.MeshPhysicalMaterial({
           color: 0xf7f3ea,
-          roughness: state.quality === 'ultra' ? 0.14 : 0.22,
+          roughness: state.quality === 'high' ? 0.14 : 0.22,
           metalness: 0.03,
-          clearcoat: state.quality === 'ultra' ? 0.65 : 0.35,
+          clearcoat: state.quality === 'high' ? 0.65 : 0.35,
           clearcoatRoughness: 0.18,
           side: THREE.DoubleSide,
           transparent,
@@ -744,12 +808,12 @@
         });
       }
 
-      // Default: 'original' (uses intraoral vertex colors if present, otherwise natural arch color)
-      const useVColor = layer.hasVertexColors;
+      // Default: 'original' (uses intraoral vertex colors if present & user hasn't forced solid color)
+      const useVColor = layer.hasVertexColors && !layer.overrideVertexColor;
       return new THREE.MeshStandardMaterial({
-        color: useVColor ? 0xffffff : layer.defaultColor,
+        color: useVColor ? 0xffffff : baseColor,
         vertexColors: useVColor,
-        roughness: state.quality === 'ultra' ? 0.34 : 0.44,
+        roughness: state.quality === 'high' ? 0.34 : 0.44,
         metalness: 0.04,
         side: THREE.DoubleSide,
         transparent,
@@ -768,7 +832,7 @@
     }
 
     // =========================================================================
-    // Multi-Format & ZIP File Parsing
+    // Multi-Format & ZIP File Parsing (Crash-Safe Multi-Mesh Support)
     // =========================================================================
     function classifyRole(filename) {
       const low = filename.toLowerCase();
@@ -778,12 +842,29 @@
       return 'scan';
     }
 
-    function defaultColorForRole(role, index) {
-      if (role === 'upper') return 0xe8d9c5;
-      if (role === 'lower') return 0xd5dff0;
-      if (role === 'bite')  return 0xb6e8c8;
-      const palette = [0xe8d9c5, 0xd5dff0, 0xf2d1d5, 0xd4ece0];
-      return palette[index % palette.length];
+    function safeMergeGeometries(geoList) {
+      if (geoList.length === 1) return geoList[0];
+      const positions = [];
+      const colors = [];
+      let allHaveColors = geoList.every(g => !!g.attributes.color);
+
+      for (const raw of geoList) {
+        const g = raw.index ? raw.toNonIndexed() : raw;
+        const pos = g.attributes.position;
+        const col = allHaveColors ? g.attributes.color : null;
+        for (let i = 0; i < pos.count; i++) {
+          positions.push(pos.getX(i), pos.getY(i), pos.getZ(i));
+          if (col) colors.push(col.getX(i), col.getY(i), col.getZ(i));
+        }
+        if (g !== raw) g.dispose();
+      }
+      const merged = new THREE.BufferGeometry();
+      merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      if (allHaveColors && colors.length === positions.length) {
+        merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      }
+      merged.computeVertexNormals();
+      return merged;
     }
 
     function parseGlbBuffer(buffer) {
@@ -795,18 +876,21 @@
             if (c.isMesh && c.geometry) {
               const g = c.geometry.clone();
               g.applyMatrix4(c.matrixWorld);
-              g.computeVertexNormals();
               geometries.push(g);
             }
           });
           if (geometries.length === 0) reject(new Error('No mesh found inside GLB'));
-          else resolve(geometries[0]);
+          else {
+            const merged = safeMergeGeometries(geometries);
+            merged.computeVertexNormals();
+            resolve(merged);
+          }
         }, reject);
       });
     }
 
-    async function parseSingleBuffer(name, arrayBuffer, textString = null) {
-      const ext = name.toLowerCase().split('.').pop();
+    async function parseSingleBuffer(name, arrayBuffer) {
+      const ext = (name.toLowerCase().split('.').pop() || '').trim();
       if (ext === 'stl') {
         const geo = stlLoader.parse(arrayBuffer);
         geo.computeVertexNormals();
@@ -815,7 +899,6 @@
       if (ext === 'ply') {
         const geo = plyLoader.parse(arrayBuffer);
         geo.computeVertexNormals();
-        // Normalize uint8 colors if needed
         const col = geo.attributes.color;
         if (col && col.array instanceof Uint8Array) {
           const floats = new Float32Array(col.count * 3);
@@ -825,32 +908,37 @@
         return geo;
       }
       if (ext === 'obj') {
-        const text = textString ?? new TextDecoder().decode(arrayBuffer);
+        const text = new TextDecoder().decode(arrayBuffer);
         const group = objLoader.parse(text);
-        let first = null;
-        group.traverse(c => {
-          if (c.isMesh && !first) {
-            first = c.geometry;
-            first.computeVertexNormals();
-          }
-        });
-        if (!first) throw new Error('No mesh geometry found in OBJ');
-        return first;
+        const geos = [];
+        group.traverse(c => { if (c.isMesh && c.geometry) geos.push(c.geometry.clone()); });
+        if (geos.length === 0) throw new Error('No mesh geometry found in OBJ');
+        const merged = safeMergeGeometries(geos);
+        merged.computeVertexNormals();
+        return merged;
       }
       if (ext === 'glb' || ext === 'gltf') {
         return await parseGlbBuffer(arrayBuffer);
       }
-      throw new Error(`Unsupported format: .${ext}`);
+      throw new Error(`Unsupported file format (.${ext}). Use STL, PLY, OBJ, GLB, or ZIP.`);
     }
 
-    async function handleIncomingFiles(fileList) {
+    async function handleIncomingFiles(fileList, append = true) {
       if (!fileList || fileList.length === 0) return;
+
+      // Snapshot File objects immediately before resetting input value!
+      const files = Array.from(fileList);
+
+      if (!append && state.layers.length > 0) {
+        clearAllLayers();
+      }
+
       setLoading(true, 'Parsing 3D scan files...');
       let loadedCount = 0;
 
       try {
-        for (const file of Array.from(fileList)) {
-          const ext = file.name.toLowerCase().split('.').pop();
+        for (const file of files) {
+          const ext = (file.name.toLowerCase().split('.').pop() || '').trim();
           if (ext === 'zip') {
             setLoading(true, `Extracting ZIP: ${file.name}...`);
             const zip = await JSZip.loadAsync(file);
@@ -861,7 +949,7 @@
               }
             });
             if (entries.length === 0) {
-              showToast(`⚠️ No 3D scan files found inside ${file.name}`);
+              showToast(`⚠️ No STL/PLY/OBJ/GLB scan found inside ${file.name}`);
               continue;
             }
             for (const entry of entries) {
@@ -882,7 +970,7 @@
         }
       } catch (err) {
         console.error(err);
-        showToast(`❌ Error: ${err.message}`, 3600);
+        showToast(`❌ ${err.message}`, 3800);
       } finally {
         setLoading(false);
       }
@@ -900,7 +988,6 @@
       const bb = geometry.boundingBox;
       const center = bb.getCenter(new THREE.Vector3());
 
-      // Establish shared coordinate origin from the very first layer so Upper & Lower remain aligned!
       if (!state.sharedOffset) {
         state.sharedOffset = center.clone();
       }
@@ -910,14 +997,21 @@
       const hasVertexColors = !!geometry.attributes.color;
       const originalColorAttr = hasVertexColors ? geometry.attributes.color.clone() : null;
 
+      // Subtle distinct tint if multiple jaws are loaded without vertex colors
+      let initialHex = state.activeExoHex;
+      if (state.layers.length > 0 && state.activeExoHex === '#E2B857') {
+        initialHex = role === 'lower' ? '#E6D7B8' : '#E2B857';
+      }
+
       const layer = {
         id: state.nextLayerId++,
         name,
         role,
         mesh: null,
         hasVertexColors,
+        overrideVertexColor: false,
         originalColorAttr,
-        defaultColor: defaultColorForRole(role, state.layers.length),
+        colorHex: initialHex,
         visible: true,
         opacity: 1.0,
         baseY: 0,
@@ -961,7 +1055,6 @@
           nonIdx.dispose();
         };
 
-        // Parabolic Gingival Horseshoe Base
         const curvePts = [];
         for (let t = -1; t <= 1.001; t += 0.1) {
           const x = t * 24;
@@ -974,7 +1067,6 @@
         appendGeo(gumGeo, 0.86, 0.56, 0.62);
         gumGeo.dispose();
 
-        // 14 Anatomical Teeth along the horseshoe curve
         for (let i = 0; i < 14; i++) {
           const u = (i + 0.5) / 14;
           const pt = archCurve.getPoint(u);
@@ -988,7 +1080,6 @@
           const tp = toothGeo.attributes.position;
           for (let k = 0; k < tp.count; k++) {
             let vx = tp.getX(k), vy = tp.getY(k), vz = tp.getZ(k);
-            // Occlusal surface cusps pointing toward Y = 0 plane
             const towardOccl = isUpper ? (vy < -h * 0.25) : (vy > h * 0.25);
             if (towardOccl && isMolar) {
               const cusp = Math.cos(vx * 0.8) * Math.cos(vz * 0.8) * 0.75;
@@ -997,7 +1088,6 @@
             tp.setXYZ(k, vx, vy, vz * (rz / rx));
           }
           toothGeo.translate(pt.x, ySign * (3.6 + (isMolar ? 0.2 : 0.0)), pt.z + (isUpper ? 0.6 : 0.0));
-          // Slight enamel shade variation
           appendGeo(toothGeo, 0.95, 0.92, 0.84);
           toothGeo.dispose();
         }
@@ -1016,7 +1106,7 @@
 
       setLoading(false);
       frameAllLayers();
-      showToast('⚡ Demo Upper & Lower color arches loaded!');
+      showToast('🧪 Sample Upper & Lower arches loaded!');
     }
 
     // =========================================================================
@@ -1083,7 +1173,7 @@
     function renderLayersList() {
       const container = document.getElementById('layers-list');
       if (state.layers.length === 0) {
-        container.innerHTML = `<div class="card" style="text-align:center;color:var(--text-secondary);font-size:12px;">No scans loaded yet. Tap <b>Add Files</b> to open STL, PLY, OBJ, GLB or ZIP.</div>`;
+        container.innerHTML = `<div class="card" style="text-align:center;color:var(--text-secondary);font-size:12px;">No scans loaded yet. Use the buttons above to load STL, PLY, OBJ, GLB or ZIP files.</div>`;
         return;
       }
       container.innerHTML = '';
@@ -1098,9 +1188,10 @@
               <span>${layer.name}</span>
             </div>
             <div class="layer-actions">
-              <button class="mini-icon ${layer.visible ? '' : 'off'}" data-act="vis">${layer.visible ? '👁' : '🙈'}</button>
-              <button class="mini-icon" data-act="focus">🎯</button>
-              <button class="mini-icon" data-act="del" style="color:#fca5a5;">✕</button>
+              <input type="color" class="layer-color-input" value="${layer.colorHex}" title="Layer Color" />
+              <button class="mini-icon ${layer.visible ? '' : 'off'}" data-act="vis" type="button">${layer.visible ? '👁' : '🙈'}</button>
+              <button class="mini-icon" data-act="focus" type="button">🎯</button>
+              <button class="mini-icon" data-act="del" type="button" style="color:#fca5a5;">✕</button>
             </div>
           </div>
           <div class="slider-row" style="margin-bottom:0;">
@@ -1109,6 +1200,12 @@
             <span class="slider-val">${Math.round(layer.opacity * 100)}%</span>
           </div>
         `;
+        div.querySelector('.layer-color-input').addEventListener('input', (e) => {
+          layer.colorHex = e.target.value;
+          layer.overrideVertexColor = true;
+          layer.mesh.material?.dispose();
+          layer.mesh.material = buildLayerMaterial(layer);
+        });
         div.querySelector('[data-act="vis"]').addEventListener('click', () => {
           layer.visible = !layer.visible;
           layer.mesh.visible = layer.visible;
@@ -1313,7 +1410,6 @@
           targetLayer.mesh.updateMatrixWorld(true);
           refLayer.mesh.updateMatrixWorld(true);
 
-          // Build spatial hash grid for reference arch
           const cellSize = 1.8;
           const grid = new Map();
           const refPos = refLayer.mesh.geometry.attributes.position;
@@ -1327,7 +1423,6 @@
             grid.get(key).push(v.clone());
           }
 
-          // Evaluate clearance on target arch
           const tGeo = targetLayer.mesh.geometry;
           const tPos = tGeo.attributes.position;
           const colors = new Float32Array(tPos.count * 3);
@@ -1424,22 +1519,49 @@
     wrap.addEventListener('dragover', (e) => { e.preventDefault(); });
     wrap.addEventListener('drop', (e) => {
       e.preventDefault();
-      if (e.dataTransfer?.files?.length) handleIncomingFiles(e.dataTransfer.files);
+      if (e.dataTransfer?.files?.length) handleIncomingFiles(e.dataTransfer.files, true);
     });
 
     // =========================================================================
-    // Event Wiring
+    // Dual Android-Safe File Picker Wiring (Exact pattern from working v46)
     // =========================================================================
-    const fileInput = document.getElementById('scan-file-input');
-    const triggerFilePick = () => fileInput.click();
-    document.getElementById('btn-top-open').addEventListener('click', triggerFilePick);
-    document.getElementById('btn-empty-load').addEventListener('click', triggerFilePick);
-    document.getElementById('btn-add-files').addEventListener('click', triggerFilePick);
-    document.getElementById('btn-hint-pick').addEventListener('click', triggerFilePick);
-    fileInput.addEventListener('change', (e) => {
-      handleIncomingFiles(e.target.files);
+    const inputSingle = document.getElementById('file-input-single');
+    const inputMulti = document.getElementById('file-input-multi');
+
+    function openSinglePicker(append) {
+      state.appendNextPick = append;
+      inputSingle.value = '';
+      inputSingle.click();
+    }
+
+    function openMultiPicker(append) {
+      state.appendNextPick = append;
+      inputMulti.value = '';
+      inputMulti.click();
+    }
+
+    inputSingle.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleIncomingFiles(e.target.files, state.appendNextPick);
+      }
       e.target.value = '';
     });
+
+    inputMulti.addEventListener('change', (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        handleIncomingFiles(e.target.files, state.appendNextPick);
+      }
+      e.target.value = '';
+    });
+
+    // Buttons -> Pickers
+    document.getElementById('btn-pick-single').addEventListener('click', () => openSinglePicker(false));
+    document.getElementById('btn-pick-multi').addEventListener('click', () => openMultiPicker(false));
+    document.getElementById('btn-top-load').addEventListener('click', () => openSinglePicker(false));
+    document.getElementById('btn-top-add').addEventListener('click', () => openMultiPicker(true));
+    document.getElementById('btn-hint-pick').addEventListener('click', () => openSinglePicker(false));
+    document.getElementById('btn-tab-add-single').addEventListener('click', () => openSinglePicker(true));
+    document.getElementById('btn-tab-add-multi').addEventListener('click', () => openMultiPicker(true));
 
     document.getElementById('btn-empty-demo').addEventListener('click', generateDemoArches);
     document.getElementById('btn-demo-arches').addEventListener('click', generateDemoArches);
@@ -1484,17 +1606,35 @@
     });
     document.getElementById('btn-toggle-ortho').addEventListener('click', toggleOrthoCamera);
 
-    // Quality & Shader Presets
+    // Exocad Model Color Swatches
+    document.querySelectorAll('[data-exocolor]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const hex = btn.dataset.exocolor;
+        state.activeExoHex = hex;
+        document.querySelectorAll('[data-exocolor]').forEach(b => b.classList.toggle('active', b === btn));
+        state.layers.forEach(l => {
+          l.colorHex = hex;
+          l.overrideVertexColor = true;
+        });
+        renderLayersList();
+        refreshAllMaterials();
+      });
+    });
+
+    // 4-Tier Quality & Shader Presets
     document.querySelectorAll('[data-quality]').forEach(btn => {
       btn.addEventListener('click', () => {
         applyQualityPreset(btn.dataset.quality);
-        showToast(`⚙️ Quality: ${btn.textContent}`);
+        showToast(`⚡ Quality: ${btn.textContent}`);
       });
     });
 
     document.querySelectorAll('[data-shader]').forEach(btn => {
       btn.addEventListener('click', () => {
         state.shaderMode = btn.dataset.shader;
+        if (state.shaderMode === 'original') {
+          state.layers.forEach(l => { l.overrideVertexColor = false; });
+        }
         document.querySelectorAll('[data-shader]').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         refreshAllMaterials();
@@ -1592,7 +1732,7 @@
       renderer.render(scene, activeCamera);
     }
 
-    applyQualityPreset('standard');
+    applyQualityPreset('medium');
     animate();
   </script>
 </body>
