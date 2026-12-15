@@ -16,16 +16,19 @@
   </script>
   <style>
     :root {
-      --bg-main: #0b0f17;
-      --bg-panel: rgba(16, 22, 34, 0.94);
-      --bg-card: rgba(25, 34, 52, 0.92);
-      --bg-hover: rgba(42, 57, 86, 0.95);
-      --border: rgba(148, 163, 184, 0.18);
-      --border-active: rgba(56, 189, 248, 0.72);
-      --text-primary: #f1f5f9;
+      --bg-app: #08090f;
+      --bg-surface: #121521;
+      --bg-card: #171b2b;
+      --bg-elevated: #1e2438;
+      --bg-glass: rgba(16, 20, 34, 0.84);
+      --border: rgba(148, 163, 184, 0.16);
+      --border-strong: rgba(139, 92, 246, 0.55);
+      --text-primary: #f8fafc;
       --text-secondary: #94a3b8;
       --accent: #38bdf8;
-      --accent-strong: #0284c7;
+      --violet: #8b5cf6;
+      --violet-glow: linear-gradient(135deg, #6366f1 0%, #8b5cf6 55%, #a855f7 100%);
+      --cyan-glow: linear-gradient(135deg, #0284c7 0%, #2563eb 100%);
       --success: #22c55e;
       --warning: #f59e0b;
       --danger: #ef4444;
@@ -35,143 +38,442 @@
       --veneer: #ec4899;
       --inlay: #10b981;
       --implant: #3b82f6;
-      --radius: 12px;
+      --radius-lg: 18px;
+      --radius-md: 13px;
       --safe-bottom: env(safe-area-inset-bottom, 0px);
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: var(--bg-main); color: var(--text-primary);
+      overflow: hidden; overscroll-behavior: none;
+      background: var(--bg-app); color: var(--text-primary);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       font-size: 13px;
     }
 
+    /* =====================================================================
+       MULTI-SCREEN LAYOUT (Page 1: Order, Page 2: Scans, Page 3: 3D CAD)
+       ===================================================================== */
+    .screen {
+      position: fixed; inset: 0; width: 100%; height: 100%;
+      display: none; flex-direction: column;
+      background: radial-gradient(circle at 50% -10%, #1d1b3a 0%, #08090f 48%);
+    }
+    .screen.active { display: flex; }
+
+    .screen-scroll {
+      flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 14px 14px calc(102px + var(--safe-bottom));
+      max-width: 720px; width: 100%; margin: 0 auto;
+    }
+
+    /* Page 1 Header (Title + Status Pill like reference layout) */
+    .hero-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      margin-bottom: 12px;
+    }
+    .hero-title {
+      font-size: 24px; font-weight: 800; letter-spacing: -0.4px;
+      margin: 0; color: #fff;
+    }
+    .hero-pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 11px; border-radius: 999px;
+      background: rgba(24, 28, 46, 0.92);
+      border: 1px solid rgba(139, 92, 246, 0.38);
+      font-size: 12px; font-weight: 700; color: #e2e8f0;
+      box-shadow: 0 4px 18px rgba(99, 102, 241, 0.18);
+    }
+    .hero-pill .pill-accent {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 2px 8px; border-radius: 999px;
+      background: var(--violet-glow); color: #fff; font-size: 11px; font-weight: 800;
+    }
+
+    /* Search-Style Patient Name Input */
+    .patient-bar {
+      position: relative; margin-bottom: 11px;
+    }
+    .patient-bar .input-icon {
+      position: absolute; left: 13px; top: 50%; transform: translateY(-50%);
+      font-size: 15px; opacity: 0.65; pointer-events: none;
+    }
+    .patient-bar input {
+      width: 100%; padding: 12px 14px 12px 39px;
+      border-radius: 13px; border: 1px solid var(--border);
+      background: rgba(22, 26, 40, 0.94); color: #fff;
+      font-size: 13.5px; font-weight: 500; outline: none;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease;
+      user-select: text;
+    }
+    .patient-bar input::placeholder { color: #64748b; }
+    .patient-bar input:focus {
+      border-color: rgba(139, 92, 246, 0.7);
+      box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.15);
+    }
+
+    /* Quick Preset Mode Pills Row */
+    .pill-row {
+      display: flex; align-items: center; gap: 7px;
+      overflow-x: auto; padding-bottom: 4px; margin-bottom: 12px;
+      scrollbar-width: none;
+    }
+    .pill-row::-webkit-scrollbar { display: none; }
+    .mode-pill {
+      padding: 7px 13px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(24, 29, 45, 0.9);
+      color: #cbd5e1; font-size: 12px; font-weight: 700;
+      cursor: pointer; white-space: nowrap; touch-action: manipulation;
+      transition: all 0.15s ease;
+    }
+    .mode-pill.active, .mode-pill:active {
+      background: rgba(139, 92, 246, 0.24);
+      border-color: rgba(167, 139, 250, 0.75); color: #fff;
+    }
+
+    /* Featured Wide Banner: Interactive 32-Tooth FDI System */
+    .fdi-banner {
+      border-radius: var(--radius-lg);
+      border: 1px solid rgba(139, 92, 246, 0.42);
+      background: linear-gradient(145deg, rgba(30, 27, 68, 0.92) 0%, rgba(15, 23, 42, 0.96) 55%, rgba(14, 34, 58, 0.94) 100%);
+      padding: 12px 11px 11px; margin-bottom: 13px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255,255,255,0.08);
+      position: relative; overflow: hidden;
+    }
+    .fdi-banner-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 9px;
+    }
+    .fdi-banner-title {
+      display: flex; flex-direction: column; gap: 2px;
+    }
+    .fdi-banner-title strong {
+      font-size: 14px; font-weight: 800; color: #fff; letter-spacing: 0.2px;
+      display: flex; align-items: center; gap: 6px;
+    }
+    .fdi-banner-title span {
+      font-size: 11px; color: #94a3b8;
+    }
+    .fdi-brush-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 10px; border-radius: 999px;
+      background: rgba(15, 23, 42, 0.8); border: 1px solid rgba(255,255,255,0.18);
+      color: #fff; font-size: 11px; font-weight: 700; cursor: pointer;
+      touch-action: manipulation; white-space: nowrap;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+    .arch-strip {
+      background: rgba(8, 11, 20, 0.72); border: 1px solid rgba(148,163,184,0.14);
+      border-radius: 12px; padding: 7px 6px; margin-bottom: 7px;
+    }
+    .arch-caption {
+      display: flex; justify-content: space-between;
+      font-size: 9.5px; font-weight: 700; color: #7c8ca3;
+      margin-bottom: 5px; padding: 0 2px; letter-spacing: 0.4px;
+    }
+    .teeth-row {
+      display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)) 5px repeat(8, minmax(0, 1fr));
+      gap: 2.5px; align-items: center;
+    }
+    .midline {
+      width: 2px; height: 28px; border-radius: 2px; margin: 0 auto;
+      background: linear-gradient(180deg, rgba(56,189,248,0.65), rgba(139,92,246,0.65));
+    }
+    .tooth-cell {
+      min-height: 36px; border-radius: 7px;
+      border: 1px solid rgba(148,163,184,0.2); background: rgba(23, 30, 48, 0.92);
+      color: #cbd5e1; font-size: 10px; font-weight: 800; cursor: pointer;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      padding: 1px 0; touch-action: manipulation; transition: transform 0.1s ease, background 0.14s ease;
+    }
+    .tooth-cell:active { transform: scale(0.92); }
+    .tooth-cell .tag { font-size: 7.5px; font-weight: 800; opacity: 0.92; margin-top: 1px; }
+    .tooth-cell[data-type="crown"]   { background: rgba(245, 158, 11, 0.28); border-color: var(--crown); color: #fef3c7; }
+    .tooth-cell[data-type="coping"]  { background: rgba(6, 182, 212, 0.28);  border-color: var(--coping); color: #cffafe; }
+    .tooth-cell[data-type="pontic"]  { background: rgba(168, 85, 247, 0.32); border-color: var(--pontic); color: #f3e8ff; }
+    .tooth-cell[data-type="veneer"]  { background: rgba(236, 72, 153, 0.28); border-color: var(--veneer); color: #fce7f3; }
+    .tooth-cell[data-type="inlay"]   { background: rgba(16, 185, 129, 0.28); border-color: var(--inlay); color: #d1fae5; }
+    .tooth-cell[data-type="implant"] { background: rgba(59, 130, 246, 0.30); border-color: var(--implant); color: #dbeafe; }
+
+    .fdi-footer-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 7px 9px; border-radius: 10px;
+      background: rgba(168, 85, 247, 0.13); border: 1px solid rgba(168, 85, 247, 0.32);
+      font-size: 11px; color: #e2e8f0;
+    }
+    .fdi-footer-bar .clear-link {
+      background: none; border: none; color: #fca5a5; font-size: 11px;
+      font-weight: 700; cursor: pointer; padding: 2px 6px; white-space: nowrap;
+    }
+
+    /* 2x2 Visual Feature Cards Grid (inspired by reference cards) */
+    .feature-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .feature-card {
+      border-radius: var(--radius-lg); overflow: hidden;
+      border: 1px solid var(--border); background: var(--bg-card);
+      cursor: pointer; touch-action: manipulation; text-align: left; padding: 0;
+      display: flex; flex-direction: column;
+      transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .feature-card:active { transform: scale(0.97); }
+    .feature-card:hover { border-color: rgba(139, 92, 246, 0.6); box-shadow: 0 10px 26px rgba(0,0,0,0.38); }
+
+    .fc-cover {
+      height: 82px; width: 100%; position: relative;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
+    }
+    .fc-cover.c-restoration { background: linear-gradient(135deg, #2e1065 0%, #6d28d9 52%, #d97706 100%); }
+    .fc-cover.c-material    { background: linear-gradient(135deg, #0c4a6e 0%, #0284c7 55%, #38bdf8 100%); }
+    .fc-cover.c-library     { background: linear-gradient(135deg, #064e3b 0%, #059669 52%, #14b8a6 100%); }
+    .fc-cover.c-params      { background: linear-gradient(135deg, #312e81 0%, #4f46e5 55%, #ec4899 100%); }
+
+    .fc-icon {
+      font-size: 32px; filter: drop-shadow(0 6px 12px rgba(0,0,0,0.4));
+    }
+    .fc-badge {
+      position: absolute; top: 8px; right: 8px;
+      padding: 3px 8px; border-radius: 999px;
+      background: rgba(9, 13, 22, 0.72); border: 1px solid rgba(255,255,255,0.22);
+      color: #fff; font-size: 10px; font-weight: 800; backdrop-filter: blur(6px);
+    }
+    .fc-body {
+      padding: 10px 11px 12px; display: flex; flex-direction: column; gap: 4px; flex: 1;
+    }
+    .fc-title { font-size: 13.5px; font-weight: 800; color: #fff; }
+    .fc-sub { font-size: 11px; color: var(--text-secondary); line-height: 1.38; }
+
+    /* Next Step / CTA Button */
+    .cta-btn {
+      width: 100%; padding: 13px 16px; border-radius: 14px; border: none;
+      background: var(--violet-glow); color: #fff;
+      font-size: 14px; font-weight: 800; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      box-shadow: 0 10px 28px rgba(124, 58, 237, 0.36);
+      touch-action: manipulation; transition: transform 0.12s ease;
+    }
+    .cta-btn:active { transform: scale(0.98); }
+    .cta-btn.cyan {
+      background: var(--cyan-glow);
+      box-shadow: 0 10px 28px rgba(2, 132, 199, 0.35);
+    }
+
+    /* =====================================================================
+       PAGE 2: SCAN SELECTION CARDS
+       ===================================================================== */
+    .order-summary-strip {
+      display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+      padding: 10px 12px; border-radius: 14px; margin-bottom: 12px;
+      background: rgba(22, 27, 44, 0.92); border: 1px solid rgba(139, 92, 246, 0.32);
+    }
+    .summary-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+    .sum-chip {
+      padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: rgba(56, 189, 248, 0.14); border: 1px solid rgba(56, 189, 248, 0.32); color: #bae6fd;
+    }
+
+    .scan-card {
+      background: var(--bg-card); border: 1px solid var(--border);
+      border-radius: var(--radius-lg); padding: 13px; margin-bottom: 11px;
+    }
+    .scan-card.loaded {
+      border-color: rgba(34, 197, 94, 0.55);
+      background: linear-gradient(145deg, rgba(20, 40, 32, 0.72), rgba(23, 27, 43, 0.95));
+    }
+    .scan-card-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 8px;
+    }
+    .scan-card-title { font-size: 14px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+    .scan-status {
+      font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      background: rgba(148,163,184,0.14); color: #94a3b8;
+    }
+    .scan-status.ok { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+    .scan-desc { font-size: 11.5px; color: var(--text-secondary); margin: 0 0 10px; line-height: 1.45; }
+
+    /* =====================================================================
+       FLOATING GLASS BOTTOM NAV (Reference Style for Pages 1 & 2)
+       ===================================================================== */
+    .floating-nav {
+      position: fixed; left: 50%; bottom: calc(14px + var(--safe-bottom));
+      transform: translateX(-50%); z-index: 40;
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 8px; border-radius: 999px;
+      background: rgba(19, 22, 34, 0.88);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(18px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.6);
+    }
+    .floating-nav.hidden { display: none; }
+    .fnav-btn {
+      display: flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 9px 14px; border-radius: 999px; border: none;
+      background: transparent; color: #94a3b8;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+      white-space: nowrap; touch-action: manipulation;
+      transition: all 0.16s ease;
+    }
+    .fnav-btn.active {
+      background: rgba(139, 92, 246, 0.25); color: #fff;
+      box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.5);
+    }
+
+    /* =====================================================================
+       SLEEK BOTTOM SHEET MODAL (کشویی شیک از پایین)
+       ===================================================================== */
+    .sheet-backdrop {
+      position: fixed; inset: 0; z-index: 70;
+      background: rgba(4, 6, 12, 0.72); backdrop-filter: blur(6px);
+      opacity: 0; pointer-events: none; transition: opacity 0.22s ease;
+      display: flex; align-items: flex-end; justify-content: center;
+    }
+    .sheet-backdrop.open { opacity: 1; pointer-events: auto; }
+    .sheet-panel {
+      width: 100%; max-width: 680px; max-height: 82vh;
+      background: #131726; border-top: 1px solid rgba(139, 92, 246, 0.38);
+      border-radius: 22px 22px 0 0;
+      padding: 10px 15px calc(18px + var(--safe-bottom));
+      transform: translateY(100%); transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex; flex-direction: column;
+      box-shadow: 0 -18px 50px rgba(0, 0, 0, 0.65);
+    }
+    .sheet-backdrop.open .sheet-panel { transform: translateY(0); }
+    .sheet-handle {
+      width: 42px; height: 4px; border-radius: 99px;
+      background: rgba(148, 163, 184, 0.35); margin: 0 auto 10px;
+    }
+    .sheet-head {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-bottom: 10px; margin-bottom: 10px;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+    }
+    .sheet-title { font-size: 15px; font-weight: 800; color: #fff; }
+    .sheet-close {
+      width: 30px; height: 30px; border-radius: 50%; border: 1px solid var(--border);
+      background: var(--bg-elevated); color: #cbd5e1; font-size: 13px; cursor: pointer;
+    }
+    .sheet-body { overflow-y: auto; -webkit-overflow-scrolling: touch; padding-bottom: 4px; }
+    .sheet-view { display: none; }
+    .sheet-view.active { display: block; }
+
+    .option-list { display: flex; flex-direction: column; gap: 8px; }
+    .option-row {
+      width: 100%; padding: 11px 12px; border-radius: 13px;
+      border: 1px solid var(--border); background: rgba(24, 30, 48, 0.9);
+      color: #f1f5f9; text-align: left; cursor: pointer;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
+      touch-action: manipulation; transition: all 0.14s ease;
+    }
+    .option-row.active {
+      border-color: rgba(139, 92, 246, 0.8);
+      background: rgba(139, 92, 246, 0.18);
+    }
+    .option-row-left { display: flex; align-items: center; gap: 10px; }
+    .option-row strong { display: block; font-size: 13px; font-weight: 700; }
+    .option-row small { display: block; font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+    .check-pill {
+      font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 999px;
+      background: rgba(148,163,184,0.14); color: #94a3b8; white-space: nowrap;
+    }
+    .option-row.active .check-pill { background: var(--violet-glow); color: #fff; }
+
+    .bridge-item {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 10px; border-radius: 10px;
+      background: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.28);
+      margin-bottom: 6px; font-size: 12px;
+    }
+
+    /* =====================================================================
+       PAGE 3: FULLSCREEN 3D CAD WORKSPACE
+       ===================================================================== */
+    #screen-cad {
+      background: radial-gradient(circle at 50% 38%, #182338 0%, #090c14 78%);
+    }
     #viewport-wrap {
       position: fixed; inset: 0; width: 100%; height: 100%;
-      touch-action: none; background: radial-gradient(circle at 50% 38%, #182338 0%, #0b0f17 78%);
+      touch-action: none;
     }
-    canvas { display: block; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
-    /* Top Header Bar */
-    .topbar {
-      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    .cad-topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 32;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
       padding: 8px 10px;
-      background: linear-gradient(180deg, rgba(11,15,23,0.95) 0%, rgba(11,15,23,0.72) 100%);
+      background: linear-gradient(180deg, rgba(9,12,20,0.95) 0%, rgba(9,12,20,0.72) 100%);
       border-bottom: 1px solid var(--border);
       backdrop-filter: blur(10px);
     }
-    .brand {
-      display: flex; align-items: center; gap: 7px; font-weight: 700; font-size: 13px;
-      letter-spacing: 0.2px; white-space: nowrap;
-    }
-    .brand-badge {
-      padding: 2px 6px; border-radius: 6px; font-size: 10px; font-weight: 700;
-      background: rgba(56, 189, 248, 0.16); color: var(--accent); border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-    .top-actions { display: flex; align-items: center; gap: 6px; overflow-x: auto; }
+    .top-actions { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
     .icon-btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-      padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
-      background: var(--bg-card); color: var(--text-primary);
-      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-      transition: all 0.15s ease;
+      display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+      padding: 6px 10px; border-radius: 9px; border: 1px solid var(--border);
+      background: rgba(24, 30, 48, 0.92); color: var(--text-primary);
+      font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      touch-action: manipulation; transition: all 0.14s ease;
     }
-    .icon-btn:hover, .icon-btn.active {
-      border-color: var(--border-active); background: rgba(56, 189, 248, 0.18); color: #fff;
-    }
-    .icon-btn.primary {
-      background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(125,211,252,0.45);
-    }
-    .icon-btn.success {
-      background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.45);
-    }
-    .icon-btn.danger {
-      background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.4); color: #fca5a5;
-    }
+    .icon-btn.primary { background: var(--violet-glow); border-color: rgba(196,181,253,0.45); color: #fff; }
+    .icon-btn.success { background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.45); color: #fff; }
 
-    /* Active Unit & Camera Floating Strip */
-    .hud-strip {
-      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 25;
+    .cad-units-strip {
+      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 26;
       display: flex; align-items: center; justify-content: space-between; gap: 8px;
       pointer-events: none;
     }
-    .hud-group {
+    .unit-chips-row {
       display: flex; align-items: center; gap: 5px; flex-wrap: wrap; pointer-events: auto;
     }
     .unit-chip {
       display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 800;
       background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
       color: var(--text-primary); cursor: pointer; backdrop-filter: blur(8px);
+      touch-action: manipulation;
     }
     .unit-chip.active {
-      border-color: var(--accent); box-shadow: 0 0 0 1px rgba(56,189,248,0.45);
-      background: rgba(14, 116, 144, 0.35);
+      border-color: var(--accent); background: rgba(14, 116, 144, 0.36); color: #fff;
+      box-shadow: 0 0 0 1px rgba(56,189,248,0.4);
     }
-    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 
-    .cam-pills {
-      display: flex; gap: 4px; background: rgba(15, 23, 42, 0.82);
-      padding: 3px; border-radius: 9px; border: 1px solid var(--border);
-      backdrop-filter: blur(8px);
-    }
-    .cam-pill {
-      padding: 4px 7px; border-radius: 6px; border: none; background: transparent;
-      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer;
-    }
-    .cam-pill:hover, .cam-pill.active { background: rgba(56,189,248,0.2); color: #fff; }
-
-    /* Toast Notification */
-    #toast {
-      position: fixed; top: 96px; left: 50%; transform: translateX(-50%) translateY(-10px);
-      z-index: 60; padding: 8px 14px; border-radius: 999px;
-      background: rgba(15, 23, 42, 0.94); border: 1px solid rgba(56, 189, 248, 0.45);
-      color: #fff; font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
-      transition: all 0.22s ease; max-width: 90vw; text-align: center;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    }
-    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-    /* Bottom Dock CAD Workflow */
+    /* Bottom CAD Workflow Dock */
     .dock {
       position: fixed; left: 0; right: 0; bottom: 0; z-index: 35;
-      background: var(--bg-panel); border-top: 1px solid var(--border);
+      background: rgba(15, 20, 33, 0.95); border-top: 1px solid var(--border);
       backdrop-filter: blur(14px);
       padding-bottom: var(--safe-bottom);
-      transition: transform 0.24s ease;
     }
     .dock-header {
       display: flex; align-items: center; justify-content: space-between;
       padding: 6px 10px 4px; border-bottom: 1px solid rgba(148,163,184,0.12);
     }
-    .step-tabs {
-      display: flex; gap: 4px; overflow-x: auto; flex: 1;
-    }
+    .step-tabs { display: flex; gap: 4px; overflow-x: auto; flex: 1; }
     .step-tab {
       padding: 6px 10px; border-radius: 8px; border: 1px solid transparent;
       background: transparent; color: var(--text-secondary);
-      font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-      display: inline-flex; align-items: center; gap: 5px;
+      font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      touch-action: manipulation;
     }
     .step-tab.active {
-      background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.4); color: #fff;
+      background: rgba(139, 92, 246, 0.22); border-color: rgba(139, 92, 246, 0.5); color: #fff;
     }
     .collapse-btn {
       margin-left: 6px; padding: 5px 9px; border-radius: 8px;
       border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary);
-      font-size: 12px; cursor: pointer;
+      font-size: 12px; cursor: pointer; touch-action: manipulation;
     }
-    .dock-body {
-      max-height: 37vh; overflow-y: auto; padding: 10px 12px 12px;
-    }
+    .dock-body { max-height: 36vh; overflow-y: auto; padding: 10px 12px 12px; }
     .dock.collapsed .dock-body { display: none; }
 
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
 
-    /* Controls Layout */
+    /* Shared Controls */
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
     .grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
@@ -183,32 +485,22 @@
     .section-title:first-child { margin-top: 0; }
 
     .card {
-      background: var(--bg-card); border: 1px solid var(--border);
-      border-radius: var(--radius); padding: 9px 10px; margin-bottom: 8px;
+      background: rgba(23, 29, 46, 0.92); border: 1px solid var(--border);
+      border-radius: 12px; padding: 9px 10px; margin-bottom: 8px;
     }
     .btn {
-      width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border);
-      background: rgba(30, 41, 59, 0.9); color: var(--text-primary);
-      font-size: 12px; font-weight: 600; cursor: pointer;
+      width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(30, 38, 58, 0.94); color: var(--text-primary);
+      font-size: 12px; font-weight: 700; cursor: pointer; touch-action: manipulation;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       transition: all 0.14s ease;
     }
-    .btn:hover { background: var(--bg-hover); }
-    .btn.active {
-      background: rgba(56, 189, 248, 0.22); border-color: var(--accent); color: #fff;
-    }
-    .btn.primary {
-      background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(125,211,252,0.5); color: #fff;
-    }
-    .btn.success {
-      background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.5); color: #fff;
-    }
-    .btn.warning {
-      background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.55); color: #fde68a;
-    }
-    .btn.danger {
-      background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fecaca;
-    }
+    .btn.active { background: rgba(139, 92, 246, 0.25); border-color: rgba(167, 139, 250, 0.75); color: #fff; }
+    .btn.primary { background: var(--cyan-glow); border-color: rgba(125,211,252,0.5); color: #fff; }
+    .btn.violet  { background: var(--violet-glow); border-color: rgba(196,181,253,0.45); color: #fff; }
+    .btn.success { background: linear-gradient(135deg, #15803d, #16a34a); border-color: rgba(134,239,172,0.5); color: #fff; }
+    .btn.warning { background: rgba(245, 158, 11, 0.2); border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+    .btn.danger  { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
     .btn.sm { padding: 6px 8px; font-size: 11px; }
 
     .slider-row {
@@ -217,91 +509,26 @@
     }
     .slider-row:last-child { margin-bottom: 0; }
     .slider-label { font-size: 11px; color: var(--text-secondary); min-width: 98px; }
-    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .slider-row input[type="range"] { flex: 1; accent-color: #8b5cf6; cursor: pointer; }
     .slider-val {
-      font-size: 11px; font-weight: 700; color: var(--accent);
-      min-width: 46px; text-align: right; font-variant-numeric: tabular-nums;
+      font-size: 11px; font-weight: 800; color: #c4b5fd;
+      min-width: 50px; text-align: right; font-variant-numeric: tabular-nums;
     }
 
-    select, input[type="text"], input[type="number"] {
-      width: 100%; padding: 7px 9px; border-radius: 8px;
-      border: 1px solid var(--border); background: #0f172a; color: #fff;
-      font-size: 12px; outline: none;
+    select {
+      width: 100%; padding: 8px 10px; border-radius: 10px;
+      border: 1px solid var(--border); background: #0f1422; color: #fff;
+      font-size: 12px; font-weight: 600; outline: none;
     }
-    select:focus, input:focus { border-color: var(--accent); }
 
-    /* Modal for DentalDB 32-Tooth Order Setup */
-    .modal-backdrop {
-      position: fixed; inset: 0; z-index: 50;
-      background: rgba(4, 8, 16, 0.82); backdrop-filter: blur(8px);
-      display: flex; align-items: center; justify-content: center; padding: 10px;
+    .status-line {
+      font-size: 11px; color: var(--text-secondary);
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 6px 9px; border-radius: 9px; background: rgba(15,23,42,0.75);
+      border: 1px solid rgba(148,163,184,0.14); margin-bottom: 8px;
     }
-    .modal-backdrop.hidden { display: none; }
-    .modal {
-      width: 100%; max-width: 720px; max-height: 92vh; overflow-y: auto;
-      background: #0f172a; border: 1px solid rgba(56, 189, 248, 0.3);
-      border-radius: 16px; padding: 14px;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-    }
-    .modal-head {
-      display: flex; align-items: center; justify-content: space-between;
-      padding-bottom: 10px; margin-bottom: 10px; border-bottom: 1px solid var(--border);
-    }
-    .modal-title { font-size: 15px; font-weight: 800; display: flex; align-items: center; gap: 7px; }
+    .status-line b { color: #fff; }
 
-    /* Odontogram 32-Tooth Chart */
-    .restoration-palette {
-      display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 6px;
-      margin-bottom: 10px;
-    }
-    .pal-btn {
-      padding: 7px 6px; border-radius: 9px; border: 1px solid var(--border);
-      background: #162033; color: var(--text-primary);
-      font-size: 11px; font-weight: 700; cursor: pointer;
-      display: flex; align-items: center; justify-content: center; gap: 5px;
-    }
-    .pal-btn.active { border-color: #fff; box-shadow: 0 0 0 1px rgba(255,255,255,0.35); background: #223250; }
-
-    .arch-box {
-      background: #090e18; border: 1px solid var(--border); border-radius: 12px;
-      padding: 8px; margin-bottom: 8px;
-    }
-    .arch-label {
-      display: flex; justify-content: space-between; font-size: 10px; font-weight: 700;
-      color: var(--text-secondary); margin-bottom: 5px; padding: 0 2px;
-    }
-    .teeth-row {
-      display: grid; grid-template-columns: repeat(8, 1fr) 6px repeat(8, 1fr); gap: 3px;
-      align-items: center;
-    }
-    .midline { width: 2px; height: 28px; background: rgba(56,189,248,0.4); margin: 0 auto; border-radius: 2px; }
-    .tooth-cell {
-      aspect-ratio: 0.78; min-height: 36px; border-radius: 7px;
-      border: 1px solid rgba(148,163,184,0.22); background: #141d2e;
-      color: #cbd5e1; font-size: 11px; font-weight: 700; cursor: pointer;
-      display: flex; flex-direction: column; align-items: center; justify-content: center;
-      position: relative; padding: 1px; transition: transform 0.1s ease;
-    }
-    .tooth-cell:active { transform: scale(0.94); }
-    .tooth-cell .tag { font-size: 8px; font-weight: 800; opacity: 0.92; margin-top: 1px; letter-spacing: 0.2px; }
-    .tooth-cell[data-type="crown"]   { background: rgba(245, 158, 11, 0.24); border-color: var(--crown); color: #fef3c7; }
-    .tooth-cell[data-type="coping"]  { background: rgba(6, 182, 212, 0.24);  border-color: var(--coping); color: #cffafe; }
-    .tooth-cell[data-type="pontic"]  { background: rgba(168, 85, 247, 0.28); border-color: var(--pontic); color: #f3e8ff; }
-    .tooth-cell[data-type="veneer"]  { background: rgba(236, 72, 153, 0.25); border-color: var(--veneer); color: #fce7f3; }
-    .tooth-cell[data-type="inlay"]   { background: rgba(16, 185, 129, 0.25); border-color: var(--inlay); color: #d1fae5; }
-    .tooth-cell[data-type="implant"] { background: rgba(59, 130, 246, 0.28); border-color: var(--implant); color: #dbeafe; }
-
-    .bridge-summary {
-      background: rgba(168, 85, 247, 0.12); border: 1px solid rgba(168, 85, 247, 0.35);
-      border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; font-size: 12px;
-    }
-    .bridge-item {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 4px 0; border-bottom: 1px solid rgba(168,85,247,0.16);
-    }
-    .bridge-item:last-child { border-bottom: none; }
-
-    /* Heatmap Legend */
     .heatmap-legend {
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
       margin-top: 6px; font-size: 10px; color: var(--text-secondary);
@@ -311,359 +538,513 @@
       background: linear-gradient(90deg, #ef4444 0%, #f59e0b 30%, #22c55e 65%, #3b82f6 100%);
     }
 
-    .status-line {
-      font-size: 11px; color: var(--text-secondary);
-      display: flex; align-items: center; justify-content: space-between;
-      gap: 8px; padding: 5px 8px; border-radius: 8px; background: rgba(15,23,42,0.7);
-      border: 1px solid rgba(148,163,184,0.14); margin-bottom: 8px;
+    /* Toast & Loader */
+    #toast {
+      position: fixed; top: 64px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      z-index: 90; padding: 8px 14px; border-radius: 999px;
+      background: rgba(15, 20, 36, 0.96); border: 1px solid rgba(139, 92, 246, 0.55);
+      color: #fff; font-size: 12px; font-weight: 700; opacity: 0; pointer-events: none;
+      transition: all 0.22s ease; max-width: 90vw; text-align: center;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
     }
-    .status-line b { color: #fff; }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    /* Desktop Side Dock Optimization */
+    #loading-mask {
+      position: fixed; inset: 0; z-index: 85;
+      background: rgba(8, 9, 15, 0.74); backdrop-filter: blur(5px);
+      display: none; flex-direction: column; align-items: center; justify-content: center; gap: 12px;
+    }
+    #loading-mask.show { display: flex; }
+    .spinner {
+      width: 38px; height: 38px; border-radius: 50%;
+      border: 3px solid rgba(139, 92, 246, 0.25); border-top-color: #a855f7;
+      animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
     @media (min-width: 960px) {
-      .dock {
+      #screen-cad .dock {
         top: 48px; bottom: 0; left: auto; right: 0; width: 370px;
         border-top: none; border-left: 1px solid var(--border);
       }
-      .dock-body { max-height: calc(100vh - 98px); }
-      .hud-strip { right: 382px; }
+      #screen-cad .dock-body { max-height: calc(100vh - 98px); }
+      .cad-units-strip { right: 382px; }
     }
   </style>
 </head>
 <body>
-  <!-- Hidden Android/Telegram-Safe File Inputs (NO accept attr so .STL/.PLY/.OBJ/.ZIP stay selectable!) -->
-  <input type="file" id="input-prep-file" style="display:none" />
-  <input type="file" id="input-antag-file" style="display:none" />
+  <!-- Hidden Android/Telegram-Safe File Inputs (NO accept attr so .STL/.PLY/.OBJ/.ZIP always open!) -->
+  <input id="input-prep-single" type="file" style="display:none" />
+  <input id="input-prep-multi" type="file" multiple style="display:none" />
+  <input id="input-antag-file" type="file" style="display:none" />
 
-  <!-- 3D Viewport -->
-  <div id="viewport-wrap"></div>
-
-  <!-- Top Bar -->
-  <div class="topbar">
-    <div class="brand">
-      <span>👑 Dental CAD</span>
-      <span class="brand-badge" id="lib-badge">DannyDesigner 5</span>
-    </div>
-    <div class="top-actions">
-      <button class="icon-btn primary" id="btn-open-db" type="button">🦷 Order (FDI)</button>
-      <button class="icon-btn" id="btn-demo-quick" type="button">⚡ Demo</button>
-      <button class="icon-btn success" id="btn-export-quick" type="button">💾 STL</button>
-    </div>
-  </div>
-
-  <!-- Floating HUD: Selected Units & Camera Views -->
-  <div class="hud-strip">
-    <div class="hud-group" id="unit-chips-container"></div>
-    <div class="cam-pills">
-      <button class="cam-pill" data-view="occlusal" type="button">Top</button>
-      <button class="cam-pill" data-view="buccal" type="button">Front</button>
-      <button class="cam-pill" data-view="lingual" type="button">Back</button>
-      <button class="cam-pill" data-view="mesial" type="button">Side</button>
-      <button class="cam-pill" data-view="reset" type="button">Reset</button>
-    </div>
-  </div>
-
-  <!-- Toast -->
-  <div id="toast"></div>
-
-  <!-- Bottom / Side CAD Workflow Dock -->
-  <div class="dock" id="cad-dock">
-    <div class="dock-header">
-      <div class="step-tabs">
-        <button class="step-tab active" data-tab="tab-scan" type="button">1. Scans</button>
-        <button class="step-tab" data-tab="tab-margin" type="button">2. Margin</button>
-        <button class="step-tab" data-tab="tab-design" type="button">3. Design</button>
-        <button class="step-tab" data-tab="tab-sculpt" type="button">4. Sculpt</button>
-        <button class="step-tab" data-tab="tab-qc" type="button">5. QC &amp; Export</button>
-      </div>
-      <button class="collapse-btn" id="btn-collapse-dock" type="button" title="Toggle Panel">▾</button>
-    </div>
-
-    <div class="dock-body">
-      <!-- TAB 1: SCANS & LAYERS -->
-      <div class="tab-pane active" id="tab-scan">
-        <div class="status-line">
-          <span>Active Unit: <b id="status-active-unit">#16 Crown</b></span>
-          <span id="status-scan-info">No scan loaded</span>
-        </div>
-
-        <div class="grid-2" style="margin-bottom:8px;">
-          <button class="btn primary" id="btn-load-prep" type="button">📂 Load Prep Scan</button>
-          <button class="btn" id="btn-load-antag" type="button">🦷 Load Antagonist</button>
-        </div>
-        <div class="grid-2" style="margin-bottom:8px;">
-          <button class="btn warning" id="btn-load-demo" type="button">⚡ Generate Demo Prep</button>
-          <button class="btn" id="btn-open-db-2" type="button">📋 Edit FDI / Bridge</button>
-        </div>
-
-        <div class="card">
-          <div class="section-title">
-            <span>Layer Visibility &amp; Opacity</span>
-            <button class="cam-pill" id="btn-wireframe-toggle" type="button">Wireframe</button>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Prep Jaw</span>
-            <input type="range" id="op-prep" min="0" max="100" value="100" />
-            <span class="slider-val" id="op-prep-val">100%</span>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Antagonist</span>
-            <input type="range" id="op-antag" min="0" max="100" value="55" />
-            <span class="slider-val" id="op-antag-val">55%</span>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Restoration</span>
-            <input type="range" id="op-crown" min="10" max="100" value="100" />
-            <span class="slider-val" id="op-crown-val">100%</span>
-          </div>
+  <!-- =========================================================================
+       PAGE 1: CASE ORDER, FDI SYSTEM & 2x2 SETTING CARDS
+       ========================================================================= -->
+  <section class="screen active" id="screen-order">
+    <div class="screen-scroll">
+      <div class="hero-head">
+        <h1 class="hero-title">Dental CAD</h1>
+        <div class="hero-pill">
+          <span id="badge-units-count">1 Unit</span>
+          <span class="pill-accent" id="badge-lib-short">Danny 5</span>
         </div>
       </div>
 
-      <!-- TAB 2: MARGIN LINE & INSERTION AXIS -->
-      <div class="tab-pane" id="tab-margin">
-        <div class="status-line">
-          <span>Unit: <b id="margin-unit-label">#16</b></span>
-          <span>Points: <b id="margin-pts-count">0</b></span>
+      <!-- Patient / Case Name Input -->
+      <div class="patient-bar">
+        <span class="input-icon">👤</span>
+        <input type="text" id="db-case-name" value="Case_001_Crown" placeholder="Patient Name / Lab Case ID..." />
+      </div>
+
+      <!-- Quick Mode Preset Pills -->
+      <div class="pill-row" id="quick-presets-row">
+        <button class="mode-pill active" data-preset="single" type="button">👑 Single #16</button>
+        <button class="mode-pill" data-preset="bridge" type="button">🌉 Bridge 14–16</button>
+        <button class="mode-pill" data-preset="veneer" type="button">✨ Veneers 11–21</button>
+        <button class="mode-pill" data-preset="implant" type="button">🔩 Implant #36</button>
+      </div>
+
+      <!-- Wide Featured Banner: Interactive 32-Tooth FDI Chart -->
+      <div class="fdi-banner">
+        <div class="fdi-banner-head">
+          <div class="fdi-banner-title">
+            <strong>🦷 FDI 32-Tooth Chart</strong>
+            <span>Tap teeth to assign active restoration brush</span>
+          </div>
+          <button class="fdi-brush-badge" id="btn-fdi-brush-badge" type="button">
+            <span class="dot" id="fdi-brush-dot" style="background:var(--crown)"></span>
+            <span id="fdi-brush-text">Crown ▾</span>
+          </button>
         </div>
 
-        <div class="grid-2" style="margin-bottom:8px;">
-          <button class="btn primary" id="btn-toggle-margin-draw" type="button">✏️ Draw Margin: OFF</button>
-          <button class="btn success" id="btn-auto-demo-margin" type="button">✨ Auto-Trace Ring</button>
-        </div>
-        <div class="grid-3" style="margin-bottom:8px;">
-          <button class="btn sm" id="btn-margin-undo" type="button">↩ Undo Pt</button>
-          <button class="btn sm danger" id="btn-margin-clear" type="button">🗑 Clear</button>
-          <button class="btn sm" id="btn-axis-from-view" type="button">🎯 Axis=View</button>
+        <div class="arch-strip">
+          <div class="arch-caption">
+            <span>UPPER RIGHT (18→11)</span>
+            <span>UPPER LEFT (21→28)</span>
+          </div>
+          <div class="teeth-row" id="upper-arch-row"></div>
         </div>
 
-        <div class="card">
-          <div class="section-title"><span>Clinical Margin &amp; Intaglio Parameters</span></div>
-          <div class="slider-row">
-            <span class="slider-label">Cement Gap</span>
-            <input type="range" id="param-cement-gap" min="0.02" max="0.15" step="0.01" value="0.05" />
-            <span class="slider-val" id="val-cement-gap">0.05 mm</span>
+        <div class="arch-strip">
+          <div class="arch-caption">
+            <span>LOWER RIGHT (48→41)</span>
+            <span>LOWER LEFT (31→38)</span>
           </div>
-          <div class="slider-row">
-            <span class="slider-label">Margin Seal Band</span>
-            <input type="range" id="param-adapt-height" min="0.8" max="4.0" step="0.1" value="2.0" />
-            <span class="slider-val" id="val-adapt-height">2.0 mm</span>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Min Wall Thick.</span>
-            <input type="range" id="param-min-thick" min="0.3" max="1.5" step="0.05" value="0.60" />
-            <span class="slider-val" id="val-min-thick">0.60 mm</span>
-          </div>
+          <div class="teeth-row" id="lower-arch-row"></div>
+        </div>
+
+        <div class="fdi-footer-bar">
+          <span id="fdi-selection-summary">Selected: <b>#16 (CRN)</b></span>
+          <button class="clear-link" id="btn-clear-all-teeth" type="button">Clear All</button>
         </div>
       </div>
 
-      <!-- TAB 3: LIBRARY PLACEMENT, ADAPTATION & BRIDGE CONNECTORS -->
-      <div class="tab-pane" id="tab-design">
-        <div class="card">
-          <div class="section-title">
-            <span>Tooth Anatomy Library</span>
-            <span id="lib-tooth-status" style="color:var(--accent);">Ready</span>
+      <!-- 2x2 Cards Grid (Each opens a sleek Bottom Sheet) -->
+      <div class="feature-grid">
+        <button class="feature-card" data-open-sheet="restoration" type="button">
+          <div class="fc-cover c-restoration">
+            <span class="fc-icon">👑</span>
+            <span class="fc-badge" id="card-badge-rest">Crown</span>
           </div>
-          <div class="grid-2" style="margin-bottom:8px;">
-            <select id="select-library"></select>
-            <button class="btn primary" id="btn-place-tooth" type="button">🦷 Place / Reload</button>
+          <div class="fc-body">
+            <div class="fc-title">Restoration &amp; Bridge</div>
+            <div class="fc-sub" id="card-sub-rest">Brush: Crown • 0 bridge links</div>
           </div>
-          <div class="grid-4" style="margin-bottom:6px;">
-            <button class="btn sm active" data-gizmo="translate" type="button">Move</button>
-            <button class="btn sm" data-gizmo="rotate" type="button">Rotate</button>
-            <button class="btn sm" data-gizmo="scale" type="button">Scale</button>
-            <button class="btn sm" data-gizmo="off" type="button">Gizmo Off</button>
-          </div>
-          <div class="grid-3">
-            <button class="btn sm" id="btn-rot-x90" type="button">↻ X 90°</button>
-            <button class="btn sm" id="btn-rot-z180" type="button">⇅ Flip 180°</button>
-            <button class="btn sm" id="btn-mirror-tooth" type="button">⇄ Mirror</button>
-          </div>
-        </div>
+        </button>
 
-        <div class="grid-2" style="margin-bottom:8px;">
-          <button class="btn success" id="btn-adapt-margin" type="button">🧲 Adapt to Margin</button>
-          <button class="btn primary" id="btn-build-connectors" type="button">🌉 Build Connectors</button>
-        </div>
+        <button class="feature-card" data-open-sheet="material" type="button">
+          <div class="fc-cover c-material">
+            <span class="fc-icon">💎</span>
+            <span class="fc-badge" id="card-badge-mat">0.60mm</span>
+          </div>
+          <div class="fc-body">
+            <div class="fc-title">Material Preset</div>
+            <div class="fc-sub" id="card-sub-mat">Zirconia Multilayer • 50µm gap</div>
+          </div>
+        </button>
 
-        <div class="card">
-          <div class="section-title"><span>Fine Scale &amp; Bridge Connector</span></div>
-          <div class="slider-row">
-            <span class="slider-label">Mesio-Distal</span>
-            <input type="range" id="scale-md" min="0.60" max="1.60" step="0.02" value="1.00" />
-            <span class="slider-val" id="val-scale-md">1.00×</span>
+        <button class="feature-card" data-open-sheet="library" type="button">
+          <div class="fc-cover c-library">
+            <span class="fc-icon">🦷</span>
+            <span class="fc-badge" id="card-badge-lib">30 GLB</span>
           </div>
-          <div class="slider-row">
-            <span class="slider-label">Bucco-Lingual</span>
-            <input type="range" id="scale-bl" min="0.60" max="1.60" step="0.02" value="1.00" />
-            <span class="slider-val" id="val-scale-bl">1.00×</span>
+          <div class="fc-body">
+            <div class="fc-title">Tooth Library</div>
+            <div class="fc-sub" id="card-sub-lib">DannyDesigner 5 (Natural)</div>
           </div>
-          <div class="slider-row">
-            <span class="slider-label">Occlusal Height</span>
-            <input type="range" id="scale-oc" min="0.60" max="1.60" step="0.02" value="1.00" />
-            <span class="slider-val" id="val-scale-oc">1.00×</span>
+        </button>
+
+        <button class="feature-card" data-open-sheet="params" type="button">
+          <div class="fc-cover c-params">
+            <span class="fc-icon">⚙️</span>
+            <span class="fc-badge" id="card-badge-params">50µm</span>
           </div>
-          <div class="slider-row">
-            <span class="slider-label">Connector Area</span>
-            <input type="range" id="conn-area" min="6" max="20" step="0.5" value="12.0" />
-            <span class="slider-val" id="val-conn-area">12.0 mm²</span>
+          <div class="fc-body">
+            <div class="fc-title">Clinical Params</div>
+            <div class="fc-sub" id="card-sub-params">Gap 0.05 • Seal 2.0 • Conn 12mm²</div>
           </div>
-        </div>
+        </button>
       </div>
 
-      <!-- TAB 4: FREE-FORM SCULPTING -->
-      <div class="tab-pane" id="tab-sculpt">
-        <div class="card">
-          <div class="section-title">
-            <span>Free-Form Wax / Ceramic Knife</span>
-            <span id="sculpt-mode-badge" style="color:var(--warning);">OFF</span>
-          </div>
-          <div class="grid-4" style="margin-bottom:8px;">
-            <button class="btn sm active" data-brush="off" type="button">Off</button>
-            <button class="btn sm" data-brush="add" type="button">＋ Add</button>
-            <button class="btn sm" data-brush="remove" type="button">－ Remove</button>
-            <button class="btn sm" data-brush="smooth" type="button">〰 Smooth</button>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Brush Radius</span>
-            <input type="range" id="brush-radius" min="0.6" max="5.0" step="0.1" value="2.0" />
-            <span class="slider-val" id="val-brush-radius">2.0 mm</span>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Brush Strength</span>
-            <input type="range" id="brush-strength" min="0.05" max="0.60" step="0.05" value="0.20" />
-            <span class="slider-val" id="val-brush-strength">0.20</span>
-          </div>
-        </div>
-        <div class="grid-2">
-          <button class="btn" id="btn-sculpt-undo" type="button">↩ Undo Sculpt</button>
-          <button class="btn danger" id="btn-sculpt-reset" type="button">⟲ Reset Shape</button>
-        </div>
-      </div>
-
-      <!-- TAB 5: QC ANALYSIS & EXPORT -->
-      <div class="tab-pane" id="tab-qc">
-        <div class="card">
-          <div class="section-title"><span>Antagonist Occlusal Contact Map</span></div>
-          <div class="grid-2" style="margin-bottom:6px;">
-            <button class="btn warning" id="btn-toggle-heatmap" type="button">🌡 Contact Heatmap</button>
-            <button class="btn" id="btn-auto-cut-occl" type="button">✂️ Auto-Cut Intersect</button>
-          </div>
-          <div class="heatmap-legend">
-            <span>&lt;0mm</span>
-            <div class="legend-bar"></div>
-            <span>&gt;0.6mm</span>
-          </div>
-        </div>
-
-        <div class="card">
-          <div class="section-title"><span>2D / 3D Cross-Section Inspector</span></div>
-          <div class="grid-4" style="margin-bottom:8px;">
-            <button class="btn sm active" data-clip="off" type="button">Off</button>
-            <button class="btn sm" data-clip="x" type="button">Slice X</button>
-            <button class="btn sm" data-clip="y" type="button">Slice Y</button>
-            <button class="btn sm" data-clip="z" type="button">Slice Z</button>
-          </div>
-          <div class="slider-row">
-            <span class="slider-label">Slice Position</span>
-            <input type="range" id="clip-pos" min="-25" max="25" step="0.2" value="0" />
-            <span class="slider-val" id="val-clip-pos">0.0 mm</span>
-          </div>
-        </div>
-
-        <div class="grid-2" style="margin-bottom:6px;">
-          <button class="btn success" id="btn-export-stl-all" type="button">💾 Export Full STL</button>
-          <button class="btn primary" id="btn-export-stl-unit" type="button">📄 Export Unit STL</button>
-        </div>
-        <div class="grid-2">
-          <button class="btn" id="btn-export-glb" type="button">📦 Export GLB</button>
-          <button class="btn" id="btn-export-json" type="button">🧾 Case JSON</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- DentalDB Modal: 32-Tooth FDI Chart, Material, Bridge & Library -->
-  <div class="modal-backdrop" id="dentaldb-modal">
-    <div class="modal">
-      <div class="modal-head">
-        <div class="modal-title">🦷 DentalDB — Case &amp; 32-Tooth FDI Order</div>
-        <button class="icon-btn" id="btn-close-db" type="button">✕</button>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:10px;">
-        <div>
-          <div class="section-title" style="margin-top:0;">Case / Patient Name</div>
-          <input type="text" id="db-case-name" value="Case_001_Crown" placeholder="Patient / Lab ID" />
-        </div>
-        <div>
-          <div class="section-title" style="margin-top:0;">Material Preset</div>
-          <select id="db-material">
-            <option value="zirconia">Zirconia Multilayer (0.6mm / 50µm)</option>
-            <option value="emax">Lithium Disilicate E.max (0.8mm / 60µm)</option>
-            <option value="pmma">PMMA Provisional (0.8mm / 50µm)</option>
-            <option value="crco">Cr-Co Metal Alloy (0.4mm / 40µm)</option>
-            <option value="titanium">Titanium / Implant (0.5mm / 40µm)</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="section-title">
-        <span>1. Select Restoration Brush (Tap teeth below)</span>
-        <button class="cam-pill" id="btn-clear-all-teeth" type="button" style="color:#fca5a5;">Clear All</button>
-      </div>
-      <div class="restoration-palette" id="restoration-palette">
-        <button class="pal-btn active" data-rtype="crown" type="button"><span class="dot" style="background:var(--crown)"></span>Crown</button>
-        <button class="pal-btn" data-rtype="pontic" type="button"><span class="dot" style="background:var(--pontic)"></span>Pontic</button>
-        <button class="pal-btn" data-rtype="coping" type="button"><span class="dot" style="background:var(--coping)"></span>Coping</button>
-        <button class="pal-btn" data-rtype="veneer" type="button"><span class="dot" style="background:var(--veneer)"></span>Veneer</button>
-        <button class="pal-btn" data-rtype="inlay" type="button"><span class="dot" style="background:var(--inlay)"></span>Inlay</button>
-        <button class="pal-btn" data-rtype="implant" type="button"><span class="dot" style="background:var(--implant)"></span>Implant</button>
-        <button class="pal-btn" data-rtype="none" type="button">✕ Erase</button>
-      </div>
-
-      <!-- Upper Arch -->
-      <div class="arch-box">
-        <div class="arch-label">
-          <span>Q1 — UPPER RIGHT (18 → 11)</span>
-          <span>Q2 — UPPER LEFT (21 → 28)</span>
-        </div>
-        <div class="teeth-row" id="upper-arch-row"></div>
-      </div>
-
-      <!-- Lower Arch -->
-      <div class="arch-box">
-        <div class="arch-label">
-          <span>Q4 — LOWER RIGHT (48 → 41)</span>
-          <span>Q3 — LOWER LEFT (31 → 38)</span>
-        </div>
-        <div class="teeth-row" id="lower-arch-row"></div>
-      </div>
-
-      <!-- Auto Bridge Span Summary -->
-      <div class="bridge-summary" id="bridge-summary-box">
-        <div style="font-weight:700; margin-bottom:4px; color:#d8b4fe;">🌉 Bridge &amp; Multi-Unit Detection</div>
-        <div id="bridge-summary-content" style="color:var(--text-secondary);">Select 2+ adjacent teeth (e.g. 14 Crown + 15 Pontic + 16 Crown) to form a bridge.</div>
-      </div>
-
-      <div class="grid-2" style="margin-bottom:10px;">
-        <div>
-          <div class="section-title" style="margin-top:0;">Tooth Library Set</div>
-          <select id="db-library"></select>
-        </div>
-        <div>
-          <div class="section-title" style="margin-top:0;">Quick Presets</div>
-          <div class="grid-2">
-            <button class="btn sm" id="preset-single-crown" type="button">Single #16</button>
-            <button class="btn sm" id="preset-3unit-bridge" type="button">Bridge 14-16</button>
-          </div>
-        </div>
-      </div>
-
-      <button class="btn primary" id="btn-start-cad" type="button" style="padding:11px; font-size:13px;">
-        🚀 Confirm Order &amp; Enter 3D CAD Workspace
+      <!-- Proceed to Step 2 -->
+      <button class="cta-btn" id="btn-next-to-scans" type="button">
+        <span>Next: Select 3D Scans</span>
+        <span>→</span>
       </button>
     </div>
+  </section>
+
+  <!-- =========================================================================
+       PAGE 2: 3D SCAN SELECTION (PREP + ANTAGONIST + DEMO)
+       ========================================================================= -->
+  <section class="screen" id="screen-scans">
+    <div class="screen-scroll">
+      <div class="hero-head">
+        <h1 class="hero-title">3D Scans</h1>
+        <button class="hero-pill" id="btn-back-to-order" type="button" style="cursor:pointer;">
+          <span>← Edit Order</span>
+        </button>
+      </div>
+
+      <!-- Live Order Summary -->
+      <div class="order-summary-strip">
+        <div style="font-weight:800;font-size:13px;" id="scan-page-case-name">Case_001_Crown</div>
+        <div class="summary-chips" id="scan-page-chips"></div>
+      </div>
+
+      <!-- Prep / Master Jaw Card -->
+      <div class="scan-card" id="card-prep-scan">
+        <div class="scan-card-top">
+          <div class="scan-card-title">🦷 Master / Prep Jaw Scan</div>
+          <span class="scan-status" id="prep-scan-status">Not Loaded</span>
+        </div>
+        <p class="scan-desc">
+          Load your prepared arch (<b>.STL, .PLY, .OBJ, .GLB</b>) or a <b>.ZIP</b> archive. Multi-file selection automatically loads Prep + Antagonist in shared occlusion coordinates.
+        </p>
+        <div class="grid-2">
+          <button class="btn primary" id="btn-pick-prep-single" type="button">📂 Single / ZIP</button>
+          <button class="btn" id="btn-pick-prep-multi" type="button">📑 Multi-File</button>
+        </div>
+      </div>
+
+      <!-- Antagonist Jaw Card -->
+      <div class="scan-card" id="card-antag-scan">
+        <div class="scan-card-top">
+          <div class="scan-card-title">🔗 Antagonist Jaw (Opposing)</div>
+          <span class="scan-status" id="antag-scan-status">Optional</span>
+        </div>
+        <p class="scan-desc">
+          Used for live <b>Occlusal Contact Heatmap</b> and one-tap <b>Auto-Cut Occlusion</b> in the 3D CAD workspace.
+        </p>
+        <button class="btn" id="btn-pick-antag" type="button">🦷 Select Antagonist Scan</button>
+      </div>
+
+      <!-- Quick Clinical Demo Prep Card -->
+      <div class="scan-card">
+        <div class="scan-card-top">
+          <div class="scan-card-title">⚡ Instant Demo Prep Case</div>
+          <span class="scan-status">Built-in</span>
+        </div>
+        <p class="scan-desc">
+          Generate a prepared molar die with chamfer finish line, adjacent teeth, and opposing antagonist arch to test all CAD tools immediately.
+        </p>
+        <button class="btn warning" id="btn-gen-demo-page2" type="button">⚡ Generate Demo Prep + Antagonist</button>
+      </div>
+
+      <button class="cta-btn cyan" id="btn-enter-3d-cad" type="button">
+        <span>🚀 Enter 3D CAD Workspace</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- =========================================================================
+       PAGE 3: FULLSCREEN 3D CAD WORKSPACE
+       ========================================================================= -->
+  <section class="screen" id="screen-cad">
+    <div id="viewport-wrap"></div>
+
+    <!-- Clean Top Bar -->
+    <div class="cad-topbar">
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-cad-to-order" type="button">← Order</button>
+        <button class="icon-btn" id="btn-cad-to-scans" type="button">📂 Scans</button>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-cad-params" type="button">⚙️ Params</button>
+        <button class="icon-btn success" id="btn-export-quick" type="button">💾 STL</button>
+      </div>
+    </div>
+
+    <!-- Active Unit Selector Chips -->
+    <div class="cad-units-strip">
+      <div class="unit-chips-row" id="unit-chips-container"></div>
+    </div>
+
+    <!-- Bottom / Side CAD Workflow Dock -->
+    <div class="dock" id="cad-dock">
+      <div class="dock-header">
+        <div class="step-tabs">
+          <button class="step-tab active" data-tab="tab-margin" type="button">1. Margin</button>
+          <button class="step-tab" data-tab="tab-design" type="button">2. Design</button>
+          <button class="step-tab" data-tab="tab-sculpt" type="button">3. Sculpt</button>
+          <button class="step-tab" data-tab="tab-qc" type="button">4. QC &amp; Export</button>
+        </div>
+        <button class="collapse-btn" id="btn-collapse-dock" type="button">▾</button>
+      </div>
+
+      <div class="dock-body">
+        <!-- TAB 1: MARGIN LINE, AXIS & LAYERS -->
+        <div class="tab-pane active" id="tab-margin">
+          <div class="status-line">
+            <span>Unit: <b id="margin-unit-label">#16 Crown</b></span>
+            <span>Margin Pts: <b id="margin-pts-count">0</b></span>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button class="btn primary" id="btn-toggle-margin-draw" type="button">✏️ Draw Margin: OFF</button>
+            <button class="btn success" id="btn-auto-demo-margin" type="button">✨ Auto-Trace Ring</button>
+          </div>
+          <div class="grid-3" style="margin-bottom:8px;">
+            <button class="btn sm" id="btn-margin-undo" type="button">↩ Undo Pt</button>
+            <button class="btn sm danger" id="btn-margin-clear" type="button">🗑 Clear</button>
+            <button class="btn sm" id="btn-axis-from-view" type="button">🎯 Axis=View</button>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <span>Layers Visibility &amp; View</span>
+              <div style="display:flex;gap:5px;">
+                <button class="btn sm" id="btn-fit-scene" type="button" style="width:auto;padding:3px 8px;">🔄 Fit</button>
+                <button class="btn sm" id="btn-wireframe-toggle" type="button" style="width:auto;padding:3px 8px;">Wire</button>
+              </div>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Prep Jaw</span>
+              <input type="range" id="op-prep" min="0" max="100" value="100" />
+              <span class="slider-val" id="op-prep-val">100%</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Antagonist</span>
+              <input type="range" id="op-antag" min="0" max="100" value="55" />
+              <span class="slider-val" id="op-antag-val">55%</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Restoration</span>
+              <input type="range" id="op-crown" min="10" max="100" value="100" />
+              <span class="slider-val" id="op-crown-val">100%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: TOOTH PLACEMENT, ADAPTATION & BRIDGE CONNECTORS -->
+        <div class="tab-pane" id="tab-design">
+          <div class="card">
+            <div class="section-title">
+              <span>Tooth Anatomy Library</span>
+              <span id="lib-tooth-status" style="color:var(--accent);">Ready</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <select id="select-library"></select>
+              <button class="btn violet" id="btn-place-tooth" type="button">🦷 Place / Reload</button>
+            </div>
+            <div class="grid-4" style="margin-bottom:6px;">
+              <button class="btn sm active" data-gizmo="translate" type="button">Move</button>
+              <button class="btn sm" data-gizmo="rotate" type="button">Rotate</button>
+              <button class="btn sm" data-gizmo="scale" type="button">Scale</button>
+              <button class="btn sm" data-gizmo="off" type="button">Gizmo Off</button>
+            </div>
+            <div class="grid-3">
+              <button class="btn sm" id="btn-rot-x90" type="button">↻ X 90°</button>
+              <button class="btn sm" id="btn-rot-z180" type="button">⇅ Flip 180°</button>
+              <button class="btn sm" id="btn-mirror-tooth" type="button">⇄ Mirror</button>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button class="btn success" id="btn-adapt-margin" type="button">🧲 Adapt to Margin</button>
+            <button class="btn primary" id="btn-build-connectors" type="button">🌉 Build Connectors</button>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Fine Proportions &amp; Connector</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Mesio-Distal</span>
+              <input type="range" id="scale-md" min="0.60" max="1.60" step="0.02" value="1.00" />
+              <span class="slider-val" id="val-scale-md">1.00×</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Bucco-Lingual</span>
+              <input type="range" id="scale-bl" min="0.60" max="1.60" step="0.02" value="1.00" />
+              <span class="slider-val" id="val-scale-bl">1.00×</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Occlusal Height</span>
+              <input type="range" id="scale-oc" min="0.60" max="1.60" step="0.02" value="1.00" />
+              <span class="slider-val" id="val-scale-oc">1.00×</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Connector Area</span>
+              <input type="range" id="conn-area" min="6" max="20" step="0.5" value="12.0" />
+              <span class="slider-val" id="val-conn-area">12.0 mm²</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: FREE-FORM SCULPTING -->
+        <div class="tab-pane" id="tab-sculpt">
+          <div class="card">
+            <div class="section-title">
+              <span>Free-Form Wax / Ceramic Knife</span>
+              <span id="sculpt-mode-badge" style="color:var(--warning);">OFF</span>
+            </div>
+            <div class="grid-4" style="margin-bottom:8px;">
+              <button class="btn sm active" data-brush="off" type="button">Off</button>
+              <button class="btn sm" data-brush="add" type="button">＋ Add</button>
+              <button class="btn sm" data-brush="remove" type="button">－ Remove</button>
+              <button class="btn sm" data-brush="smooth" type="button">〰 Smooth</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Brush Radius</span>
+              <input type="range" id="brush-radius" min="0.6" max="5.0" step="0.1" value="2.0" />
+              <span class="slider-val" id="val-brush-radius">2.0 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Brush Strength</span>
+              <input type="range" id="brush-strength" min="0.05" max="0.60" step="0.05" value="0.20" />
+              <span class="slider-val" id="val-brush-strength">0.20</span>
+            </div>
+          </div>
+          <div class="grid-2">
+            <button class="btn" id="btn-sculpt-undo" type="button">↩ Undo Sculpt</button>
+            <button class="btn danger" id="btn-sculpt-reset" type="button">⟲ Reset Shape</button>
+          </div>
+        </div>
+
+        <!-- TAB 4: QC ANALYSIS & EXPORT -->
+        <div class="tab-pane" id="tab-qc">
+          <div class="card">
+            <div class="section-title"><span>Antagonist Occlusal Contact Map</span></div>
+            <div class="grid-2" style="margin-bottom:6px;">
+              <button class="btn warning" id="btn-toggle-heatmap" type="button">🌡 Contact Heatmap</button>
+              <button class="btn" id="btn-auto-cut-occl" type="button">✂️ Auto-Cut Intersect</button>
+            </div>
+            <div class="heatmap-legend">
+              <span>&lt;0mm</span>
+              <div class="legend-bar"></div>
+              <span>&gt;0.6mm</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Cross-Section Inspector</span></div>
+            <div class="grid-4" style="margin-bottom:8px;">
+              <button class="btn sm active" data-clip="off" type="button">Off</button>
+              <button class="btn sm" data-clip="x" type="button">Slice X</button>
+              <button class="btn sm" data-clip="y" type="button">Slice Y</button>
+              <button class="btn sm" data-clip="z" type="button">Slice Z</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Slice Position</span>
+              <input type="range" id="clip-pos" min="-25" max="25" step="0.2" value="0" />
+              <span class="slider-val" id="val-clip-pos">0.0 mm</span>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:6px;">
+            <button class="btn success" id="btn-export-stl-all" type="button">💾 Export Full STL</button>
+            <button class="btn primary" id="btn-export-stl-unit" type="button">📄 Export Unit STL</button>
+          </div>
+          <div class="grid-2">
+            <button class="btn" id="btn-export-glb" type="button">📦 Export GLB</button>
+            <button class="btn" id="btn-export-json" type="button">🧾 Case JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =========================================================================
+       FLOATING GLASS BOTTOM NAV (Pages 1 & 2)
+       ========================================================================= -->
+  <nav class="floating-nav" id="floating-nav">
+    <button class="fnav-btn active" data-go="order" type="button">🦷 Order</button>
+    <button class="fnav-btn" data-go="scans" type="button">📂 Scans</button>
+    <button class="fnav-btn" data-go="cad" type="button">👑 3D CAD</button>
+    <button class="fnav-btn" id="fnav-params" type="button">⚙️</button>
+  </nav>
+
+  <!-- =========================================================================
+       SLEEK BOTTOM SHEET MODAL (4 Dynamic Sheet Views)
+       ========================================================================= -->
+  <div class="sheet-backdrop" id="sheet-backdrop">
+    <div class="sheet-panel" id="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="sheet-title">Settings</div>
+        <button class="sheet-close" id="btn-close-sheet" type="button">✕</button>
+      </div>
+      <div class="sheet-body">
+        <!-- SHEET 1: RESTORATION BRUSH & BRIDGE CONNECTORS -->
+        <div class="sheet-view" id="sheet-restoration">
+          <div class="section-title" style="margin-top:0;">Select Active Tooth Brush (for FDI Chart)</div>
+          <div class="option-list" id="restoration-options-list"></div>
+
+          <div class="section-title" style="margin-top:14px;">🌉 Detected Bridge Connectors</div>
+          <div id="sheet-bridge-list" style="font-size:12px;color:var(--text-secondary);">
+            Select 2+ adjacent teeth on the FDI chart to toggle bridge connectors.
+          </div>
+        </div>
+
+        <!-- SHEET 2: MATERIAL PRESETS -->
+        <div class="sheet-view" id="sheet-material">
+          <div class="section-title" style="margin-top:0;">Clinical Restoration Material</div>
+          <div class="option-list" id="material-options-list"></div>
+        </div>
+
+        <!-- SHEET 3: TOOTH LIBRARY SELECTOR -->
+        <div class="sheet-view" id="sheet-library">
+          <div class="section-title" style="margin-top:0;">Available 3D Tooth Anatomy Libraries</div>
+          <div class="option-list" id="library-options-list"></div>
+        </div>
+
+        <!-- SHEET 4: CLINICAL PARAMETERS -->
+        <div class="sheet-view" id="sheet-params">
+          <div class="card">
+            <div class="section-title"><span>Intaglio, Margin &amp; Bridge Settings</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Cement Gap</span>
+              <input type="range" id="param-cement-gap" min="0.02" max="0.15" step="0.01" value="0.05" />
+              <span class="slider-val" id="val-cement-gap">0.05 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Margin Seal Band</span>
+              <input type="range" id="param-adapt-height" min="0.8" max="4.0" step="0.1" value="2.0" />
+              <span class="slider-val" id="val-adapt-height">2.0 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Min Wall Thick.</span>
+              <input type="range" id="param-min-thick" min="0.3" max="1.5" step="0.05" value="0.60" />
+              <span class="slider-val" id="val-min-thick">0.60 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Connector Area</span>
+              <input type="range" id="sheet-conn-area" min="6" max="20" step="0.5" value="12.0" />
+              <span class="slider-val" id="val-sheet-conn-area">12.0 mm²</span>
+            </div>
+          </div>
+          <button class="btn violet" id="btn-sheet-params-done" type="button" style="padding:10px;">✅ Save Parameters</button>
+        </div>
+      </div>
+    </div>
   </div>
+
+  <!-- Loading Mask & Toast -->
+  <div id="loading-mask">
+    <div class="spinner"></div>
+    <div id="loading-text" style="font-weight:700;font-size:13px;">Loading 3D Scan...</div>
+  </div>
+  <div id="toast"></div>
 
   <script type="module">
     import * as THREE from 'three';
@@ -677,38 +1058,39 @@
     import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 
     // =========================================================================
-    // Telegram WebApp Init
+    // Telegram WebApp Init (Disable Vertical Swipes for Smooth Mobile 3D)
     // =========================================================================
     const tg = window.Telegram?.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
-      if (tg.setHeaderColor) tg.setHeaderColor('#0b0f17');
-      if (tg.setBackgroundColor) tg.setBackgroundColor('#0b0f17');
+      if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
+      if (tg.setHeaderColor) tg.setHeaderColor('#08090f');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#08090f');
     }
 
     // =========================================================================
-    // Constants & Clinical Presets
+    // Clinical Constants & Presets
     // =========================================================================
     const UPPER_ORDER = [18,17,16,15,14,13,12,11,21,22,23,24,25,26,27,28];
     const LOWER_ORDER = [48,47,46,45,44,43,42,41,31,32,33,34,35,36,37,38];
 
     const RESTORATION_META = {
-      crown:   { label: 'Crown',   short: 'CRN', color: '#f59e0b' },
-      coping:  { label: 'Coping',  short: 'COP', color: '#06b6d4' },
-      pontic:  { label: 'Pontic',  short: 'PNT', color: '#a855f7' },
-      veneer:  { label: 'Veneer',  short: 'VNR', color: '#ec4899' },
-      inlay:   { label: 'Inlay',   short: 'INL', color: '#10b981' },
-      implant: { label: 'Implant', short: 'IMP', color: '#3b82f6' },
-      none:    { label: 'None',    short: '',    color: '#64748b' }
+      crown:   { label: 'Anatomic Crown', short: 'CRN', color: '#f59e0b', desc: 'Full-contour crown restoration' },
+      pontic:  { label: 'Bridge Pontic',  short: 'PNT', color: '#a855f7', desc: 'Missing tooth bridge unit with connectors' },
+      coping:  { label: 'Coping / Core',  short: 'COP', color: '#06b6d4', desc: 'Substructure coping for layering' },
+      veneer:  { label: 'Aesthetic Veneer', short: 'VNR', color: '#ec4899', desc: 'Anterior facial aesthetic veneer' },
+      inlay:   { label: 'Inlay / Onlay',  short: 'INL', color: '#10b981', desc: 'Partial intracoronal restoration' },
+      implant: { label: 'Implant Crown',  short: 'IMP', color: '#3b82f6', desc: 'Screw or cement-retained implant unit' },
+      none:    { label: 'Eraser (Remove)', short: 'CLR', color: '#64748b', desc: 'Tap teeth on chart to unselect' }
     };
 
     const MATERIAL_PRESETS = {
-      zirconia: { name: 'Zirconia Multilayer', color: 0xf3efe4, roughness: 0.26, metalness: 0.04, cementGap: 0.05, minThick: 0.60 },
-      emax:     { name: 'Lithium Disilicate E.max', color: 0xf7f2e8, roughness: 0.20, metalness: 0.02, cementGap: 0.06, minThick: 0.80 },
-      pmma:     { name: 'PMMA Provisional', color: 0xeee5cf, roughness: 0.36, metalness: 0.00, cementGap: 0.05, minThick: 0.80 },
-      crco:     { name: 'Cr-Co Metal Alloy', color: 0xbac4d1, roughness: 0.24, metalness: 0.86, cementGap: 0.04, minThick: 0.40 },
-      titanium: { name: 'Titanium / Implant', color: 0x9aa6b8, roughness: 0.28, metalness: 0.82, cementGap: 0.04, minThick: 0.50 }
+      zirconia: { name: 'Zirconia Multilayer', color: 0xf3efe4, roughness: 0.26, metalness: 0.04, cementGap: 0.05, minThick: 0.60, desc: 'High strength posterior & bridges' },
+      emax:     { name: 'Lithium Disilicate E.max', color: 0xf7f2e8, roughness: 0.20, metalness: 0.02, cementGap: 0.06, minThick: 0.80, desc: 'Superior translucency for anterior & veneers' },
+      pmma:     { name: 'PMMA Provisional', color: 0xeee5cf, roughness: 0.36, metalness: 0.00, cementGap: 0.05, minThick: 0.80, desc: 'Temporary crowns & long-span bridges' },
+      crco:     { name: 'Cr-Co Metal Alloy', color: 0xbac4d1, roughness: 0.24, metalness: 0.86, cementGap: 0.04, minThick: 0.40, desc: 'Thin-wall copings & PFM frameworks' },
+      titanium: { name: 'Titanium / Implant', color: 0x9aa6b8, roughness: 0.28, metalness: 0.82, cementGap: 0.04, minThick: 0.50, desc: 'Custom abutments & titanium bars' }
     };
 
     const FALLBACK_MANIFEST = {
@@ -730,6 +1112,7 @@
     // Application State
     // =========================================================================
     const state = {
+      currentScreen: 'order',
       manifest: FALLBACK_MANIFEST,
       selectedLibId: 'dannydesigner_5',
       selectedMaterial: 'zirconia',
@@ -741,8 +1124,11 @@
       units: new Map(),
       connectorsGroup: new THREE.Group(),
       prepMesh: null,
+      prepLabel: '',
       antagMesh: null,
+      antagLabel: '',
       scanCenterOffset: new THREE.Vector3(),
+      sceneRadius: 24,
       drawMarginMode: false,
       gizmoMode: 'translate',
       sculptBrush: 'off',
@@ -765,38 +1151,34 @@
     const wrap = document.getElementById('viewport-wrap');
     const scene = new THREE.Scene();
 
-    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 2000);
-    camera.position.set(0, 32, 42);
+    const camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.05, 3000);
+    camera.position.set(0, 30, 42);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', preserveDrawingBuffer: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.localClippingEnabled = true;
+    renderer.domElement.style.touchAction = 'none';
     wrap.appendChild(renderer.domElement);
 
-    // Clinical Studio Lighting
-    const hemiLight = new THREE.HemisphereLight(0xf8fbff, 0x263248, 1.05);
+    const hemiLight = new THREE.HemisphereLight(0xf8fbff, 0x263248, 1.1);
     scene.add(hemiLight);
-
     const keyLight = new THREE.DirectionalLight(0xffffff, 1.45);
     keyLight.position.set(35, 65, 45);
     scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight(0xcce7ff, 0.75);
+    const fillLight = new THREE.DirectionalLight(0xcce7ff, 0.78);
     fillLight.position.set(-45, 25, -35);
     scene.add(fillLight);
-
     const rimLight = new THREE.DirectionalLight(0xffe9d2, 0.55);
     rimLight.position.set(0, -35, 30);
     scene.add(rimLight);
 
-    // Subtle Grid Floor
     const gridHelper = new THREE.GridHelper(120, 24, 0x334155, 0x1e293b);
     gridHelper.position.y = -18;
-    gridHelper.material.opacity = 0.35;
+    gridHelper.material.opacity = 0.32;
     gridHelper.material.transparent = true;
     scene.add(gridHelper);
 
@@ -805,12 +1187,13 @@
     const overlaysRoot = new THREE.Group();
     scene.add(scansRoot, restorationsRoot, overlaysRoot, state.connectorsGroup);
 
-    // OrbitControls & TransformControls
     const orbit = new OrbitControls(camera, renderer.domElement);
     orbit.enableDamping = true;
     orbit.dampingFactor = 0.08;
-    orbit.minDistance = 4;
-    orbit.maxDistance = 350;
+    orbit.screenSpacePanning = true;
+    orbit.minDistance = 2;
+    orbit.maxDistance = 450;
+    orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
     const transformControls = new TransformControls(camera, renderer.domElement);
     transformControls.setSize(0.75);
@@ -824,7 +1207,6 @@
     });
     scene.add(transformControls);
 
-    // Brush visual cursor
     const brushRing = new THREE.Mesh(
       new THREE.RingGeometry(0.88, 1.0, 32),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.85, depthTest: false })
@@ -835,7 +1217,6 @@
     const raycaster = new THREE.Raycaster();
     const pointerNDC = new THREE.Vector2();
 
-    // Loaders & Exporters
     const stlLoader = new STLLoader();
     const plyLoader = new PLYLoader();
     const objLoader = new OBJLoader();
@@ -844,7 +1225,7 @@
     const gltfExporter = new GLTFExporter();
 
     // =========================================================================
-    // Toast Helper
+    // Toast & Loader Helpers
     // =========================================================================
     let toastTimer = null;
     function showToast(msg, duration = 2600) {
@@ -855,8 +1236,76 @@
       toastTimer = setTimeout(() => el.classList.remove('show'), duration);
     }
 
+    function setLoading(show, text = 'Loading 3D Scan...') {
+      document.getElementById('loading-text').textContent = text;
+      document.getElementById('loading-mask').classList.toggle('show', show);
+    }
+
     // =========================================================================
-    // Manifest & Tooth Library Management
+    // Screen Navigation (Page 1 <-> Page 2 <-> Page 3)
+    // =========================================================================
+    function goToScreen(target) {
+      state.caseName = document.getElementById('db-case-name').value.trim() || 'DentalCAD_Case';
+      syncUnitsWithOrder();
+
+      state.currentScreen = target;
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(`screen-${target}`).classList.add('active');
+
+      const fnav = document.getElementById('floating-nav');
+      fnav.classList.toggle('hidden', target === 'cad');
+      document.querySelectorAll('.fnav-btn[data-go]').forEach(b => {
+        b.classList.toggle('active', b.dataset.go === target);
+      });
+
+      if (target === 'scans') {
+        renderScanPageSummary();
+      } else if (target === 'cad') {
+        handleResize();
+        if (state.prepMesh) frameObject(state.prepMesh);
+      }
+    }
+
+    // =========================================================================
+    // Bottom Sheet Controller (کشویی شیک از پایین)
+    // =========================================================================
+    const sheetBackdrop = document.getElementById('sheet-backdrop');
+    const SHEET_TITLES = {
+      restoration: '👑 Restoration Brush & Bridges',
+      material: '💎 Select Clinical Material',
+      library: '🦷 Select Tooth Anatomy Library',
+      params: '⚙️ Clinical CAD Parameters'
+    };
+
+    function openSheet(name) {
+      document.getElementById('sheet-title').textContent = SHEET_TITLES[name] || 'Settings';
+      document.querySelectorAll('.sheet-view').forEach(v => v.classList.remove('active'));
+      const view = document.getElementById(`sheet-${name}`);
+      if (view) view.classList.add('active');
+
+      if (name === 'restoration') renderRestorationSheet();
+      else if (name === 'material') renderMaterialSheet();
+      else if (name === 'library') renderLibrarySheet();
+
+      sheetBackdrop.classList.add('open');
+    }
+
+    function closeSheet() {
+      sheetBackdrop.classList.remove('open');
+    }
+
+    sheetBackdrop.addEventListener('click', (e) => {
+      if (e.target === sheetBackdrop) closeSheet();
+    });
+    document.getElementById('btn-close-sheet').addEventListener('click', closeSheet);
+    document.getElementById('btn-sheet-params-done').addEventListener('click', () => {
+      updateOrderCardsUI();
+      closeSheet();
+      showToast('✅ Clinical parameters updated');
+    });
+
+    // =========================================================================
+    // Manifest & Library Management
     // =========================================================================
     async function loadManifest() {
       try {
@@ -871,24 +1320,8 @@
       } catch (err) {
         console.warn('Using fallback manifest:', err);
       }
-      populateLibrarySelectors();
-    }
-
-    function populateLibrarySelectors() {
-      const libs = state.manifest.libraries || FALLBACK_MANIFEST.libraries;
-      const selects = [document.getElementById('select-library'), document.getElementById('db-library')];
-      selects.forEach(sel => {
-        sel.innerHTML = '';
-        libs.forEach(lib => {
-          const opt = document.createElement('option');
-          opt.value = lib.id;
-          opt.textContent = `${lib.name} (${(lib.teeth || []).length} teeth)`;
-          sel.appendChild(opt);
-        });
-        sel.value = state.selectedLibId;
-      });
-      const activeLib = getActiveLibrary();
-      document.getElementById('lib-badge').textContent = activeLib.name.split('(')[0].trim();
+      populateLibrarySelect();
+      updateOrderCardsUI();
     }
 
     function getActiveLibrary() {
@@ -896,8 +1329,143 @@
         || FALLBACK_MANIFEST.libraries[0];
     }
 
+    function populateLibrarySelect() {
+      const libs = state.manifest.libraries || FALLBACK_MANIFEST.libraries;
+      const sel = document.getElementById('select-library');
+      sel.innerHTML = '';
+      libs.forEach(lib => {
+        const opt = document.createElement('option');
+        opt.value = lib.id;
+        opt.textContent = `${lib.name} (${(lib.teeth || []).length})`;
+        sel.appendChild(opt);
+      });
+      sel.value = state.selectedLibId;
+    }
+
     // =========================================================================
-    // DentalDB 32-Tooth Odontogram & Bridge Logic
+    // Render Bottom Sheet Contents
+    // =========================================================================
+    function renderRestorationSheet() {
+      const list = document.getElementById('restoration-options-list');
+      list.innerHTML = '';
+      Object.entries(RESTORATION_META).forEach(([key, meta]) => {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `option-row ${state.paletteBrush === key ? 'active' : ''}`;
+        row.innerHTML = `
+          <div class="option-row-left">
+            <span class="dot" style="width:12px;height:12px;background:${meta.color}"></span>
+            <div>
+              <strong>${meta.label}</strong>
+              <small>${meta.desc}</small>
+            </div>
+          </div>
+          <span class="check-pill">${state.paletteBrush === key ? 'Active' : meta.short}</span>
+        `;
+        row.addEventListener('click', () => {
+          state.paletteBrush = key;
+          updateOrderCardsUI();
+          renderRestorationSheet();
+          closeSheet();
+        });
+        list.appendChild(row);
+      });
+
+      const bridgeContainer = document.getElementById('sheet-bridge-list');
+      const pairs = getOrderedBridgePairs();
+      if (pairs.length === 0) {
+        bridgeContainer.innerHTML = 'No adjacent teeth selected. Tap 2+ adjacent teeth on the FDI chart (e.g. 14–15–16) to link a bridge.';
+        return;
+      }
+      bridgeContainer.innerHTML = '';
+      pairs.forEach(([a, b]) => {
+        const key = `${a}-${b}`;
+        const linked = state.bridgeLinks.has(key);
+        const item = document.createElement('div');
+        item.className = 'bridge-item';
+        item.innerHTML = `
+          <span><b>#${a}</b> (${RESTORATION_META[state.orderTeeth[a]].short}) ↔ <b>#${b}</b> (${RESTORATION_META[state.orderTeeth[b]].short})</span>
+          <button type="button" class="btn sm ${linked ? 'violet' : ''}" style="width:auto;padding:5px 10px;">
+            ${linked ? '🔗 Linked' : '⛓ Split'}
+          </button>
+        `;
+        item.querySelector('button').addEventListener('click', () => {
+          if (state.bridgeLinks.has(key)) state.bridgeLinks.delete(key);
+          else state.bridgeLinks.add(key);
+          renderRestorationSheet();
+          updateOrderCardsUI();
+        });
+        bridgeContainer.appendChild(item);
+      });
+    }
+
+    function renderMaterialSheet() {
+      const list = document.getElementById('material-options-list');
+      list.innerHTML = '';
+      Object.entries(MATERIAL_PRESETS).forEach(([key, mat]) => {
+        const active = state.selectedMaterial === key;
+        const hex = '#' + mat.color.toString(16).padStart(6, '0');
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `option-row ${active ? 'active' : ''}`;
+        row.innerHTML = `
+          <div class="option-row-left">
+            <span class="dot" style="width:14px;height:14px;background:${hex};border:1px solid rgba(255,255,255,0.4);"></span>
+            <div>
+              <strong>${mat.name}</strong>
+              <small>${mat.desc} • Min ${mat.minThick.toFixed(2)}mm • Gap ${Math.round(mat.cementGap*1000)}µm</small>
+            </div>
+          </div>
+          <span class="check-pill">${active ? 'Selected' : 'Select'}</span>
+        `;
+        row.addEventListener('click', () => {
+          state.selectedMaterial = key;
+          state.cementGap = mat.cementGap;
+          state.minThick = mat.minThick;
+          syncParamSlidersUI();
+          refreshRestorationMaterials();
+          updateOrderCardsUI();
+          closeSheet();
+          showToast(`💎 Material: ${mat.name}`);
+        });
+        list.appendChild(row);
+      });
+    }
+
+    function renderLibrarySheet() {
+      const list = document.getElementById('library-options-list');
+      list.innerHTML = '';
+      const libs = state.manifest.libraries || FALLBACK_MANIFEST.libraries;
+      libs.forEach(lib => {
+        const active = state.selectedLibId === lib.id;
+        const count = (lib.teeth || []).length;
+        const pontics = (lib.pontics || []).length;
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `option-row ${active ? 'active' : ''}`;
+        row.innerHTML = `
+          <div class="option-row-left">
+            <span style="font-size:20px;">🦷</span>
+            <div>
+              <strong>${lib.name}</strong>
+              <small>${count} anatomical teeth${pontics ? ` + ${pontics} pontics` : ''} • Optimized Mobile GLB</small>
+            </div>
+          </div>
+          <span class="check-pill">${active ? 'Active' : 'Use'}</span>
+        `;
+        row.addEventListener('click', () => {
+          state.selectedLibId = lib.id;
+          document.getElementById('select-library').value = lib.id;
+          updateOrderCardsUI();
+          closeSheet();
+          showToast(`🦷 Library: ${lib.name}`);
+        });
+        list.appendChild(row);
+      });
+    }
+
+    // =========================================================================
+    // FDI Odontogram & Live Card Summaries
     // =========================================================================
     function buildOdontogram() {
       const renderRow = (containerId, fdiList) => {
@@ -924,7 +1492,7 @@
             }
             updateToothCellDOM(cell, fdi);
             autoDetectBridges();
-            renderBridgeSummary();
+            updateOrderCardsUI();
           });
           row.appendChild(cell);
         });
@@ -932,7 +1500,7 @@
       renderRow('upper-arch-row', UPPER_ORDER);
       renderRow('lower-arch-row', LOWER_ORDER);
       autoDetectBridges();
-      renderBridgeSummary();
+      updateOrderCardsUI();
     }
 
     function updateToothCellDOM(cell, fdi) {
@@ -942,7 +1510,7 @@
         cell.innerHTML = `<span>${fdi}</span><span class="tag">${RESTORATION_META[rtype].short}</span>`;
       } else {
         delete cell.dataset.type;
-        cell.innerHTML = `<span>${fdi}</span><span class="tag" style="opacity:0.25;">•</span>`;
+        cell.innerHTML = `<span>${fdi}</span><span class="tag" style="opacity:0.22;">•</span>`;
       }
     }
 
@@ -951,9 +1519,7 @@
       for (const arch of [UPPER_ORDER, LOWER_ORDER]) {
         for (let i = 0; i < arch.length - 1; i++) {
           const a = arch[i], b = arch[i + 1];
-          if (state.orderTeeth[a] && state.orderTeeth[b]) {
-            pairs.push([a, b]);
-          }
+          if (state.orderTeeth[a] && state.orderTeeth[b]) pairs.push([a, b]);
         }
       }
       return pairs;
@@ -973,39 +1539,77 @@
       }
     }
 
-    function renderBridgeSummary() {
-      const box = document.getElementById('bridge-summary-content');
-      const pairs = getOrderedBridgePairs();
-      const selectedCount = Object.keys(state.orderTeeth).length;
-      if (selectedCount === 0) {
-        box.innerHTML = 'No teeth selected yet. Tap any tooth in the chart above.';
-        return;
+    function updateOrderCardsUI() {
+      const entries = Object.entries(state.orderTeeth);
+      const count = entries.length;
+      const lib = getActiveLibrary();
+      const mat = MATERIAL_PRESETS[state.selectedMaterial] || MATERIAL_PRESETS.zirconia;
+      const brushMeta = RESTORATION_META[state.paletteBrush] || RESTORATION_META.crown;
+
+      // Hero header pills
+      document.getElementById('badge-units-count').textContent = `${count} Unit${count === 1 ? '' : 's'}`;
+      document.getElementById('badge-lib-short').textContent = lib.name.split('(')[0].trim().slice(0, 12);
+
+      // FDI Banner Brush Badge & Summary
+      document.getElementById('fdi-brush-dot').style.background = brushMeta.color;
+      document.getElementById('fdi-brush-text').textContent = `${brushMeta.short} ▾`;
+
+      const summaryEl = document.getElementById('fdi-selection-summary');
+      if (count === 0) {
+        summaryEl.innerHTML = 'No teeth selected yet — tap any FDI tooth above';
+      } else {
+        const preview = entries.slice(0, 5).map(([f, t]) => `#${f} (${RESTORATION_META[t].short})`).join(', ');
+        const extra = count > 5 ? ` +${count - 5}` : '';
+        const brTag = state.bridgeLinks.size > 0 ? ` • 🌉 ${state.bridgeLinks.size} conn` : '';
+        summaryEl.innerHTML = `Selected: <b>${preview}${extra}</b>${brTag}`;
       }
-      if (pairs.length === 0) {
-        box.innerHTML = `Selected <b>${selectedCount}</b> single unit(s): ${Object.keys(state.orderTeeth).join(', ')}.`;
-        return;
-      }
-      box.innerHTML = '';
-      pairs.forEach(([a, b]) => {
-        const key = `${a}-${b}`;
-        const linked = state.bridgeLinks.has(key);
-        const item = document.createElement('div');
-        item.className = 'bridge-item';
-        item.innerHTML = `
-          <span><b>#${a}</b> (${RESTORATION_META[state.orderTeeth[a]].short}) ↔ <b>#${b}</b> (${RESTORATION_META[state.orderTeeth[b]].short})</span>
-          <button type="button" class="btn sm ${linked ? 'primary' : ''}" style="width:auto;padding:4px 10px;">
-            ${linked ? '🔗 Connector ON' : '⛓ Split Units'}
-          </button>
-        `;
-        item.querySelector('button').addEventListener('click', () => {
-          if (state.bridgeLinks.has(key)) state.bridgeLinks.delete(key);
-          else state.bridgeLinks.add(key);
-          renderBridgeSummary();
-        });
-        box.appendChild(item);
-      });
+
+      // 2x2 Cards live text
+      document.getElementById('card-badge-rest').textContent = state.bridgeLinks.size > 0 ? 'Bridge' : brushMeta.short;
+      document.getElementById('card-sub-rest').textContent = `Brush: ${brushMeta.label.split(' ')[0]} • ${state.bridgeLinks.size} bridge link(s)`;
+
+      document.getElementById('card-badge-mat').textContent = `${state.minThick.toFixed(2)}mm`;
+      document.getElementById('card-sub-mat').textContent = `${mat.name} • ${Math.round(state.cementGap * 1000)}µm gap`;
+
+      document.getElementById('card-badge-lib').textContent = `${(lib.teeth || []).length} GLB`;
+      document.getElementById('card-sub-lib').textContent = lib.name;
+
+      document.getElementById('card-badge-params').textContent = `${Math.round(state.cementGap * 1000)}µm`;
+      document.getElementById('card-sub-params').textContent = `Gap ${state.cementGap.toFixed(2)} • Seal ${state.adaptHeight.toFixed(1)} • ${state.connectorArea.toFixed(0)}mm²`;
     }
 
+    function renderScanPageSummary() {
+      document.getElementById('scan-page-case-name').textContent = state.caseName;
+      const box = document.getElementById('scan-page-chips');
+      box.innerHTML = '';
+      const addChip = (txt) => {
+        const s = document.createElement('span');
+        s.className = 'sum-chip';
+        s.textContent = txt;
+        box.appendChild(s);
+      };
+      const fdis = Object.keys(state.orderTeeth);
+      addChip(`FDI: ${fdis.slice(0, 4).join(', ')}${fdis.length > 4 ? '…' : ''}`);
+      addChip(MATERIAL_PRESETS[state.selectedMaterial].name.split(' ')[0]);
+      addChip(getActiveLibrary().name.split('(')[0].trim());
+    }
+
+    function syncParamSlidersUI() {
+      document.getElementById('param-cement-gap').value = state.cementGap;
+      document.getElementById('val-cement-gap').textContent = `${state.cementGap.toFixed(2)} mm`;
+      document.getElementById('param-adapt-height').value = state.adaptHeight;
+      document.getElementById('val-adapt-height').textContent = `${state.adaptHeight.toFixed(1)} mm`;
+      document.getElementById('param-min-thick').value = state.minThick;
+      document.getElementById('val-min-thick').textContent = `${state.minThick.toFixed(2)} mm`;
+      document.getElementById('conn-area').value = state.connectorArea;
+      document.getElementById('val-conn-area').textContent = `${state.connectorArea.toFixed(1)} mm²`;
+      document.getElementById('sheet-conn-area').value = state.connectorArea;
+      document.getElementById('val-sheet-conn-area').textContent = `${state.connectorArea.toFixed(1)} mm²`;
+    }
+
+    // =========================================================================
+    // Active Units Management
+    // =========================================================================
     function syncUnitsWithOrder() {
       const fdis = Object.keys(state.orderTeeth).map(Number);
       if (fdis.length === 0) {
@@ -1045,9 +1649,7 @@
         }
       });
 
-      if (!state.units.has(state.activeFdi)) {
-        state.activeFdi = fdis[0];
-      }
+      if (!state.units.has(state.activeFdi)) state.activeFdi = fdis[0];
       renderUnitChips();
       selectActiveUnit(state.activeFdi);
     }
@@ -1071,8 +1673,7 @@
       state.activeFdi = fdi;
       const unit = state.units.get(fdi);
       const meta = RESTORATION_META[unit.type] || RESTORATION_META.crown;
-      document.getElementById('status-active-unit').textContent = `#${fdi} ${meta.label}`;
-      document.getElementById('margin-unit-label').textContent = `#${fdi} (${meta.label})`;
+      document.getElementById('margin-unit-label').textContent = `#${fdi} ${meta.short}`;
       document.getElementById('margin-pts-count').textContent = String(unit.marginPts.length);
 
       renderUnitChips();
@@ -1134,9 +1735,7 @@
 
     function refreshRestorationMaterials() {
       for (const unit of state.units.values()) {
-        if (unit.mesh) {
-          unit.mesh.material = createRestorationMaterial(unit.heatmapOn);
-        }
+        if (unit.mesh) unit.mesh.material = createRestorationMaterial(unit.heatmapOn);
       }
       state.connectorsGroup.traverse(c => {
         if (c.isMesh) c.material = createRestorationMaterial(false);
@@ -1144,7 +1743,7 @@
     }
 
     // =========================================================================
-    // Scan Loading (STL, PLY, OBJ, GLB, ZIP) & Demo Prep Generator
+    // Android-Safe Scan Parsing (STL, PLY, OBJ, GLB, Multi-File & ZIP)
     // =========================================================================
     function safeMergeGeometries(geoList) {
       if (geoList.length === 1) return geoList[0];
@@ -1170,70 +1769,6 @@
       return merged;
     }
 
-    function parseGeometryFromBuffer(ext, arrayBuffer, textData) {
-      if (ext === 'stl') {
-        const g = stlLoader.parse(arrayBuffer);
-        g.computeVertexNormals();
-        return g;
-      }
-      if (ext === 'ply') {
-        const g = plyLoader.parse(arrayBuffer);
-        g.computeVertexNormals();
-        const col = g.attributes.color;
-        if (col && col.array instanceof Uint8Array) {
-          const floats = new Float32Array(col.count * 3);
-          for (let i = 0; i < col.count * 3; i++) floats[i] = col.array[i] / 255;
-          g.setAttribute('color', new THREE.BufferAttribute(floats, 3));
-        }
-        return g;
-      }
-      if (ext === 'obj') {
-        const group = objLoader.parse(textData ?? new TextDecoder().decode(arrayBuffer));
-        const geos = [];
-        group.traverse(c => { if (c.isMesh && c.geometry) geos.push(c.geometry.clone()); });
-        if (geos.length === 0) throw new Error('No mesh found inside OBJ');
-        const merged = safeMergeGeometries(geos);
-        merged.computeVertexNormals();
-        return merged;
-      }
-      throw new Error(`Unsupported format (.${ext}). Use STL, PLY, OBJ, GLB or ZIP.`);
-    }
-
-    async function load3DFileToBufferGeo(file) {
-      const name = file.name.toLowerCase();
-      const ext = (name.split('.').pop() || '').trim();
-
-      if (ext === 'zip') {
-        const zip = await JSZip.loadAsync(file);
-        const candidates = [];
-        zip.forEach((relPath, entry) => {
-          if (!entry.dir && !relPath.startsWith('__MACOSX') && /\.(stl|ply|obj|glb|gltf)$/i.test(relPath)) {
-            candidates.push(entry);
-          }
-        });
-        if (candidates.length === 0) throw new Error('No 3D scan (.stl/.ply/.obj/.glb) found in ZIP');
-        candidates.sort((a, b) => (b._data?.uncompressedSize || 0) - (a._data?.uncompressedSize || 0));
-        const chosen = candidates[0];
-        const cleanName = chosen.name.split('/').pop();
-        const subExt = (cleanName.toLowerCase().split('.').pop() || '').trim();
-        const buf = await chosen.async('arraybuffer');
-        if (subExt === 'glb' || subExt === 'gltf') {
-          return { geometry: await parseGlbGeometry(buf), label: cleanName };
-        }
-        const txt = subExt === 'obj' ? await chosen.async('text') : null;
-        return { geometry: parseGeometryFromBuffer(subExt, buf, txt), label: cleanName };
-      }
-
-      if (ext === 'glb' || ext === 'gltf') {
-        const buf = await file.arrayBuffer();
-        return { geometry: await parseGlbGeometry(buf), label: file.name };
-      }
-
-      const buf = await file.arrayBuffer();
-      const txt = ext === 'obj' ? await file.text() : null;
-      return { geometry: parseGeometryFromBuffer(ext, buf, txt), label: file.name };
-    }
-
     function parseGlbGeometry(arrayBuffer) {
       return new Promise((resolve, reject) => {
         gltfLoader.parse(arrayBuffer, '', (gltf) => {
@@ -1247,19 +1782,124 @@
             }
           });
           if (geos.length === 0) reject(new Error('No mesh geometry inside GLB'));
-          else {
-            const merged = safeMergeGeometries(geos);
-            merged.computeVertexNormals();
-            resolve(merged);
-          }
+          else resolve(safeMergeGeometries(geos));
         }, reject);
       });
     }
 
+    async function parseBufferToGeometry(filename, arrayBuffer) {
+      const ext = (filename.toLowerCase().split('.').pop() || '').trim();
+      if (ext === 'stl') {
+        const g = stlLoader.parse(arrayBuffer);
+        g.computeVertexNormals();
+        return g;
+      }
+      if (ext === 'ply') {
+        const g = plyLoader.parse(arrayBuffer);
+        g.computeVertexNormals();
+        const col = g.attributes.color;
+        if (col && col.array instanceof Uint8Array) {
+          const f = new Float32Array(col.count * 3);
+          for (let i = 0; i < col.count * 3; i++) f[i] = col.array[i] / 255;
+          g.setAttribute('color', new THREE.BufferAttribute(f, 3));
+        }
+        return g;
+      }
+      if (ext === 'obj') {
+        const txt = new TextDecoder().decode(arrayBuffer);
+        const group = objLoader.parse(txt);
+        const geos = [];
+        group.traverse(c => { if (c.isMesh && c.geometry) geos.push(c.geometry.clone()); });
+        if (geos.length === 0) throw new Error('No mesh found in OBJ');
+        return safeMergeGeometries(geos);
+      }
+      if (ext === 'glb' || ext === 'gltf') {
+        return await parseGlbGeometry(arrayBuffer);
+      }
+      throw new Error(`Unsupported format (.${ext}). Use STL, PLY, OBJ, GLB or ZIP.`);
+    }
+
+    async function handleScanFiles(fileList, forceAntagonist = false) {
+      if (!fileList || fileList.length === 0) return;
+      const files = Array.from(fileList);
+      setLoading(true, 'Parsing 3D dental scan(s)...');
+
+      try {
+        const parsedItems = [];
+        for (const file of files) {
+          const ext = (file.name.toLowerCase().split('.').pop() || '').trim();
+          if (ext === 'zip') {
+            setLoading(true, `Extracting ${file.name}...`);
+            const zip = await JSZip.loadAsync(file);
+            const entries = [];
+            zip.forEach((relPath, entry) => {
+              if (!entry.dir && !relPath.startsWith('__MACOSX') && /\.(stl|ply|obj|glb|gltf)$/i.test(relPath)) {
+                entries.push(entry);
+              }
+            });
+            if (entries.length === 0) throw new Error('No 3D scan (.stl/.ply/.obj/.glb) found in ZIP');
+            for (const entry of entries) {
+              const cleanName = entry.name.split('/').pop();
+              const buf = await entry.async('arraybuffer');
+              const geo = await parseBufferToGeometry(cleanName, buf);
+              parsedItems.push({ name: cleanName, geometry: geo });
+            }
+          } else {
+            const buf = await file.arrayBuffer();
+            const geo = await parseBufferToGeometry(file.name, buf);
+            parsedItems.push({ name: file.name, geometry: geo });
+          }
+        }
+
+        if (forceAntagonist) {
+          mountScanMesh(parsedItems[0].geometry, true, parsedItems[0].name);
+        } else if (parsedItems.length === 1) {
+          mountScanMesh(parsedItems[0].geometry, false, parsedItems[0].name);
+        } else {
+          // Smartly identify Antagonist vs Prep when 2+ scans are loaded together
+          let antagIdx = parsedItems.findIndex(p => /(antag|oppos|lower|mandib|uk\b)/i.test(p.name));
+          let prepIdx = parsedItems.findIndex((p, i) => i !== antagIdx);
+          if (antagIdx === -1) { prepIdx = 0; antagIdx = 1; }
+          mountScanMesh(parsedItems[prepIdx].geometry, false, parsedItems[prepIdx].name);
+          mountScanMesh(parsedItems[antagIdx].geometry, true, parsedItems[antagIdx].name);
+        }
+      } catch (err) {
+        console.error(err);
+        showToast(`❌ ${err.message}`, 3600);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    function updateScanCardsStatus() {
+      const prepCard = document.getElementById('card-prep-scan');
+      const prepSt = document.getElementById('prep-scan-status');
+      if (state.prepMesh) {
+        prepCard.classList.add('loaded');
+        prepSt.classList.add('ok');
+        prepSt.textContent = state.prepLabel.slice(0, 18) || 'Loaded';
+      } else {
+        prepCard.classList.remove('loaded');
+        prepSt.classList.remove('ok');
+        prepSt.textContent = 'Not Loaded';
+      }
+
+      const antagCard = document.getElementById('card-antag-scan');
+      const antagSt = document.getElementById('antag-scan-status');
+      if (state.antagMesh) {
+        antagCard.classList.add('loaded');
+        antagSt.classList.add('ok');
+        antagSt.textContent = state.antagLabel.slice(0, 18) || 'Loaded';
+      } else {
+        antagCard.classList.remove('loaded');
+        antagSt.classList.remove('ok');
+        antagSt.textContent = 'Optional';
+      }
+    }
+
     function mountScanMesh(geometry, isAntagonist, label) {
       geometry.computeBoundingBox();
-      const bb = geometry.boundingBox;
-      const center = bb.getCenter(new THREE.Vector3());
+      const center = geometry.boundingBox.getCenter(new THREE.Vector3());
 
       if (!isAntagonist) {
         state.scanCenterOffset.copy(center);
@@ -1268,9 +1908,9 @@
 
         const hasColors = !!geometry.attributes.color;
         const mat = new THREE.MeshStandardMaterial({
-          color: hasColors ? 0xffffff : 0xdccbb8,
+          color: hasColors ? 0xffffff : 0xe2c7a4,
           vertexColors: hasColors,
-          roughness: 0.52,
+          roughness: 0.48,
           metalness: 0.04,
           side: THREE.DoubleSide,
           wireframe: state.wireframe,
@@ -1278,11 +1918,11 @@
         });
         state.prepMesh = new THREE.Mesh(geometry, mat);
         state.prepMesh.name = 'PrepScan';
+        state.prepLabel = label;
         scansRoot.add(state.prepMesh);
-
-        document.getElementById('status-scan-info').textContent = label.slice(0, 22);
+        updateScanCardsStatus();
         frameObject(state.prepMesh);
-        showToast(`✅ Prep scan loaded: ${label}`);
+        showToast(`✅ Prep scan ready: ${label}`);
       } else {
         const off = state.prepMesh ? state.scanCenterOffset : center;
         geometry.translate(-off.x, -off.y, -off.z);
@@ -1301,12 +1941,13 @@
         });
         state.antagMesh = new THREE.Mesh(geometry, mat);
         state.antagMesh.name = 'AntagonistScan';
+        state.antagLabel = label;
         scansRoot.add(state.antagMesh);
-        showToast(`✅ Antagonist loaded: ${label}`);
+        updateScanCardsStatus();
+        showToast(`✅ Antagonist ready: ${label}`);
       }
     }
 
-    // Realistic Clinical Demo Prep Generator (Gingiva + Prepared Die + Adjacent Teeth + Antagonist)
     function generateDemoPrepCase() {
       if (state.prepMesh) scansRoot.remove(state.prepMesh);
       if (state.antagMesh) scansRoot.remove(state.antagMesh);
@@ -1328,8 +1969,7 @@
         rPos.setXYZ(i, x, y - 4 + roundTop, z + archCurve);
       }
       ridgeGeo.computeVertexNormals();
-      const ridgeMesh = new THREE.Mesh(ridgeGeo, baseMat);
-      prepGroup.add(ridgeMesh);
+      prepGroup.add(new THREE.Mesh(ridgeGeo, baseMat));
 
       const diePoints = [
         new THREE.Vector2(0.01, 0.0),
@@ -1343,9 +1983,7 @@
       const dieGeo = new THREE.LatheGeometry(diePoints, 56);
       dieGeo.scale(1.08, 1.0, 0.94);
       dieGeo.computeVertexNormals();
-      const dieMesh = new THREE.Mesh(dieGeo, dieMat);
-      dieMesh.name = 'DemoDie';
-      prepGroup.add(dieMesh);
+      prepGroup.add(new THREE.Mesh(dieGeo, dieMat));
 
       [-10.5, 10.5].forEach((xOff) => {
         const adjGeo = new THREE.CylinderGeometry(4.2, 3.8, 7.8, 36, 12);
@@ -1353,8 +1991,1036 @@
         for (let i = 0; i < p.count; i++) {
           const vx = p.getX(i), vy = p.getY(i), vz = p.getZ(i);
           let ny = vy;
-          if (vy > 2.5) {
-            const cusp = Math.sin(vx * 0.9) * Math.cos(vz * 0.9) * 0.85;
-            ny += cusp;
+          if (vy > 2.5) ny += Math.sin(vx * 0.9) * Math.cos(vz * 0.9) * 0.85;
+          p.setXYZ(i, vx * 1.05, ny + 4.0, vz * 0.95);
+        }
+        adjGeo.computeVertexNormals();
+        const adjMesh = new THREE.Mesh(adjGeo, dieMat);
+        adjMesh.position.set(xOff, 0, -0.008 * xOff * xOff);
+        prepGroup.add(adjMesh);
+      });
+
+      state.prepMesh = prepGroup;
+      state.prepLabel = 'Demo_Prep_Die';
+      scansRoot.add(state.prepMesh);
+
+      const antagGeo = new THREE.BoxGeometry(34, 5.5, 12, 34, 6, 14);
+      const aPos = antagGeo.attributes.position;
+      for (let i = 0; i < aPos.count; i++) {
+        const x = aPos.getX(i), y = aPos.getY(i), z = aPos.getZ(i);
+        let ny = y;
+        if (y < 0) ny -= Math.abs(Math.sin(x * 0.55) * Math.cos(z * 0.55)) * 1.6;
+        aPos.setXYZ(i, x, ny + 12.2, z - 0.008 * x * x);
+      }
+      antagGeo.computeVertexNormals();
+      const op = parseFloat(document.getElementById('op-antag').value) / 100;
+      state.antagMesh = new THREE.Mesh(antagGeo, new THREE.MeshStandardMaterial({
+        color: 0x94b8d8, roughness: 0.45, metalness: 0.05,
+        transparent: op < 0.99, opacity: op, side: THREE.DoubleSide, clippingPlanes: getActiveClipPlanes()
+      }));
+      state.antagLabel = 'Demo_Antagonist';
+      scansRoot.add(state.antagMesh);
+
+      updateScanCardsStatus();
+      frameObject(state.prepMesh);
+      showToast('⚡ Demo prepared die + antagonist ready!');
+    }
+
+    function frameObject(obj) {
+      const box = new THREE.Box3().setFromObject(obj);
+      if (box.isEmpty()) return;
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(sphere.radius, 4);
+      state.sceneRadius = radius;
+
+      camera.near = Math.max(0.01, radius * 0.004);
+      camera.far = Math.max(2000, radius * 45);
+      camera.updateProjectionMatrix();
+
+      orbit.minDistance = Math.max(0.2, radius * 0.14);
+      orbit.maxDistance = Math.max(400, radius * 12);
+      orbit.target.copy(sphere.center);
+      camera.position.set(sphere.center.x + radius * 0.85, sphere.center.y + radius * 1.45, sphere.center.z + radius * 2.0);
+      orbit.update();
+
+      const clipRange = Math.max(12, Math.ceil(radius * 1.3));
+      const clipSlider = document.getElementById('clip-pos');
+      clipSlider.min = String(-clipRange);
+      clipSlider.max = String(clipRange);
+    }
+
+    // =========================================================================
+    // Margin Line & Insertion Axis Engine
+    // =========================================================================
+    function getPrepRaycastTargets() {
+      const list = [];
+      if (state.prepMesh) state.prepMesh.traverse(c => { if (c.isMesh) list.push(c); });
+      return list;
+    }
+
+    function addMarginPoint(worldPoint) {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      unit.marginPts.push(worldPoint.clone());
+      rebuildMarginVisuals(unit);
+      document.getElementById('margin-pts-count').textContent = String(unit.marginPts.length);
+    }
+
+    function computeInsertionAxis(pts) {
+      if (pts.length < 3) return new THREE.Vector3(0, 1, 0);
+      const n = new THREE.Vector3();
+      for (let i = 0; i < pts.length; i++) {
+        const cur = pts[i], nxt = pts[(i + 1) % pts.length];
+        n.x += (cur.y - nxt.y) * (cur.z + nxt.z);
+        n.y += (cur.z - nxt.z) * (cur.x + nxt.x);
+        n.z += (cur.x - nxt.x) * (cur.y + nxt.y);
+      }
+      if (n.lengthSq() < 1e-6) return new THREE.Vector3(0, 1, 0);
+      n.normalize();
+      if (n.y < 0) n.negate();
+      return n;
+    }
+
+    function getMarginCentroid(pts) {
+      const c = new THREE.Vector3();
+      pts.forEach(p => c.add(p));
+      return pts.length ? c.divideScalar(pts.length) : c;
+    }
+
+    function rebuildMarginVisuals(unit) {
+      while (unit.marginGroup.children.length > 0) {
+        const child = unit.marginGroup.children[0];
+        child.geometry?.dispose();
+        child.material?.dispose();
+        unit.marginGroup.remove(child);
+      }
+      if (unit.axisArrow) {
+        overlaysRoot.remove(unit.axisArrow);
+        unit.axisArrow = null;
+      }
+
+      const pts = unit.marginPts;
+      if (pts.length === 0) return;
+
+      const dotGeo = new THREE.SphereGeometry(0.24, 12, 12);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+      pts.forEach((p, idx) => {
+        const m = new THREE.Mesh(dotGeo, idx === 0 ? new THREE.MeshBasicMaterial({ color: 0xfacc15 }) : dotMat);
+        m.position.copy(p);
+        unit.marginGroup.add(m);
+      });
+
+      if (pts.length >= 3) {
+        const curve = new THREE.CatmullRomCurve3(pts, true, 'centripetal', 0.5);
+        const tubeGeo = new THREE.TubeGeometry(curve, Math.max(64, pts.length * 10), 0.14, 8, true);
+        unit.marginGroup.add(new THREE.Mesh(tubeGeo, new THREE.MeshBasicMaterial({ color: 0x22c55e })));
+
+        unit.insertionAxis = computeInsertionAxis(pts);
+        unit.axisArrow = new THREE.ArrowHelper(unit.insertionAxis, getMarginCentroid(pts), 10, 0x38bdf8, 1.8, 1.0);
+        overlaysRoot.add(unit.axisArrow);
+      } else if (pts.length === 2) {
+        unit.marginGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0x22c55e })));
+      }
+    }
+
+    function autoTraceDemoMargin() {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      if (!state.prepMesh) generateDemoPrepCase();
+
+      const fdis = Array.from(state.units.keys());
+      const unitIdx = fdis.indexOf(unit.fdi);
+      const xCenter = fdis.length > 1 ? (unitIdx - (fdis.length - 1) / 2) * 9.5 : 0;
+      const pts = [];
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        pts.push(new THREE.Vector3(
+          xCenter + Math.cos(a) * 4.55,
+          0.85 + Math.cos(a * 2) * 0.22,
+          Math.sin(a) * 4.15 - 0.008 * xCenter * xCenter
+        ));
+      }
+      unit.marginPts = pts;
+      rebuildMarginVisuals(unit);
+      document.getElementById('margin-pts-count').textContent = String(pts.length);
+      showToast(`✨ Margin line traced for #${unit.fdi}`);
+    }
+
+    // =========================================================================
+    // Tooth Library GLB Loader, Placement, Margin Adaptation & Connectors
+    // =========================================================================
+    function resolveLibraryToothUrl(fdi, type) {
+      const lib = getActiveLibrary();
+      const available = new Set(lib.teeth || []);
+      let resolvedFdi = fdi;
+      let fallbackNote = '';
+
+      if (!available.has(resolvedFdi)) {
+        if (resolvedFdi === 38 && available.has(37)) { resolvedFdi = 37; fallbackNote = ' (#37 shape)'; }
+        else if (resolvedFdi === 48 && available.has(47)) { resolvedFdi = 47; fallbackNote = ' (#47 shape)'; }
+        else if (available.size > 0) { resolvedFdi = Array.from(available)[0]; fallbackNote = ` (#${resolvedFdi})`; }
+      }
+
+      if (type === 'pontic' && Array.isArray(lib.pontics) && lib.pontics.includes(resolvedFdi)) {
+        return { url: `${lib.path}/pontics/tooth-${resolvedFdi}.glb`, fallbackNote };
+      }
+      return { url: `${lib.path}/tooth-${resolvedFdi}.glb`, fallbackNote };
+    }
+
+    function createProceduralFallbackTooth(fdi) {
+      const digit = fdi % 10;
+      const width = FDI_TARGET_MM[digit] || 9.0;
+      const geo = new THREE.SphereGeometry(width * 0.5, 42, 32);
+      const p = geo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+        if (y > 0) {
+          const cusp = digit >= 6 ? Math.cos(x * 0.65) * Math.cos(z * 0.65) * 0.9 : (digit >= 4 ? Math.abs(Math.sin(z * 0.5)) * 0.7 : 0.25);
+          y = y * 0.95 + cusp;
+        } else {
+          const factor = 1.0 - Math.min(0.28, Math.abs(y) / (width * 1.4));
+          x *= factor; z *= factor;
+        }
+        p.setXYZ(i, x, y, z * 0.92);
+      }
+      geo.computeVertexNormals();
+      return geo;
+    }
+
+    function loadGlbToothGeometry(url) {
+      return new Promise((resolve, reject) => {
+        gltfLoader.load(url, (gltf) => {
+          const geos = [];
+          gltf.scene.updateMatrixWorld(true);
+          gltf.scene.traverse(c => {
+            if (c.isMesh && c.geometry) {
+              const g = c.geometry.clone();
+              g.applyMatrix4(c.matrixWorld);
+              geos.push(g);
+            }
+          });
+          if (geos.length === 0) reject(new Error('Empty GLB'));
+          else resolve(safeMergeGeometries(geos));
+        }, undefined, reject);
+      });
+    }
+
+    async function placeToothForActiveUnit() {
+      const unit = getActiveUnit();
+      if (!unit) return;
+      const statusEl = document.getElementById('lib-tooth-status');
+      statusEl.textContent = 'Loading GLB...';
+
+      const { url, fallbackNote } = resolveLibraryToothUrl(unit.fdi, unit.type);
+      let geo = null;
+
+      try {
+        geo = await loadGlbToothGeometry(url);
+        statusEl.textContent = `GLB Ready${fallbackNote}`;
+      } catch (e1) {
+        try {
+          geo = await loadGlbToothGeometry(`./teeth/tooth-${unit.fdi}.glb`);
+          statusEl.textContent = 'Legacy GLB';
+        } catch (e2) {
+          geo = createProceduralFallbackTooth(unit.fdi);
+          statusEl.textContent = 'Fallback Mesh';
+          showToast('⚠️ Library GLB not found on path — using fallback tooth.');
+        }
+      }
+
+      geo.computeBoundingBox();
+      const center = geo.boundingBox.getCenter(new THREE.Vector3());
+      geo.translate(-center.x, -center.y, -center.z);
+
+      if (state.selectedLibId === 'dannydesigner_5') {
+        geo.rotateX(-Math.PI / 2);
+      }
+
+      geo.computeBoundingBox();
+      const curSize = geo.boundingBox.getSize(new THREE.Vector3());
+      const maxSpan = Math.max(curSize.x, curSize.z, 0.001);
+
+      let targetWidth = FDI_TARGET_MM[unit.fdi % 10] || 9.5;
+      let targetPos = new THREE.Vector3(0, 4.6, 0);
+
+      if (unit.marginPts.length >= 3) {
+        const mBox = new THREE.Box3().setFromPoints(unit.marginPts);
+        const mSize = mBox.getSize(new THREE.Vector3());
+        targetWidth = Math.max(mSize.x, mSize.z, 5.5) * 1.12;
+        targetPos.copy(getMarginCentroid(unit.marginPts)).addScaledVector(unit.insertionAxis, targetWidth * 0.42);
+      } else {
+        const fdis = Array.from(state.units.keys());
+        const idx = fdis.indexOf(unit.fdi);
+        targetPos.set((idx - (fdis.length - 1) / 2) * 9.5, 4.6, 0);
+      }
+
+      const uniformScale = targetWidth / maxSpan;
+      geo.scale(uniformScale, uniformScale, uniformScale);
+      geo.computeVertexNormals();
+
+      if (unit.mesh) {
+        if (transformControls.object === unit.mesh) transformControls.detach();
+        restorationsRoot.remove(unit.mesh);
+        unit.mesh.geometry.dispose();
+      }
+
+      const mesh = new THREE.Mesh(geo, createRestorationMaterial(false));
+      mesh.position.copy(targetPos);
+      mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), unit.insertionAxis.clone().normalize());
+      mesh.name = `Unit_${unit.fdi}_${unit.type}`;
+      mesh.userData.fdi = unit.fdi;
+
+      restorationsRoot.add(mesh);
+      unit.mesh = mesh;
+      unit.basePositions = new Float32Array(geo.attributes.position.array);
+      unit.undoStack = [];
+      unit.adapted = false;
+      unit.heatmapOn = false;
+
+      attachGizmoToActiveUnit();
+      selectActiveUnit(unit.fdi);
+      showToast(`🦷 Placed #${unit.fdi} (${getActiveLibrary().name})${fallbackNote}`);
+    }
+
+    function attachGizmoToActiveUnit() {
+      const unit = getActiveUnit();
+      if (!unit || !unit.mesh || state.gizmoMode === 'off' || state.drawMarginMode || state.sculptBrush !== 'off') {
+        transformControls.detach();
+        return;
+      }
+      transformControls.setMode(state.gizmoMode);
+      transformControls.attach(unit.mesh);
+    }
+
+    function adaptActiveUnitToMargin() {
+      const unit = getActiveUnit();
+      if (!unit || !unit.mesh) { showToast('⚠️ Place a tooth first (Tab 2).'); return; }
+      if (unit.marginPts.length < 3) { showToast('⚠️ Draw or Auto-Trace Margin first (Tab 1).'); return; }
+
+      const posAttr = unit.mesh.geometry.attributes.position;
+      unit.undoStack.push(new Float32Array(posAttr.array));
+      if (unit.undoStack.length > 12) unit.undoStack.shift();
+
+      unit.mesh.updateMatrixWorld(true);
+      const worldMat = unit.mesh.matrixWorld.clone();
+      const invWorldMat = worldMat.clone().invert();
+
+      const curve = new THREE.CatmullRomCurve3(unit.marginPts, true, 'centripetal', 0.5);
+      const marginSamples = curve.getPoints(180);
+      const axis = unit.insertionAxis.clone().normalize();
+      const marginCenter = getMarginCentroid(marginSamples);
+
+      const worldVerts = [];
+      let minH = Infinity, maxH = -Infinity;
+      const v = new THREE.Vector3();
+      for (let i = 0; i < posAttr.count; i++) {
+        v.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
+        const h = v.clone().sub(marginCenter).dot(axis);
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+        worldVerts.push({ pos: v.clone(), h });
+      }
+
+      const blendBand = Math.max(0.8, state.adaptHeight);
+      const crownHeight = Math.max(2.0, maxH - minH);
+      const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.45);
+      const marginOffsetOut = unit.type === 'coping' ? 0.0 : state.cementGap;
+
+      for (let i = 0; i < worldVerts.length; i++) {
+        const w = worldVerts[i];
+        if (w.h <= cervicalThreshold) {
+          const t = Math.max(0, Math.min(1, (cervicalThreshold - w.h) / Math.max(0.01, cervicalThreshold - minH)));
+          const weight = 0.5 - 0.5 * Math.cos(t * Math.PI);
+
+          let bestDistSq = Infinity, closest = marginSamples[0];
+          for (let j = 0; j < marginSamples.length; j++) {
+            const dSq = w.pos.distanceToSquared(marginSamples[j]);
+            if (dSq < bestDistSq) { bestDistSq = dSq; closest = marginSamples[j]; }
           }
-          p.setXYZ(i, vx * 1.05, ny + 4.0, vz *
+
+          const radial = closest.clone().sub(marginCenter);
+          radial.addScaledVector(axis, -radial.dot(axis));
+          if (radial.lengthSq() > 1e-6) radial.normalize();
+
+          const targetPt = closest.clone().addScaledVector(radial, marginOffsetOut);
+          if (t > 0.72) {
+            const snapT = (t - 0.72) / 0.28;
+            w.pos.lerp(targetPt, Math.min(1, weight * 0.85 + snapT * 0.15));
+          } else {
+            w.pos.lerp(new THREE.Vector3(targetPt.x, w.pos.y, targetPt.z), weight * 0.78);
+          }
+
+          w.pos.applyMatrix4(invWorldMat);
+          posAttr.setXYZ(i, w.pos.x, w.pos.y, w.pos.z);
+        }
+      }
+
+      posAttr.needsUpdate = true;
+      unit.mesh.geometry.computeVertexNormals();
+      unit.adapted = true;
+      showToast(`🧲 Adapted #${unit.fdi} to margin (${Math.round(state.cementGap * 1000)}µm gap)`);
+    }
+
+    function rebuildConnectors(silent = false) {
+      while (state.connectorsGroup.children.length > 0) {
+        const c = state.connectorsGroup.children[0];
+        c.geometry?.dispose();
+        c.material?.dispose();
+        state.connectorsGroup.remove(c);
+      }
+
+      if (state.bridgeLinks.size === 0) {
+        if (!silent) showToast('ℹ️ Link adjacent teeth in Order → Restoration & Bridge first.');
+        return;
+      }
+
+      let built = 0;
+      const radius = Math.sqrt(state.connectorArea / Math.PI);
+
+      for (const linkKey of state.bridgeLinks) {
+        const [fdiA, fdiB] = linkKey.split('-').map(Number);
+        const unitA = state.units.get(fdiA), unitB = state.units.get(fdiB);
+        if (!unitA?.mesh || !unitB?.mesh) continue;
+
+        const cA = new THREE.Box3().setFromObject(unitA.mesh).getCenter(new THREE.Vector3());
+        const cB = new THREE.Box3().setFromObject(unitB.mesh).getCenter(new THREE.Vector3());
+        const dir = cB.clone().sub(cA);
+        const dist = dir.length();
+        if (dist < 1.0) continue;
+
+        const length = Math.max(dist * 0.72, 3.0);
+        const cylGeo = new THREE.CylinderGeometry(radius * 1.08, radius * 1.08, length, 24, 12);
+        const p = cylGeo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const yNorm = p.getY(i) / (length * 0.5);
+          const flare = 1.0 + 0.16 * (yNorm * yNorm);
+          p.setXYZ(i, p.getX(i) * flare * 1.15, p.getY(i), p.getZ(i) * flare * 0.88);
+        }
+        cylGeo.computeVertexNormals();
+
+        const connMesh = new THREE.Mesh(cylGeo, createRestorationMaterial(false));
+        connMesh.position.copy(cA.clone().add(cB).multiplyScalar(0.5));
+        connMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        connMesh.name = `Connector_${fdiA}_${fdiB}`;
+        state.connectorsGroup.add(connMesh);
+        built++;
+      }
+
+      if (!silent) {
+        showToast(built > 0
+          ? `🌉 Built ${built} bridge connector(s) (${state.connectorArea.toFixed(1)} mm²)`
+          : '⚠️ Place both adjacent teeth first.');
+      }
+    }
+
+    // =========================================================================
+    // Free-Form Sculpting Engine
+    // =========================================================================
+    function applySculptStroke(unit, worldHitPoint) {
+      if (!unit?.mesh || state.sculptBrush === 'off') return;
+      const geo = unit.mesh.geometry;
+      const pos = geo.attributes.position;
+      const norm = geo.attributes.normal;
+
+      if (!state.sculptSnapshotTaken) {
+        unit.undoStack.push(new Float32Array(pos.array));
+        if (unit.undoStack.length > 15) unit.undoStack.shift();
+        state.sculptSnapshotTaken = true;
+      }
+
+      unit.mesh.updateMatrixWorld(true);
+      const localHit = worldHitPoint.clone().applyMatrix4(unit.mesh.matrixWorld.clone().invert());
+      const avgScale = (Math.abs(unit.mesh.scale.x) + Math.abs(unit.mesh.scale.y) + Math.abs(unit.mesh.scale.z)) / 3;
+      const localRadius = state.brushRadius / Math.max(0.05, avgScale);
+      const rSq = localRadius * localRadius;
+      const localDelta = (state.brushStrength * 0.32) / Math.max(0.05, avgScale);
+
+      const v = new THREE.Vector3(), n = new THREE.Vector3();
+      if (state.sculptBrush === 'add' || state.sculptBrush === 'remove') {
+        const sign = state.sculptBrush === 'add' ? 1 : -1;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const dSq = v.distanceToSquared(localHit);
+          if (dSq < rSq) {
+            const t = 1.0 - Math.sqrt(dSq) / localRadius;
+            const falloff = t * t * (3.0 - 2.0 * t);
+            n.fromBufferAttribute(norm, i).normalize();
+            v.addScaledVector(n, sign * localDelta * falloff);
+            pos.setXYZ(i, v.x, v.y, v.z);
+          }
+        }
+      } else if (state.sculptBrush === 'smooth') {
+        const affected = [];
+        const avg = new THREE.Vector3();
+        let wSum = 0;
+        for (let i = 0; i < pos.count; i++) {
+          v.fromBufferAttribute(pos, i);
+          const dSq = v.distanceToSquared(localHit);
+          if (dSq < rSq) {
+            const t = 1.0 - Math.sqrt(dSq) / localRadius;
+            const w = t * t;
+            affected.push({ i, v: v.clone(), w });
+            avg.addScaledVector(v, w);
+            wSum += w;
+          }
+        }
+        if (wSum > 0) {
+          avg.divideScalar(wSum);
+          const alpha = Math.min(0.45, state.brushStrength * 0.55);
+          for (const item of affected) {
+            item.v.lerp(avg, alpha * item.w);
+            pos.setXYZ(item.i, item.v.x, item.v.y, item.v.z);
+          }
+        }
+      }
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
+
+    // =========================================================================
+    // Occlusal Contact Heatmap & Auto-Cut Occlusion
+    // =========================================================================
+    function buildAntagonistSpatialGrid(cellSize = 1.8) {
+      if (!state.antagMesh) return null;
+      const grid = new Map();
+      const v = new THREE.Vector3();
+      state.antagMesh.traverse(m => {
+        if (!m.isMesh) return;
+        m.updateMatrixWorld(true);
+        const pos = m.geometry.attributes.position;
+        const step = pos.count > 45000 ? Math.ceil(pos.count / 45000) : 1;
+        for (let i = 0; i < pos.count; i += step) {
+          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+          const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.y / cellSize)},${Math.floor(v.z / cellSize)}`;
+          if (!grid.has(key)) grid.set(key, []);
+          grid.get(key).push(v.clone());
+        }
+      });
+      return { grid, cellSize };
+    }
+
+    function queryNearestAntagDist(spatial, pt) {
+      const { grid, cellSize } = spatial;
+      const gx = Math.floor(pt.x / cellSize), gy = Math.floor(pt.y / cellSize), gz = Math.floor(pt.z / cellSize);
+      let bestSq = Infinity, bestPt = null;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const dSq = pt.distanceToSquared(bucket[k]);
+              if (dSq < bestSq) { bestSq = dSq; bestPt = bucket[k]; }
+            }
+          }
+        }
+      }
+      return { dist: Math.sqrt(bestSq), point: bestPt };
+    }
+
+    function toggleOcclusalHeatmap(forceAutoCut = false) {
+      const unit = getActiveUnit();
+      if (!unit?.mesh) { showToast('⚠️ Place a restoration first.'); return; }
+      if (!state.antagMesh) { showToast('⚠️ Load an Antagonist scan or Demo Prep first.'); return; }
+
+      if (!forceAutoCut && unit.heatmapOn) {
+        unit.heatmapOn = false;
+        unit.mesh.material = createRestorationMaterial(false);
+        showToast('🌡 Heatmap OFF');
+        return;
+      }
+
+      const spatial = buildAntagonistSpatialGrid(1.8);
+      unit.mesh.updateMatrixWorld(true);
+      const worldMat = unit.mesh.matrixWorld.clone();
+      const invMat = worldMat.clone().invert();
+      const geo = unit.mesh.geometry;
+      const pos = geo.attributes.position;
+      if (forceAutoCut) unit.undoStack.push(new Float32Array(pos.array));
+
+      const colors = new Float32Array(pos.count * 3);
+      const v = new THREE.Vector3(), c = new THREE.Color();
+      let heavyContacts = 0;
+
+      const antagCenter = new THREE.Box3().setFromObject(state.antagMesh).getCenter(new THREE.Vector3());
+      const unitCenter = new THREE.Box3().setFromObject(unit.mesh).getCenter(new THREE.Vector3());
+      const antagIsAbove = antagCenter.y >= unitCenter.y;
+
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+        const { dist, point } = queryNearestAntagDist(spatial, v);
+        let signedDist = dist;
+
+        if (point) {
+          const penetrating = antagIsAbove ? (v.y > point.y) : (v.y < point.y);
+          if (penetrating && dist < 1.8) {
+            signedDist = -dist;
+            heavyContacts++;
+            if (forceAutoCut) {
+              v.y = antagIsAbove ? (point.y - 0.05) : (point.y + 0.05);
+              v.applyMatrix4(invMat);
+              pos.setXYZ(i, v.x, v.y, v.z);
+              signedDist = 0.05;
+            }
+          }
+        }
+
+        if (signedDist <= 0.05) c.setHex(0xef4444);
+        else if (signedDist <= 0.25) c.setHex(0xf59e0b);
+        else if (signedDist <= 0.60) c.setHex(0x22c55e);
+        else c.setHex(0x3b82f6);
+
+        colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+      }
+
+      if (forceAutoCut) { pos.needsUpdate = true; geo.computeVertexNormals(); }
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      unit.heatmapOn = true;
+      unit.mesh.material = createRestorationMaterial(true);
+
+      showToast(forceAutoCut
+        ? `✂️ Relieved ${heavyContacts} occlusal contact points`
+        : `🌡 Heatmap active (${heavyContacts} heavy contacts)`);
+    }
+
+    // =========================================================================
+    // STL / GLB / JSON Export
+    // =========================================================================
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 400);
+    }
+
+    function buildExportGroup(onlyActiveUnit = false) {
+      const expGroup = new THREE.Group();
+      const addCloned = (mesh) => {
+        mesh.updateMatrixWorld(true);
+        const clonedGeo = mesh.geometry.clone();
+        clonedGeo.applyMatrix4(mesh.matrixWorld);
+        expGroup.add(new THREE.Mesh(clonedGeo, new THREE.MeshStandardMaterial()));
+      };
+      if (onlyActiveUnit) {
+        const u = getActiveUnit();
+        if (u?.mesh) addCloned(u.mesh);
+      } else {
+        for (const u of state.units.values()) if (u.mesh) addCloned(u.mesh);
+        state.connectorsGroup.traverse(c => { if (c.isMesh) addCloned(c); });
+      }
+      return expGroup;
+    }
+
+    function exportSTL(onlyActiveUnit = false) {
+      const expGroup = buildExportGroup(onlyActiveUnit);
+      if (expGroup.children.length === 0) { showToast('⚠️ Place a restoration mesh before exporting.'); return; }
+      const dataView = stlExporter.parse(expGroup, { binary: true });
+      const safeName = (state.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const fname = onlyActiveUnit ? `${safeName}_Tooth_${state.activeFdi}.stl` : `${safeName}_FullRestoration.stl`;
+      triggerDownload(new Blob([dataView], { type: 'application/octet-stream' }), fname);
+      showToast(`💾 Exported ${fname}`);
+    }
+
+    function exportGLB() {
+      const expGroup = buildExportGroup(false);
+      if (expGroup.children.length === 0) { showToast('⚠️ No restoration mesh placed.'); return; }
+      gltfExporter.parse(expGroup, (res) => {
+        const safeName = (state.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
+        triggerDownload(new Blob([res], { type: 'model/gltf-binary' }), `${safeName}_Restoration.glb`);
+        showToast(`📦 Exported ${safeName}_Restoration.glb`);
+      }, () => showToast('❌ GLB export failed'), { binary: true });
+    }
+
+    function exportCaseJSON() {
+      const payload = {
+        caseName: state.caseName,
+        timestamp: new Date().toISOString(),
+        material: state.selectedMaterial,
+        library: state.selectedLibId,
+        parameters: { cementGap_mm: state.cementGap, adaptHeight_mm: state.adaptHeight, minThickness_mm: state.minThick, connectorArea_mm2: state.connectorArea },
+        teeth: state.orderTeeth,
+        bridgeLinks: Array.from(state.bridgeLinks)
+      };
+      triggerDownload(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), `${state.caseName || 'DentalCAD'}_Order.json`);
+      showToast('🧾 Case JSON exported');
+    }
+
+    // =========================================================================
+    // 3D Viewport Pointer Interaction (Margin Picking & Sculpting)
+    // =========================================================================
+    let pointerDownXY = null;
+    function updateNDC(e) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      pointerDownXY = { x: e.clientX, y: e.clientY };
+      if (state.sculptBrush !== 'off') {
+        const unit = getActiveUnit();
+        if (unit?.mesh) {
+          updateNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObject(unit.mesh, false);
+          if (hits.length > 0) {
+            state.isSculpting = true;
+            state.sculptSnapshotTaken = false;
+            orbit.enabled = false;
+            applySculptStroke(unit, hits[0].point);
+          }
+        }
+      }
+    });
+
+    renderer.domElement.addEventListener('pointermove', (e) => {
+      if (state.sculptBrush !== 'off') {
+        const unit = getActiveUnit();
+        if (unit?.mesh) {
+          updateNDC(e);
+          raycaster.setFromCamera(pointerNDC, camera);
+          const hits = raycaster.intersectObject(unit.mesh, false);
+          if (hits.length > 0) {
+            brushRing.visible = true;
+            brushRing.position.copy(hits[0].point);
+            const wNorm = hits[0].face.normal.clone().transformDirection(unit.mesh.matrixWorld);
+            brushRing.lookAt(hits[0].point.clone().add(wNorm));
+            brushRing.scale.setScalar(state.brushRadius);
+            if (state.isSculpting) applySculptStroke(unit, hits[0].point);
+          } else {
+            brushRing.visible = false;
+          }
+        }
+      } else {
+        brushRing.visible = false;
+      }
+    });
+
+    renderer.domElement.addEventListener('pointerup', (e) => {
+      if (state.isSculpting) { state.isSculpting = false; orbit.enabled = true; return; }
+      if (!pointerDownXY) return;
+      const distMoved = Math.hypot(e.clientX - pointerDownXY.x, e.clientY - pointerDownXY.y);
+      pointerDownXY = null;
+      if (state.drawMarginMode && distMoved < 8) {
+        const targets = getPrepRaycastTargets();
+        if (targets.length === 0) { showToast('⚠️ Load a Prep Scan or Demo Prep first.'); return; }
+        updateNDC(e);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(targets, false);
+        if (hits.length > 0) addMarginPoint(hits[0].point);
+      }
+    });
+
+    // =========================================================================
+    // UI Event Wiring
+    // =========================================================================
+    // Page 1 Quick Mode Pills
+    document.querySelectorAll('.mode-pill[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.mode-pill').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const p = btn.dataset.preset;
+        if (p === 'single') {
+          state.orderTeeth = { 16: 'crown' }; state.bridgeLinks.clear(); state.paletteBrush = 'crown';
+        } else if (p === 'bridge') {
+          state.orderTeeth = { 14: 'crown', 15: 'pontic', 16: 'crown' };
+          state.bridgeLinks = new Set(['15-14', '16-15']); state.paletteBrush = 'pontic';
+        } else if (p === 'veneer') {
+          state.orderTeeth = { 11: 'veneer', 21: 'veneer' }; state.bridgeLinks.clear(); state.paletteBrush = 'veneer';
+        } else if (p === 'implant') {
+          state.orderTeeth = { 36: 'implant' }; state.bridgeLinks.clear(); state.paletteBrush = 'implant';
+        }
+        buildOdontogram();
+      });
+    });
+
+    document.getElementById('btn-clear-all-teeth').addEventListener('click', () => {
+      state.orderTeeth = {}; state.bridgeLinks.clear();
+      buildOdontogram();
+    });
+
+    // Open Bottom Sheets from 2x2 Cards & FDI Brush Badge
+    document.querySelectorAll('[data-open-sheet]').forEach(card => {
+      card.addEventListener('click', () => openSheet(card.dataset.openSheet));
+    });
+    document.getElementById('btn-fdi-brush-badge').addEventListener('click', () => openSheet('restoration'));
+    document.getElementById('fnav-params').addEventListener('click', () => openSheet('params'));
+    document.getElementById('btn-cad-params').addEventListener('click', () => openSheet('params'));
+
+    // Screen Navigation Buttons
+    document.getElementById('btn-next-to-scans').addEventListener('click', () => goToScreen('scans'));
+    document.getElementById('btn-back-to-order').addEventListener('click', () => goToScreen('order'));
+    document.getElementById('btn-enter-3d-cad').addEventListener('click', () => goToScreen('cad'));
+    document.getElementById('btn-cad-to-order').addEventListener('click', () => goToScreen('order'));
+    document.getElementById('btn-cad-to-scans').addEventListener('click', () => goToScreen('scans'));
+    document.querySelectorAll('.fnav-btn[data-go]').forEach(btn => {
+      btn.addEventListener('click', () => goToScreen(btn.dataset.go));
+    });
+
+    // Page 2 Android-Safe File Pickers
+    const inPrepSingle = document.getElementById('input-prep-single');
+    const inPrepMulti = document.getElementById('input-prep-multi');
+    const inAntag = document.getElementById('input-antag-file');
+
+    document.getElementById('btn-pick-prep-single').addEventListener('click', () => { inPrepSingle.value = ''; inPrepSingle.click(); });
+    document.getElementById('btn-pick-prep-multi').addEventListener('click', () => { inPrepMulti.value = ''; inPrepMulti.click(); });
+    document.getElementById('btn-pick-antag').addEventListener('click', () => { inAntag.value = ''; inAntag.click(); });
+
+    inPrepSingle.addEventListener('change', (e) => { if (e.target.files?.length) handleScanFiles(e.target.files, false); e.target.value = ''; });
+    inPrepMulti.addEventListener('change', (e) => { if (e.target.files?.length) handleScanFiles(e.target.files, false); e.target.value = ''; });
+    inAntag.addEventListener('change', (e) => { if (e.target.files?.length) handleScanFiles(e.target.files, true); e.target.value = ''; });
+
+    document.getElementById('btn-gen-demo-page2').addEventListener('click', () => {
+      generateDemoPrepCase();
+      goToScreen('cad');
+    });
+
+    // Page 3 Dock Tabs & Collapse
+    document.querySelectorAll('.step-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.step-tab').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.tab).classList.add('active');
+        document.getElementById('cad-dock').classList.remove('collapsed');
+
+        if (btn.dataset.tab !== 'tab-sculpt' && state.sculptBrush !== 'off') setSculptBrush('off');
+        if (btn.dataset.tab !== 'tab-margin' && state.drawMarginMode) setDrawMarginMode(false);
+      });
+    });
+
+    document.getElementById('btn-collapse-dock').addEventListener('click', () => {
+      const dock = document.getElementById('cad-dock');
+      dock.classList.toggle('collapsed');
+      document.getElementById('btn-collapse-dock').textContent = dock.classList.contains('collapsed') ? '▴' : '▾';
+    });
+
+    // Margin & Layer Controls
+    function setDrawMarginMode(on) {
+      state.drawMarginMode = on;
+      const btn = document.getElementById('btn-toggle-margin-draw');
+      btn.textContent = on ? '✏️ Draw Margin: ON (Tap Scan)' : '✏️ Draw Margin: OFF';
+      btn.classList.toggle('warning', on);
+      btn.classList.toggle('primary', !on);
+      if (on) setSculptBrush('off');
+      attachGizmoToActiveUnit();
+    }
+
+    document.getElementById('btn-toggle-margin-draw').addEventListener('click', () => setDrawMarginMode(!state.drawMarginMode));
+    document.getElementById('btn-auto-demo-margin').addEventListener('click', autoTraceDemoMargin);
+    document.getElementById('btn-margin-undo').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u || u.marginPts.length === 0) return;
+      u.marginPts.pop();
+      rebuildMarginVisuals(u);
+      document.getElementById('margin-pts-count').textContent = String(u.marginPts.length);
+    });
+    document.getElementById('btn-margin-clear').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u) return;
+      u.marginPts = [];
+      rebuildMarginVisuals(u);
+      document.getElementById('margin-pts-count').textContent = '0';
+    });
+    document.getElementById('btn-axis-from-view').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u) return;
+      u.insertionAxis.copy(camera.position.clone().sub(orbit.target).normalize());
+      if (u.axisArrow) overlaysRoot.remove(u.axisArrow);
+      const origin = u.marginPts.length ? getMarginCentroid(u.marginPts) : (u.mesh ? u.mesh.position.clone() : new THREE.Vector3());
+      u.axisArrow = new THREE.ArrowHelper(u.insertionAxis, origin, 10, 0x38bdf8, 1.8, 1.0);
+      overlaysRoot.add(u.axisArrow);
+      showToast('🎯 Insertion axis locked to current view');
+    });
+
+    document.getElementById('btn-fit-scene').addEventListener('click', () => {
+      if (state.prepMesh) frameObject(state.prepMesh);
+      else if (restorationsRoot.children.length) frameObject(restorationsRoot);
+      else { orbit.target.set(0, 0, 0); camera.position.set(0, 30, 42); orbit.update(); }
+    });
+
+    const setMeshOpacity = (root, val) => {
+      if (!root) return;
+      root.visible = val > 0.01;
+      root.traverse(c => {
+        if (c.isMesh && c.material) { c.material.transparent = val < 0.99; c.material.opacity = val; c.material.needsUpdate = true; }
+      });
+    };
+    document.getElementById('op-prep').addEventListener('input', (e) => {
+      const v = Number(e.target.value); document.getElementById('op-prep-val').textContent = `${v}%`; setMeshOpacity(state.prepMesh, v / 100);
+    });
+    document.getElementById('op-antag').addEventListener('input', (e) => {
+      const v = Number(e.target.value); document.getElementById('op-antag-val').textContent = `${v}%`; setMeshOpacity(state.antagMesh, v / 100);
+    });
+    document.getElementById('op-crown').addEventListener('input', (e) => {
+      const v = Number(e.target.value); document.getElementById('op-crown-val').textContent = `${v}%`;
+      setMeshOpacity(restorationsRoot, v / 100); setMeshOpacity(state.connectorsGroup, v / 100);
+    });
+    document.getElementById('btn-wireframe-toggle').addEventListener('click', (e) => {
+      state.wireframe = !state.wireframe;
+      e.target.classList.toggle('active', state.wireframe);
+      [state.prepMesh, state.antagMesh, restorationsRoot, state.connectorsGroup].forEach(obj => {
+        if (obj) obj.traverse(c => { if (c.isMesh && c.material) c.material.wireframe = state.wireframe; });
+      });
+    });
+
+    // Clinical Params Sliders (inside Bottom Sheet + synced with Design Tab)
+    document.getElementById('param-cement-gap').addEventListener('input', (e) => {
+      state.cementGap = parseFloat(e.target.value);
+      document.getElementById('val-cement-gap').textContent = `${state.cementGap.toFixed(2)} mm`;
+      updateOrderCardsUI();
+    });
+    document.getElementById('param-adapt-height').addEventListener('input', (e) => {
+      state.adaptHeight = parseFloat(e.target.value);
+      document.getElementById('val-adapt-height').textContent = `${state.adaptHeight.toFixed(1)} mm`;
+      updateOrderCardsUI();
+    });
+    document.getElementById('param-min-thick').addEventListener('input', (e) => {
+      state.minThick = parseFloat(e.target.value);
+      document.getElementById('val-min-thick').textContent = `${state.minThick.toFixed(2)} mm`;
+      updateOrderCardsUI();
+    });
+
+    const syncConnectorArea = (val) => {
+      state.connectorArea = parseFloat(val);
+      document.getElementById('conn-area').value = state.connectorArea;
+      document.getElementById('val-conn-area').textContent = `${state.connectorArea.toFixed(1)} mm²`;
+      document.getElementById('sheet-conn-area').value = state.connectorArea;
+      document.getElementById('val-sheet-conn-area').textContent = `${state.connectorArea.toFixed(1)} mm²`;
+      updateOrderCardsUI();
+      if (state.connectorsGroup.children.length > 0) rebuildConnectors(true);
+    };
+    document.getElementById('conn-area').addEventListener('input', e => syncConnectorArea(e.target.value));
+    document.getElementById('sheet-conn-area').addEventListener('input', e => syncConnectorArea(e.target.value));
+
+    // Design Tab Controls
+    document.getElementById('select-library').addEventListener('change', (e) => {
+      state.selectedLibId = e.target.value;
+      updateOrderCardsUI();
+    });
+    document.getElementById('btn-place-tooth').addEventListener('click', placeToothForActiveUnit);
+    document.getElementById('btn-adapt-margin').addEventListener('click', adaptActiveUnitToMargin);
+    document.getElementById('btn-build-connectors').addEventListener('click', () => rebuildConnectors(false));
+
+    document.querySelectorAll('[data-gizmo]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-gizmo]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.gizmoMode = btn.dataset.gizmo;
+        attachGizmoToActiveUnit();
+      });
+    });
+
+    document.getElementById('btn-rot-x90').addEventListener('click', () => {
+      const u = getActiveUnit(); if (u?.mesh) { u.mesh.rotateX(Math.PI / 2); showToast('↻ Rotated X +90°'); }
+    });
+    document.getElementById('btn-rot-z180').addEventListener('click', () => {
+      const u = getActiveUnit(); if (u?.mesh) { u.mesh.rotateZ(Math.PI); showToast('⇅ Flipped 180°'); }
+    });
+    document.getElementById('btn-mirror-tooth').addEventListener('click', () => {
+      const u = getActiveUnit(); if (u?.mesh) { u.mesh.scale.x *= -1; showToast('⇄ Mirrored Mesial/Distal'); }
+    });
+
+    const bindScaleSlider = (id, valId, axis) => {
+      document.getElementById(id).addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        document.getElementById(valId).textContent = `${v.toFixed(2)}×`;
+        const u = getActiveUnit();
+        if (u?.mesh) u.mesh.scale[axis] = v * (u.mesh.scale[axis] < 0 ? -1 : 1);
+      });
+    };
+    bindScaleSlider('scale-md', 'val-scale-md', 'x');
+    bindScaleSlider('scale-oc', 'val-scale-oc', 'y');
+    bindScaleSlider('scale-bl', 'val-scale-bl', 'z');
+
+    // Sculpt Tab Controls
+    function setSculptBrush(mode) {
+      state.sculptBrush = mode;
+      document.querySelectorAll('[data-brush]').forEach(b => b.classList.toggle('active', b.dataset.brush === mode));
+      document.getElementById('sculpt-mode-badge').textContent = mode.toUpperCase();
+      if (mode !== 'off') setDrawMarginMode(false);
+      else brushRing.visible = false;
+      attachGizmoToActiveUnit();
+    }
+    document.querySelectorAll('[data-brush]').forEach(btn => btn.addEventListener('click', () => setSculptBrush(btn.dataset.brush)));
+    document.getElementById('brush-radius').addEventListener('input', (e) => {
+      state.brushRadius = parseFloat(e.target.value); document.getElementById('val-brush-radius').textContent = `${state.brushRadius.toFixed(1)} mm`;
+    });
+    document.getElementById('brush-strength').addEventListener('input', (e) => {
+      state.brushStrength = parseFloat(e.target.value); document.getElementById('val-brush-strength').textContent = state.brushStrength.toFixed(2);
+    });
+    document.getElementById('btn-sculpt-undo').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u?.mesh || u.undoStack.length === 0) { showToast('Nothing to undo'); return; }
+      u.mesh.geometry.attributes.position.array.set(u.undoStack.pop());
+      u.mesh.geometry.attributes.position.needsUpdate = true;
+      u.mesh.geometry.computeVertexNormals();
+      showToast('↩ Undid last sculpt/adapt step');
+    });
+    document.getElementById('btn-sculpt-reset').addEventListener('click', () => {
+      const u = getActiveUnit();
+      if (!u?.mesh || !u.basePositions) return;
+      u.undoStack.push(new Float32Array(u.mesh.geometry.attributes.position.array));
+      u.mesh.geometry.attributes.position.array.set(u.basePositions);
+      u.mesh.geometry.attributes.position.needsUpdate = true;
+      u.mesh.geometry.computeVertexNormals();
+      showToast('⟲ Reset tooth geometry');
+    });
+
+    // QC & Export Controls
+    document.getElementById('btn-toggle-heatmap').addEventListener('click', () => toggleOcclusalHeatmap(false));
+    document.getElementById('btn-auto-cut-occl').addEventListener('click', () => toggleOcclusalHeatmap(true));
+    document.querySelectorAll('[data-clip]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('[data-clip]').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        state.clipAxis = btn.dataset.clip;
+        const pos = parseFloat(document.getElementById('clip-pos').value);
+        if (state.clipAxis === 'x') state.clipPlane.set(new THREE.Vector3(-1, 0, 0), pos);
+        else if (state.clipAxis === 'y') state.clipPlane.set(new THREE.Vector3(0, -1, 0), pos);
+        else if (state.clipAxis === 'z') state.clipPlane.set(new THREE.Vector3(0, 0, -1), pos);
+        updateAllClippingPlanes();
+      });
+    });
+    document.getElementById('clip-pos').addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      document.getElementById('val-clip-pos').textContent = `${v.toFixed(1)} mm`;
+      state.clipPlane.constant = v;
+    });
+
+    document.getElementById('btn-export-stl-all').addEventListener('click', () => exportSTL(false));
+    document.getElementById('btn-export-quick').addEventListener('click', () => exportSTL(false));
+    document.getElementById('btn-export-stl-unit').addEventListener('click', () => exportSTL(true));
+    document.getElementById('btn-export-glb').addEventListener('click', exportGLB);
+    document.getElementById('btn-export-json').addEventListener('click', exportCaseJSON);
+
+    // =========================================================================
+    // Resize & Render Loop
+    // =========================================================================
+    function handleResize() {
+      const w = window.innerWidth, h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    }
+    window.addEventListener('resize', handleResize);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      if (state.currentScreen === 'cad') {
+        orbit.update();
+        renderer.render(scene, camera);
+      }
+    }
+
+    // Boot
+    buildOdontogram();
+    syncParamSlidersUI();
+    syncUnitsWithOrder();
+    loadManifest();
+    animate();
+  </script>
+</body>
+</html>
