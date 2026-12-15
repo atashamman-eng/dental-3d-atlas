@@ -68,7 +68,7 @@
     .top-actions { display: flex; align-items: center; gap: 5px; overflow-x: auto; }
     .icon-btn {
       display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-      padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border);
+      padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg-card); color: var(--text-primary);
       font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
       text-decoration: none; touch-action: manipulation; transition: all 0.15s ease;
@@ -93,85 +93,46 @@
     }
     #file-hint-banner.show { display: flex; }
 
-    /* Floating Camera View Bar & Stats HUD */
+    /* Minimal Floating Stats & Switcher Row */
     .hud-strip {
-      position: fixed; top: 54px; left: 8px; right: 8px; z-index: 28;
-      display: flex; flex-direction: column; gap: 6px;
+      position: fixed; top: 54px; left: 10px; right: 10px; z-index: 26;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
       pointer-events: none; transition: top 0.2s ease;
     }
     .hud-strip.shifted { top: 100px; }
-    .hud-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 6px;
-      width: 100%;
-    }
     .hud-pill {
       pointer-events: auto;
       display: inline-flex; align-items: center; gap: 5px;
-      padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
-      background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
+      padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: rgba(15, 23, 42, 0.84); border: 1px solid var(--border);
       color: var(--text-secondary); backdrop-filter: blur(8px); white-space: nowrap;
     }
     .hud-pill b { color: #fff; }
 
-    .cam-pills {
-      pointer-events: auto;
-      display: flex; align-items: center; gap: 3px;
-      background: rgba(15, 23, 42, 0.88);
-      padding: 3px; border-radius: 10px; border: 1px solid var(--border);
-      backdrop-filter: blur(8px); overflow-x: auto; max-width: 100%;
-      -webkit-overflow-scrolling: touch;
-    }
-    .cam-pill {
-      padding: 6px 8px; min-height: 28px; border-radius: 7px; border: 1px solid transparent;
-      background: rgba(30, 41, 59, 0.55); color: #cbd5e1;
-      font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
-      touch-action: manipulation; flex-shrink: 0;
-    }
-    .cam-pill:active { transform: scale(0.94); background: rgba(56,189,248,0.3); color: #fff; }
-    .cam-pill.active { background: rgba(56,189,248,0.26); border-color: rgba(56,189,248,0.65); color: #fff; }
-
-    /* Floating Side Camera Controls (Zoom + / - & Rotate Left / Right / Up / Down) */
-    .cam-pad {
-      position: fixed; right: 10px; top: 50%; transform: translateY(-56%); z-index: 28;
-      display: flex; flex-direction: column; align-items: center; gap: 6px;
-      pointer-events: auto;
-    }
-    .cam-pad-group {
-      display: flex; flex-direction: column; gap: 4px;
-      background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
-      border-radius: 12px; padding: 5px; backdrop-filter: blur(10px);
-      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
-    }
-    .cam-dpad-grid {
-      display: grid; grid-template-columns: repeat(3, 32px); grid-template-rows: repeat(3, 32px);
-      gap: 3px; align-items: center; justify-items: center;
-    }
-    .pad-btn {
-      width: 34px; height: 34px; border-radius: 9px;
-      border: 1px solid rgba(148,163,184,0.22); background: rgba(30, 41, 59, 0.92);
-      color: #f1f5f9; font-size: 14px; font-weight: 800;
-      display: flex; align-items: center; justify-content: center;
-      cursor: pointer; touch-action: manipulation; transition: transform 0.1s ease, background 0.12s ease;
-    }
-    .cam-dpad-grid .pad-btn { width: 32px; height: 32px; font-size: 13px; border-radius: 8px; }
-    .pad-btn:active { transform: scale(0.91); background: rgba(56, 189, 248, 0.35); border-color: var(--accent); color: #fff; }
-    .pad-btn.fit-center { font-size: 11px; background: rgba(2, 132, 199, 0.3); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
-
     /* Dynamic Numeric Model Switcher (All | 1 | 2 | 3...) */
     .model-switcher {
-      position: fixed; left: 10px; top: 132px; z-index: 27;
-      display: none; flex-wrap: wrap; gap: 4px; max-width: calc(100vw - 130px);
       pointer-events: auto;
+      display: none; flex-wrap: wrap; gap: 4px; justify-content: flex-end;
     }
     .model-switcher.show { display: flex; }
     .model-chip {
-      padding: 5px 9px; border-radius: 999px;
-      border: 1px solid var(--border); background: rgba(15, 23, 42, 0.88);
+      padding: 4px 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(15, 23, 42, 0.86);
       color: #cbd5e1; font-size: 11px; font-weight: 700;
       cursor: pointer; touch-action: manipulation; backdrop-filter: blur(8px);
     }
     .model-chip.active {
       background: rgba(56, 189, 248, 0.26); border-color: var(--accent); color: #fff;
+    }
+
+    .cam-pill {
+      padding: 4px 8px; border-radius: 7px; border: 1px solid transparent;
+      background: rgba(30, 41, 59, 0.7); color: #cbd5e1;
+      font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      touch-action: manipulation;
+    }
+    .cam-pill:active, .cam-pill.active {
+      background: rgba(56,189,248,0.26); border-color: rgba(56,189,248,0.65); color: #fff;
     }
 
     /* Empty State Overlay */
@@ -199,7 +160,7 @@
 
     /* Toast */
     #toast {
-      position: fixed; top: 106px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      position: fixed; top: 92px; left: 50%; transform: translateX(-50%) translateY(-10px);
       z-index: 60; padding: 8px 14px; border-radius: 999px;
       background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.5);
       color: #fff; font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
@@ -369,7 +330,6 @@
       .dock-body { max-height: calc(100vh - 98px); }
       .hud-strip { right: 377px; }
       #file-hint-banner { right: 377px; }
-      .cam-pad { right: 377px; transform: translateY(-50%); }
       .empty-card { margin-right: 345px; margin-bottom: 0; }
     }
   </style>
@@ -390,7 +350,6 @@
     <div class="top-actions">
       <button class="icon-btn" id="btn-top-add" type="button">➕ Add</button>
       <button class="icon-btn primary" id="btn-top-load" type="button">📂 Load</button>
-      <button class="icon-btn" id="btn-snapshot" type="button" title="Save HD Screenshot">📸</button>
       <a class="icon-btn gold" href="./design.html" id="link-to-cad">👑 CAD</a>
     </div>
   </div>
@@ -401,49 +360,14 @@
     <button class="btn sm primary" id="btn-hint-pick" type="button" style="width:auto;padding:5px 10px;">Select File</button>
   </div>
 
-  <!-- Floating View Bar & Stats HUD -->
+  <!-- Minimal Stats & Multi-Jaw Switcher Row -->
   <div class="hud-strip" id="hud-strip">
-    <div class="hud-row">
-      <div class="cam-pills" id="cam-pills-bar">
-        <button class="cam-pill" data-view="top" type="button">Top</button>
-        <button class="cam-pill" data-view="bottom" type="button">Bot</button>
-        <button class="cam-pill" data-view="front" type="button">Front</button>
-        <button class="cam-pill" data-view="back" type="button">Back</button>
-        <button class="cam-pill" data-view="left" type="button">L</button>
-        <button class="cam-pill" data-view="right" type="button">R</button>
-        <button class="cam-pill" id="btn-toggle-ortho" type="button">Ortho</button>
-        <button class="cam-pill" data-view="reset" type="button">Fit</button>
-      </div>
-      <div class="hud-pill" id="mesh-stats-pill">
-        <span><b id="stat-layers">0</b>L</span>
-        <span>•</span>
-        <span><b id="stat-tris">0</b></span>
-      </div>
+    <div class="hud-pill" id="mesh-stats-pill">
+      <span>Layers: <b id="stat-layers">0</b></span>
+      <span>•</span>
+      <span>Tris: <b id="stat-tris">0</b></span>
     </div>
-  </div>
-
-  <!-- Dynamic Numeric Model Switcher (All | 1 | 2 | 3...) -->
-  <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
-
-  <!-- Floating Camera Pad: Zoom + / - & Left / Right / Up / Down Rotate -->
-  <div class="cam-pad" id="cam-pad" aria-label="Camera Controls">
-    <div class="cam-pad-group">
-      <button class="pad-btn" id="btn-cam-zoom-in" type="button" title="Zoom In">＋</button>
-      <button class="pad-btn" id="btn-cam-zoom-out" type="button" title="Zoom Out">－</button>
-    </div>
-    <div class="cam-pad-group">
-      <div class="cam-dpad-grid">
-        <div></div>
-        <button class="pad-btn" id="btn-cam-rot-up" type="button" title="Tilt Up">▲</button>
-        <div></div>
-        <button class="pad-btn" id="btn-cam-rot-left" type="button" title="Rotate Left">◀</button>
-        <button class="pad-btn fit-center" id="btn-cam-fit" type="button" title="Fit / Reset">FIT</button>
-        <button class="pad-btn" id="btn-cam-rot-right" type="button" title="Rotate Right">▶</button>
-        <div></div>
-        <button class="pad-btn" id="btn-cam-rot-down" type="button" title="Tilt Down">▼</button>
-        <div></div>
-      </div>
-    </div>
+    <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
   </div>
 
   <!-- Empty State Dropzone (Android-Safe Dual File Picker Buttons) -->
@@ -579,6 +503,10 @@
             <button class="btn sm" id="btn-toggle-grid" type="button">⊞ Grid: ON</button>
             <button class="btn sm" id="btn-toggle-bg" type="button">🌗 Light BG</button>
           </div>
+          <div class="grid-2" style="margin-top:6px;">
+            <button class="btn sm" id="btn-fit-view" type="button">🔄 Fit View</button>
+            <button class="btn sm" id="btn-toggle-ortho" type="button">📐 Ortho: OFF</button>
+          </div>
         </div>
       </div>
 
@@ -672,7 +600,7 @@
     const state = {
       layers: [],
       nextLayerId: 1,
-      activeSwitchFilter: 'all', // 'all' or layer.id
+      activeSwitchFilter: 'all',
       sharedOffset: null,
       sceneRadius: 30,
       sceneCenter: new THREE.Vector3(),
@@ -718,8 +646,7 @@
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: true
+      powerPreference: 'high-performance'
     });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -1391,7 +1318,7 @@
     }
 
     // =========================================================================
-    // Camera Framing, Views, Zoom (+/-) & Orbit Step (Left/Right/Up/Down)
+    // Camera Framing & Orthographic Toggle
     // =========================================================================
     function syncOrbitNoDrift() {
       const prevDamp = orbit.enableDamping;
@@ -1400,22 +1327,17 @@
       orbit.enableDamping = prevDamp;
     }
 
-    function frameTarget(obj) {
-      const box = new THREE.Box3().setFromObject(obj);
-      if (box.isEmpty()) return;
-      const sphere = box.getBoundingSphere(new THREE.Sphere());
+    function applyCameraFrame(sphere) {
       const radius = Math.max(sphere.radius, 0.5);
       state.sceneRadius = radius;
       state.sceneCenter.copy(sphere.center);
 
-      // Adapt slicer range to real scan size
       const clipRange = Math.max(10, Math.ceil(radius * 1.35));
       const clipSlider = document.getElementById('clip-pos');
       clipSlider.min = String(-clipRange);
       clipSlider.max = String(clipRange);
       clipSlider.step = String(Math.max(0.05, +(radius / 150).toFixed(2)));
 
-      // Adapt camera clipping planes and orbit zoom range to real scan size
       perspCamera.near = Math.max(0.01, radius * 0.004);
       perspCamera.far = Math.max(2000, radius * 50);
       perspCamera.updateProjectionMatrix();
@@ -1434,6 +1356,12 @@
       activeCamera.up.set(0, 1, 0);
       activeCamera.lookAt(sphere.center);
       syncOrbitNoDrift();
+    }
+
+    function frameTarget(obj) {
+      const box = new THREE.Box3().setFromObject(obj);
+      if (box.isEmpty()) return;
+      applyCameraFrame(box.getBoundingSphere(new THREE.Sphere()));
     }
 
     function frameAllLayers() {
@@ -1445,112 +1373,7 @@
       const box = new THREE.Box3();
       visibleMeshes.forEach(m => box.expandByObject(m));
       if (box.isEmpty()) return;
-
-      const tmpGroup = new THREE.Group();
-      const sphere = box.getBoundingSphere(new THREE.Sphere());
-      const radius = Math.max(sphere.radius, 0.5);
-      state.sceneRadius = radius;
-      state.sceneCenter.copy(sphere.center);
-
-      const clipRange = Math.max(10, Math.ceil(radius * 1.35));
-      const clipSlider = document.getElementById('clip-pos');
-      clipSlider.min = String(-clipRange);
-      clipSlider.max = String(clipRange);
-      clipSlider.step = String(Math.max(0.05, +(radius / 150).toFixed(2)));
-
-      perspCamera.near = Math.max(0.01, radius * 0.004);
-      perspCamera.far = Math.max(2000, radius * 50);
-      perspCamera.updateProjectionMatrix();
-
-      state.orthoFrustum = radius * 2.8;
-      updateOrthoProjection();
-      orthoCamera.zoom = 1;
-      orthoCamera.updateProjectionMatrix();
-
-      orbit.minDistance = Math.max(0.05, radius * 0.12);
-      orbit.maxDistance = Math.max(500, radius * 14);
-      orbit.target.copy(sphere.center);
-
-      const dist = radius * 2.6;
-      activeCamera.position.set(sphere.center.x, sphere.center.y + dist * 0.35, sphere.center.z + dist);
-      activeCamera.up.set(0, 1, 0);
-      activeCamera.lookAt(sphere.center);
-      syncOrbitNoDrift();
-      tmpGroup.clear();
-    }
-
-    function setCameraView(view) {
-      if (view === 'reset') { frameAllLayers(); return; }
-      const target = orbit.target.clone();
-      const curDist = activeCamera.position.distanceTo(target);
-      const dist = curDist > 0.01 ? curDist : state.sceneRadius * 2.6;
-      const eps = dist * 0.0025;
-
-      if (view === 'top')         activeCamera.position.set(target.x, target.y + dist, target.z + eps);
-      else if (view === 'bottom') activeCamera.position.set(target.x, target.y - dist, target.z + eps);
-      else if (view === 'front')  activeCamera.position.set(target.x, target.y, target.z + dist);
-      else if (view === 'back')   activeCamera.position.set(target.x, target.y, target.z - dist);
-      else if (view === 'right')  activeCamera.position.set(target.x - dist, target.y, target.z);
-      else if (view === 'left')   activeCamera.position.set(target.x + dist, target.y, target.z);
-
-      activeCamera.up.set(0, 1, 0);
-      activeCamera.lookAt(target);
-      syncOrbitNoDrift();
-    }
-
-    function zoomCameraBy(factor) {
-      if (state.isOrtho) {
-        orthoCamera.zoom = THREE.MathUtils.clamp(orthoCamera.zoom / factor, orbit.minZoom, orbit.maxZoom);
-        orthoCamera.updateProjectionMatrix();
-      } else {
-        const offset = activeCamera.position.clone().sub(orbit.target);
-        const curLen = offset.length() || state.sceneRadius * 2.6;
-        const nextLen = THREE.MathUtils.clamp(curLen * factor, orbit.minDistance, orbit.maxDistance);
-        offset.setLength(nextLen);
-        activeCamera.position.copy(orbit.target).add(offset);
-      }
-      syncOrbitNoDrift();
-    }
-
-    function orbitCameraStep(deltaTheta, deltaPhi) {
-      const offset = activeCamera.position.clone().sub(orbit.target);
-      if (offset.lengthSq() < 1e-6) offset.set(0, 0, state.sceneRadius * 2.6);
-      const sph = new THREE.Spherical().setFromVector3(offset);
-      sph.theta += deltaTheta;
-      sph.phi = THREE.MathUtils.clamp(sph.phi + deltaPhi, 0.08, Math.PI - 0.08);
-      offset.setFromSpherical(sph);
-      activeCamera.position.copy(orbit.target).add(offset);
-      activeCamera.lookAt(orbit.target);
-      syncOrbitNoDrift();
-    }
-
-    function bindHoldButton(btnId, actionFn, intervalMs = 55) {
-      const btn = document.getElementById(btnId);
-      if (!btn) return;
-      let holdTimer = null;
-      let delayTimer = null;
-
-      const stop = () => {
-        clearTimeout(delayTimer);
-        clearInterval(holdTimer);
-        delayTimer = null;
-        holdTimer = null;
-      };
-
-      const start = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        actionFn();
-        stop();
-        delayTimer = setTimeout(() => {
-          holdTimer = setInterval(actionFn, intervalMs);
-        }, 220);
-      };
-
-      btn.addEventListener('pointerdown', start);
-      btn.addEventListener('pointerup', stop);
-      btn.addEventListener('pointerleave', stop);
-      btn.addEventListener('pointercancel', stop);
+      applyCameraFrame(box.getBoundingSphere(new THREE.Sphere()));
     }
 
     function toggleOrthoCamera() {
@@ -1566,7 +1389,9 @@
         updateOrthoProjection();
       }
       setupOrbitControls(activeCamera, prevTarget);
-      document.getElementById('btn-toggle-ortho').classList.toggle('active', state.isOrtho);
+      const btn = document.getElementById('btn-toggle-ortho');
+      btn.classList.toggle('active', state.isOrtho);
+      btn.textContent = state.isOrtho ? '📐 Ortho: ON' : '📐 Ortho: OFF';
       showToast(state.isOrtho ? '📐 Orthographic (CAD) Projection' : '🎥 Perspective Projection');
     }
 
@@ -1859,19 +1684,6 @@
       showToast('🗑 All scans cleared');
     });
 
-    // Snapshot PNG
-    document.getElementById('btn-snapshot').addEventListener('click', () => {
-      renderer.render(scene, activeCamera);
-      const dataUrl = renderer.domElement.toDataURL('image/png');
-      const a = document.createElement('a');
-      a.href = dataUrl;
-      a.download = `Dental_Scan_${Date.now()}.png`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      showToast('📸 HD Snapshot saved');
-    });
-
     // Dock Tabs & Collapse
     document.querySelectorAll('.step-tab').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -1889,29 +1701,9 @@
       document.getElementById('btn-collapse-dock').textContent = dock.classList.contains('collapsed') ? '▴' : '▾';
     });
 
-    // Top Camera View Buttons
-    document.querySelectorAll('.cam-pill[data-view]').forEach(btn => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        setCameraView(btn.dataset.view);
-      });
-    });
-    document.getElementById('btn-toggle-ortho').addEventListener('click', (e) => {
-      e.stopPropagation();
-      toggleOrthoCamera();
-    });
-
-    // Floating Side Camera Pad (Tap OR Hold!)
-    bindHoldButton('btn-cam-zoom-in',   () => zoomCameraBy(0.86));
-    bindHoldButton('btn-cam-zoom-out',  () => zoomCameraBy(1.16));
-    bindHoldButton('btn-cam-rot-left',  () => orbitCameraStep(-0.16, 0));
-    bindHoldButton('btn-cam-rot-right', () => orbitCameraStep(0.16, 0));
-    bindHoldButton('btn-cam-rot-up',    () => orbitCameraStep(0, -0.14));
-    bindHoldButton('btn-cam-rot-down',  () => orbitCameraStep(0, 0.14));
-    document.getElementById('btn-cam-fit').addEventListener('click', (e) => {
-      e.stopPropagation();
-      frameAllLayers();
-    });
+    // Fit & Ortho Buttons (inside Tab 2)
+    document.getElementById('btn-fit-view').addEventListener('click', frameAllLayers);
+    document.getElementById('btn-toggle-ortho').addEventListener('click', toggleOrthoCamera);
 
     // Exocad Model Color Swatches
     document.querySelectorAll('[data-exocolor]').forEach(btn => {
