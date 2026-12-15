@@ -35,7 +35,8 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%;
-      overflow: hidden; background: var(--bg-main); color: var(--text-primary);
+      overflow: hidden; overscroll-behavior: none;
+      background: var(--bg-main); color: var(--text-primary);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       font-size: 13px;
     }
@@ -45,14 +46,14 @@
       touch-action: none;
       background: radial-gradient(circle at 50% 38%, #1a2740 0%, #090d16 78%);
     }
-    canvas { display: block; width: 100%; height: 100%; }
+    canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
     /* Top Header */
     .topbar {
-      position: fixed; top: 0; left: 0; right: 0; z-index: 30;
+      position: fixed; top: 0; left: 0; right: 0; z-index: 32;
       display: flex; align-items: center; justify-content: space-between; gap: 6px;
       padding: 8px 10px;
-      background: linear-gradient(180deg, rgba(9,13,22,0.96) 0%, rgba(9,13,22,0.74) 100%);
+      background: linear-gradient(180deg, rgba(9,13,22,0.96) 0%, rgba(9,13,22,0.78) 100%);
       border-bottom: 1px solid var(--border);
       backdrop-filter: blur(10px);
     }
@@ -70,7 +71,7 @@
       padding: 6px 9px; border-radius: 8px; border: 1px solid var(--border);
       background: var(--bg-card); color: var(--text-primary);
       font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
-      text-decoration: none; transition: all 0.15s ease;
+      text-decoration: none; touch-action: manipulation; transition: all 0.15s ease;
     }
     .icon-btn:hover, .icon-btn.active {
       border-color: var(--border-active); background: rgba(56, 189, 248, 0.2); color: #fff;
@@ -84,53 +85,107 @@
 
     /* Expected File Banner (from Bot URL param) */
     #file-hint-banner {
-      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 28;
+      position: fixed; top: 52px; left: 10px; right: 10px; z-index: 30;
       display: none; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 8px 11px; border-radius: 10px;
-      background: rgba(2, 132, 199, 0.22); border: 1px solid rgba(56, 189, 248, 0.5);
+      padding: 7px 11px; border-radius: 10px;
+      background: rgba(2, 132, 199, 0.25); border: 1px solid rgba(56, 189, 248, 0.55);
       backdrop-filter: blur(10px); font-size: 12px;
     }
     #file-hint-banner.show { display: flex; }
 
-    /* Floating Camera & Stats HUD */
+    /* Floating Camera View Bar & Stats HUD */
     .hud-strip {
-      position: fixed; top: 54px; left: 10px; right: 10px; z-index: 24;
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      position: fixed; top: 54px; left: 8px; right: 8px; z-index: 28;
+      display: flex; flex-direction: column; gap: 6px;
       pointer-events: none; transition: top 0.2s ease;
     }
-    .hud-strip.shifted { top: 102px; }
+    .hud-strip.shifted { top: 100px; }
+    .hud-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      width: 100%;
+    }
     .hud-pill {
       pointer-events: auto;
-      display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 600;
-      background: rgba(15, 23, 42, 0.84); border: 1px solid var(--border);
-      color: var(--text-secondary); backdrop-filter: blur(8px);
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 4px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
+      color: var(--text-secondary); backdrop-filter: blur(8px); white-space: nowrap;
     }
     .hud-pill b { color: #fff; }
+
     .cam-pills {
       pointer-events: auto;
-      display: flex; gap: 3px; background: rgba(15, 23, 42, 0.84);
-      padding: 3px; border-radius: 9px; border: 1px solid var(--border);
-      backdrop-filter: blur(8px); overflow-x: auto; max-width: 68vw;
+      display: flex; align-items: center; gap: 3px;
+      background: rgba(15, 23, 42, 0.88);
+      padding: 3px; border-radius: 10px; border: 1px solid var(--border);
+      backdrop-filter: blur(8px); overflow-x: auto; max-width: 100%;
+      -webkit-overflow-scrolling: touch;
     }
     .cam-pill {
-      padding: 4px 7px; border-radius: 6px; border: none; background: transparent;
-      color: var(--text-secondary); font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      padding: 6px 8px; min-height: 28px; border-radius: 7px; border: 1px solid transparent;
+      background: rgba(30, 41, 59, 0.55); color: #cbd5e1;
+      font-size: 11px; font-weight: 700; cursor: pointer; white-space: nowrap;
+      touch-action: manipulation; flex-shrink: 0;
     }
-    .cam-pill:hover, .cam-pill.active { background: rgba(56,189,248,0.22); color: #fff; }
+    .cam-pill:active { transform: scale(0.94); background: rgba(56,189,248,0.3); color: #fff; }
+    .cam-pill.active { background: rgba(56,189,248,0.26); border-color: rgba(56,189,248,0.65); color: #fff; }
+
+    /* Floating Side Camera Controls (Zoom + / - & Rotate Left / Right / Up / Down) */
+    .cam-pad {
+      position: fixed; right: 10px; top: 50%; transform: translateY(-56%); z-index: 28;
+      display: flex; flex-direction: column; align-items: center; gap: 6px;
+      pointer-events: auto;
+    }
+    .cam-pad-group {
+      display: flex; flex-direction: column; gap: 4px;
+      background: rgba(15, 23, 42, 0.86); border: 1px solid var(--border);
+      border-radius: 12px; padding: 5px; backdrop-filter: blur(10px);
+      box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+    }
+    .cam-dpad-grid {
+      display: grid; grid-template-columns: repeat(3, 32px); grid-template-rows: repeat(3, 32px);
+      gap: 3px; align-items: center; justify-items: center;
+    }
+    .pad-btn {
+      width: 34px; height: 34px; border-radius: 9px;
+      border: 1px solid rgba(148,163,184,0.22); background: rgba(30, 41, 59, 0.92);
+      color: #f1f5f9; font-size: 14px; font-weight: 800;
+      display: flex; align-items: center; justify-content: center;
+      cursor: pointer; touch-action: manipulation; transition: transform 0.1s ease, background 0.12s ease;
+    }
+    .cam-dpad-grid .pad-btn { width: 32px; height: 32px; font-size: 13px; border-radius: 8px; }
+    .pad-btn:active { transform: scale(0.91); background: rgba(56, 189, 248, 0.35); border-color: var(--accent); color: #fff; }
+    .pad-btn.fit-center { font-size: 11px; background: rgba(2, 132, 199, 0.3); border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc; }
+
+    /* Dynamic Numeric Model Switcher (All | 1 | 2 | 3...) */
+    .model-switcher {
+      position: fixed; left: 10px; top: 132px; z-index: 27;
+      display: none; flex-wrap: wrap; gap: 4px; max-width: calc(100vw - 130px);
+      pointer-events: auto;
+    }
+    .model-switcher.show { display: flex; }
+    .model-chip {
+      padding: 5px 9px; border-radius: 999px;
+      border: 1px solid var(--border); background: rgba(15, 23, 42, 0.88);
+      color: #cbd5e1; font-size: 11px; font-weight: 700;
+      cursor: pointer; touch-action: manipulation; backdrop-filter: blur(8px);
+    }
+    .model-chip.active {
+      background: rgba(56, 189, 248, 0.26); border-color: var(--accent); color: #fff;
+    }
 
     /* Empty State Overlay */
     #empty-overlay {
-      position: fixed; inset: 0; z-index: 15; pointer-events: none;
+      position: fixed; inset: 0; z-index: 29; pointer-events: none;
       display: flex; align-items: center; justify-content: center; padding: 18px;
     }
     #empty-overlay.hidden { display: none; }
     .empty-card {
       pointer-events: auto; width: 100%; max-width: 400px;
-      background: rgba(15, 23, 42, 0.92); border: 1px dashed rgba(56, 189, 248, 0.45);
+      background: rgba(15, 23, 42, 0.94); border: 1px dashed rgba(56, 189, 248, 0.45);
       border-radius: 18px; padding: 20px 16px; text-align: center;
       backdrop-filter: blur(12px); box-shadow: 0 20px 50px rgba(0,0,0,0.55);
-      margin-bottom: 110px;
+      margin-bottom: 100px;
     }
     .empty-icon { font-size: 36px; margin-bottom: 6px; }
     .empty-title { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
@@ -144,7 +199,7 @@
 
     /* Toast */
     #toast {
-      position: fixed; top: 100px; left: 50%; transform: translateX(-50%) translateY(-10px);
+      position: fixed; top: 106px; left: 50%; transform: translateX(-50%) translateY(-10px);
       z-index: 60; padding: 8px 14px; border-radius: 999px;
       background: rgba(15, 23, 42, 0.95); border: 1px solid rgba(56, 189, 248, 0.5);
       color: #fff; font-size: 12px; font-weight: 600; opacity: 0; pointer-events: none;
@@ -183,6 +238,7 @@
       padding: 6px 10px; border-radius: 8px; border: 1px solid transparent;
       background: transparent; color: var(--text-secondary);
       font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap;
+      touch-action: manipulation;
     }
     .step-tab.active {
       background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.4); color: #fff;
@@ -190,9 +246,9 @@
     .collapse-btn {
       margin-left: 6px; padding: 5px 9px; border-radius: 8px;
       border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary);
-      font-size: 12px; cursor: pointer;
+      font-size: 12px; cursor: pointer; touch-action: manipulation;
     }
-    .dock-body { max-height: 37vh; overflow-y: auto; padding: 10px 12px 12px; }
+    .dock-body { max-height: 36vh; overflow-y: auto; padding: 10px 12px 12px; }
     .dock.collapsed .dock-body { display: none; }
 
     .tab-pane { display: none; }
@@ -216,7 +272,7 @@
     .btn {
       width: 100%; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border);
       background: rgba(30, 41, 59, 0.92); color: var(--text-primary);
-      font-size: 12px; font-weight: 600; cursor: pointer;
+      font-size: 12px; font-weight: 600; cursor: pointer; touch-action: manipulation;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
       transition: all 0.14s ease;
     }
@@ -234,7 +290,7 @@
       display: flex; align-items: center; justify-content: center; gap: 5px;
       padding: 6px 5px; border-radius: 8px; border: 1px solid var(--border);
       background: rgba(15, 23, 42, 0.85); color: var(--text-primary);
-      font-size: 11px; font-weight: 600; cursor: pointer;
+      font-size: 11px; font-weight: 600; cursor: pointer; touch-action: manipulation;
     }
     .swatch-btn.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.2); color: #fff; }
     .swatch-dot {
@@ -279,6 +335,7 @@
     .mini-icon {
       padding: 4px 7px; border-radius: 6px; border: 1px solid var(--border);
       background: #1e293b; color: #e2e8f0; font-size: 11px; cursor: pointer;
+      touch-action: manipulation;
     }
     .mini-icon.off { opacity: 0.45; }
     .layer-color-input {
@@ -312,12 +369,13 @@
       .dock-body { max-height: calc(100vh - 98px); }
       .hud-strip { right: 377px; }
       #file-hint-banner { right: 377px; }
+      .cam-pad { right: 377px; transform: translateY(-50%); }
       .empty-card { margin-right: 345px; margin-bottom: 0; }
     }
   </style>
 </head>
 <body>
-  <!-- Hidden File Inputs (NO accept attr so Android/Telegram WebView allows .STL/.PLY/.OBJ/.ZIP!) -->
+  <!-- Hidden File Inputs (NO accept attr so Android/Telegram WebView allows .STL/.PLY/.OBJ/.ZIP) -->
   <input id="file-input-single" type="file" style="display:none" />
   <input id="file-input-multi" type="file" multiple style="display:none" />
 
@@ -343,25 +401,52 @@
     <button class="btn sm primary" id="btn-hint-pick" type="button" style="width:auto;padding:5px 10px;">Select File</button>
   </div>
 
-  <!-- Floating HUD -->
+  <!-- Floating View Bar & Stats HUD -->
   <div class="hud-strip" id="hud-strip">
-    <div class="hud-pill" id="mesh-stats-pill">
-      <span>Layers: <b id="stat-layers">0</b></span>
-      <span>•</span>
-      <span>Tris: <b id="stat-tris">0</b></span>
-    </div>
-    <div class="cam-pills">
-      <button class="cam-pill" data-view="top" type="button">Top</button>
-      <button class="cam-pill" data-view="bottom" type="button">Bot</button>
-      <button class="cam-pill" data-view="front" type="button">Front</button>
-      <button class="cam-pill" data-view="right" type="button">R</button>
-      <button class="cam-pill" data-view="left" type="button">L</button>
-      <button class="cam-pill" id="btn-toggle-ortho" type="button">Ortho</button>
-      <button class="cam-pill" data-view="reset" type="button">Reset</button>
+    <div class="hud-row">
+      <div class="cam-pills" id="cam-pills-bar">
+        <button class="cam-pill" data-view="top" type="button">Top</button>
+        <button class="cam-pill" data-view="bottom" type="button">Bot</button>
+        <button class="cam-pill" data-view="front" type="button">Front</button>
+        <button class="cam-pill" data-view="back" type="button">Back</button>
+        <button class="cam-pill" data-view="left" type="button">L</button>
+        <button class="cam-pill" data-view="right" type="button">R</button>
+        <button class="cam-pill" id="btn-toggle-ortho" type="button">Ortho</button>
+        <button class="cam-pill" data-view="reset" type="button">Fit</button>
+      </div>
+      <div class="hud-pill" id="mesh-stats-pill">
+        <span><b id="stat-layers">0</b>L</span>
+        <span>•</span>
+        <span><b id="stat-tris">0</b></span>
+      </div>
     </div>
   </div>
 
-  <!-- Empty State Dropzone (Exact Android-Safe Dual File Picker Buttons) -->
+  <!-- Dynamic Numeric Model Switcher (All | 1 | 2 | 3...) -->
+  <nav id="model-switcher" class="model-switcher" aria-label="Switch Scan Model"></nav>
+
+  <!-- Floating Camera Pad: Zoom + / - & Left / Right / Up / Down Rotate -->
+  <div class="cam-pad" id="cam-pad" aria-label="Camera Controls">
+    <div class="cam-pad-group">
+      <button class="pad-btn" id="btn-cam-zoom-in" type="button" title="Zoom In">＋</button>
+      <button class="pad-btn" id="btn-cam-zoom-out" type="button" title="Zoom Out">－</button>
+    </div>
+    <div class="cam-pad-group">
+      <div class="cam-dpad-grid">
+        <div></div>
+        <button class="pad-btn" id="btn-cam-rot-up" type="button" title="Tilt Up">▲</button>
+        <div></div>
+        <button class="pad-btn" id="btn-cam-rot-left" type="button" title="Rotate Left">◀</button>
+        <button class="pad-btn fit-center" id="btn-cam-fit" type="button" title="Fit / Reset">FIT</button>
+        <button class="pad-btn" id="btn-cam-rot-right" type="button" title="Rotate Right">▶</button>
+        <div></div>
+        <button class="pad-btn" id="btn-cam-rot-down" type="button" title="Tilt Down">▼</button>
+        <div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Empty State Dropzone (Android-Safe Dual File Picker Buttons) -->
   <div id="empty-overlay">
     <div class="empty-card">
       <div class="empty-icon">🦷</div>
@@ -562,12 +647,13 @@
     import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
     // =========================================================================
-    // Telegram WebApp Init & Query Params
+    // Telegram WebApp Init (Disable Vertical Swipes so 3D Touch Never Conflicts)
     // =========================================================================
     const tg = window.Telegram?.WebApp;
     if (tg) {
       tg.ready();
       tg.expand();
+      if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
       if (tg.setHeaderColor) tg.setHeaderColor('#090d16');
       if (tg.setBackgroundColor) tg.setBackgroundColor('#090d16');
     }
@@ -586,7 +672,11 @@
     const state = {
       layers: [],
       nextLayerId: 1,
+      activeSwitchFilter: 'all', // 'all' or layer.id
       sharedOffset: null,
+      sceneRadius: 30,
+      sceneCenter: new THREE.Vector3(),
+      orthoFrustum: 80,
       appendNextPick: false,
       activeExoHex: '#E2B857',
       quality: 'medium',
@@ -607,20 +697,19 @@
     };
 
     // =========================================================================
-    // Three.js Setup (Perspective + Orthographic Cameras)
+    // Three.js Setup (Perspective + Orthographic Cameras & Unified OrbitControls)
     // =========================================================================
     const wrap = document.getElementById('viewport-wrap');
     const scene = new THREE.Scene();
 
     let aspect = window.innerWidth / window.innerHeight;
-    const perspCamera = new THREE.PerspectiveCamera(42, aspect, 0.1, 3000);
+    const perspCamera = new THREE.PerspectiveCamera(42, aspect, 0.1, 4000);
     perspCamera.position.set(0, 38, 68);
 
-    const orthoFrustum = 70;
     const orthoCamera = new THREE.OrthographicCamera(
-      (-orthoFrustum * aspect) / 2, (orthoFrustum * aspect) / 2,
-      orthoFrustum / 2, -orthoFrustum / 2,
-      -1000, 3000
+      (-state.orthoFrustum * aspect) / 2, (state.orthoFrustum * aspect) / 2,
+      state.orthoFrustum / 2, -state.orthoFrustum / 2,
+      -4000, 4000
     );
     orthoCamera.position.copy(perspCamera.position);
 
@@ -637,6 +726,7 @@
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.localClippingEnabled = true;
+    renderer.domElement.style.touchAction = 'none';
     wrap.appendChild(renderer.domElement);
 
     // Clinical Studio 4-Point Lighting Rig
@@ -666,11 +756,39 @@
     const rulerRoot = new THREE.Group();
     scene.add(scansRoot, rulerRoot);
 
-    let orbit = new OrbitControls(activeCamera, renderer.domElement);
-    orbit.enableDamping = true;
-    orbit.dampingFactor = 0.08;
-    orbit.minDistance = 4;
-    orbit.maxDistance = 600;
+    let orbit = null;
+    function setupOrbitControls(cam, targetVec) {
+      if (orbit) orbit.dispose();
+      orbit = new OrbitControls(cam, renderer.domElement);
+      orbit.enableDamping = true;
+      orbit.dampingFactor = 0.08;
+      orbit.enableRotate = true;
+      orbit.enableZoom = true;
+      orbit.enablePan = true;
+      orbit.screenSpacePanning = true;
+      orbit.rotateSpeed = 0.85;
+      orbit.zoomSpeed = 1.15;
+      orbit.panSpeed = 0.85;
+      orbit.minDistance = Math.max(0.05, state.sceneRadius * 0.12);
+      orbit.maxDistance = Math.max(500, state.sceneRadius * 14);
+      orbit.minZoom = 0.12;
+      orbit.maxZoom = 18;
+      orbit.touches = {
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN
+      };
+      if (targetVec) orbit.target.copy(targetVec);
+      orbit.update();
+    }
+    setupOrbitControls(activeCamera, new THREE.Vector3(0, 0, 0));
+
+    function updateOrthoProjection() {
+      orthoCamera.left = (-state.orthoFrustum * aspect) / 2;
+      orthoCamera.right = (state.orthoFrustum * aspect) / 2;
+      orthoCamera.top = state.orthoFrustum / 2;
+      orthoCamera.bottom = -state.orthoFrustum / 2;
+      orthoCamera.updateProjectionMatrix();
+    }
 
     const raycaster = new THREE.Raycaster();
     const pointerNDC = new THREE.Vector2();
@@ -684,7 +802,7 @@
     // UI Helpers (Toast & Loader)
     // =========================================================================
     let toastTimer = null;
-    function showToast(msg, duration = 2800) {
+    function showToast(msg, duration = 2600) {
       const el = document.getElementById('toast');
       el.textContent = msg;
       el.classList.add('show');
@@ -808,7 +926,6 @@
         });
       }
 
-      // Default: 'original' (uses intraoral vertex colors if present & user hasn't forced solid color)
       const useVColor = layer.hasVertexColors && !layer.overrideVertexColor;
       return new THREE.MeshStandardMaterial({
         color: useVColor ? 0xffffff : baseColor,
@@ -832,7 +949,7 @@
     }
 
     // =========================================================================
-    // Multi-Format & ZIP File Parsing (Crash-Safe Multi-Mesh Support)
+    // Multi-Format & ZIP File Parsing
     // =========================================================================
     function classifyRole(filename) {
       const low = filename.toLowerCase();
@@ -846,7 +963,7 @@
       if (geoList.length === 1) return geoList[0];
       const positions = [];
       const colors = [];
-      let allHaveColors = geoList.every(g => !!g.attributes.color);
+      const allHaveColors = geoList.every(g => !!g.attributes.color);
 
       for (const raw of geoList) {
         const g = raw.index ? raw.toNonIndexed() : raw;
@@ -925,8 +1042,6 @@
 
     async function handleIncomingFiles(fileList, append = true) {
       if (!fileList || fileList.length === 0) return;
-
-      // Snapshot File objects immediately before resetting input value!
       const files = Array.from(fileList);
 
       if (!append && state.layers.length > 0) {
@@ -997,7 +1112,6 @@
       const hasVertexColors = !!geometry.attributes.color;
       const originalColorAttr = hasVertexColors ? geometry.attributes.color.clone() : null;
 
-      // Subtle distinct tint if multiple jaws are loaded without vertex colors
       let initialHex = state.activeExoHex;
       if (state.layers.length > 0 && state.activeExoHex === '#E2B857') {
         initialHex = role === 'lower' ? '#E6D7B8' : '#E2B857';
@@ -1025,9 +1139,11 @@
       scansRoot.add(mesh);
 
       state.layers.push(layer);
+      state.activeSwitchFilter = 'all';
       applyJawExplode();
       updateEmptyStateAndStats();
       renderLayersList();
+      renderModelSwitcher();
     }
 
     // =========================================================================
@@ -1110,8 +1226,52 @@
     }
 
     // =========================================================================
-    // Layer Management & Explode (Open Bite View)
+    // Layer Management, Numeric Switcher (All | 1 | 2 | 3) & Explode
     // =========================================================================
+    function renderModelSwitcher() {
+      const nav = document.getElementById('model-switcher');
+      if (state.layers.length <= 1) {
+        nav.classList.remove('show');
+        nav.innerHTML = '';
+        return;
+      }
+      nav.classList.add('show');
+      nav.innerHTML = '';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = `model-chip ${state.activeSwitchFilter === 'all' ? 'active' : ''}`;
+      allBtn.textContent = 'All';
+      allBtn.addEventListener('click', () => {
+        state.activeSwitchFilter = 'all';
+        state.layers.forEach(l => { l.visible = true; if (l.mesh) l.mesh.visible = true; });
+        renderModelSwitcher();
+        renderLayersList();
+        frameAllLayers();
+      });
+      nav.appendChild(allBtn);
+
+      state.layers.forEach((layer, idx) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `model-chip ${state.activeSwitchFilter === layer.id ? 'active' : ''}`;
+        const tag = layer.role === 'upper' ? 'U' : (layer.role === 'lower' ? 'L' : '');
+        btn.textContent = tag ? `${idx + 1}·${tag}` : String(idx + 1);
+        btn.addEventListener('click', () => {
+          state.activeSwitchFilter = layer.id;
+          state.layers.forEach(l => {
+            const show = l.id === layer.id;
+            l.visible = show;
+            if (l.mesh) l.mesh.visible = show;
+          });
+          renderModelSwitcher();
+          renderLayersList();
+          frameTarget(layer.mesh);
+        });
+        nav.appendChild(btn);
+      });
+    }
+
     function applyJawExplode() {
       const gap = state.jawExplode;
       state.layers.forEach((layer, idx) => {
@@ -1134,9 +1294,11 @@
       });
       state.layers = [];
       state.sharedOffset = null;
+      state.activeSwitchFilter = 'all';
       clearMeasurements();
       updateEmptyStateAndStats();
       renderLayersList();
+      renderModelSwitcher();
     }
 
     function removeLayer(id) {
@@ -1149,8 +1311,10 @@
         layer.mesh.material?.dispose();
       }
       if (state.layers.length === 0) state.sharedOffset = null;
+      if (state.activeSwitchFilter === id) state.activeSwitchFilter = 'all';
       updateEmptyStateAndStats();
       renderLayersList();
+      renderModelSwitcher();
     }
 
     function updateEmptyStateAndStats() {
@@ -1227,38 +1391,166 @@
     }
 
     // =========================================================================
-    // Camera Framing & Perspective/Orthographic Toggle
+    // Camera Framing, Views, Zoom (+/-) & Orbit Step (Left/Right/Up/Down)
     // =========================================================================
+    function syncOrbitNoDrift() {
+      const prevDamp = orbit.enableDamping;
+      orbit.enableDamping = false;
+      orbit.update();
+      orbit.enableDamping = prevDamp;
+    }
+
     function frameTarget(obj) {
       const box = new THREE.Box3().setFromObject(obj);
       if (box.isEmpty()) return;
-      const size = box.getSize(new THREE.Vector3());
-      const center = box.getCenter(new THREE.Vector3());
-      const maxDim = Math.max(size.x, size.y, size.z, 15);
-      orbit.target.copy(center);
-      activeCamera.position.set(center.x, center.y + maxDim * 0.45, center.z + maxDim * 1.35);
-      if (state.isOrtho) {
-        orthoCamera.zoom = Math.max(0.5, 55 / maxDim);
-        orthoCamera.updateProjectionMatrix();
-      }
-      orbit.update();
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(sphere.radius, 0.5);
+      state.sceneRadius = radius;
+      state.sceneCenter.copy(sphere.center);
+
+      // Adapt slicer range to real scan size
+      const clipRange = Math.max(10, Math.ceil(radius * 1.35));
+      const clipSlider = document.getElementById('clip-pos');
+      clipSlider.min = String(-clipRange);
+      clipSlider.max = String(clipRange);
+      clipSlider.step = String(Math.max(0.05, +(radius / 150).toFixed(2)));
+
+      // Adapt camera clipping planes and orbit zoom range to real scan size
+      perspCamera.near = Math.max(0.01, radius * 0.004);
+      perspCamera.far = Math.max(2000, radius * 50);
+      perspCamera.updateProjectionMatrix();
+
+      state.orthoFrustum = radius * 2.8;
+      updateOrthoProjection();
+      orthoCamera.zoom = 1;
+      orthoCamera.updateProjectionMatrix();
+
+      orbit.minDistance = Math.max(0.05, radius * 0.12);
+      orbit.maxDistance = Math.max(500, radius * 14);
+      orbit.target.copy(sphere.center);
+
+      const dist = radius * 2.6;
+      activeCamera.position.set(sphere.center.x, sphere.center.y + dist * 0.35, sphere.center.z + dist);
+      activeCamera.up.set(0, 1, 0);
+      activeCamera.lookAt(sphere.center);
+      syncOrbitNoDrift();
     }
 
     function frameAllLayers() {
-      if (state.layers.length === 0) return;
-      frameTarget(scansRoot);
+      const visibleMeshes = state.layers.filter(l => l.visible && l.mesh).map(l => l.mesh);
+      if (visibleMeshes.length === 0) {
+        if (state.layers.length > 0) frameTarget(scansRoot);
+        return;
+      }
+      const box = new THREE.Box3();
+      visibleMeshes.forEach(m => box.expandByObject(m));
+      if (box.isEmpty()) return;
+
+      const tmpGroup = new THREE.Group();
+      const sphere = box.getBoundingSphere(new THREE.Sphere());
+      const radius = Math.max(sphere.radius, 0.5);
+      state.sceneRadius = radius;
+      state.sceneCenter.copy(sphere.center);
+
+      const clipRange = Math.max(10, Math.ceil(radius * 1.35));
+      const clipSlider = document.getElementById('clip-pos');
+      clipSlider.min = String(-clipRange);
+      clipSlider.max = String(clipRange);
+      clipSlider.step = String(Math.max(0.05, +(radius / 150).toFixed(2)));
+
+      perspCamera.near = Math.max(0.01, radius * 0.004);
+      perspCamera.far = Math.max(2000, radius * 50);
+      perspCamera.updateProjectionMatrix();
+
+      state.orthoFrustum = radius * 2.8;
+      updateOrthoProjection();
+      orthoCamera.zoom = 1;
+      orthoCamera.updateProjectionMatrix();
+
+      orbit.minDistance = Math.max(0.05, radius * 0.12);
+      orbit.maxDistance = Math.max(500, radius * 14);
+      orbit.target.copy(sphere.center);
+
+      const dist = radius * 2.6;
+      activeCamera.position.set(sphere.center.x, sphere.center.y + dist * 0.35, sphere.center.z + dist);
+      activeCamera.up.set(0, 1, 0);
+      activeCamera.lookAt(sphere.center);
+      syncOrbitNoDrift();
+      tmpGroup.clear();
     }
 
     function setCameraView(view) {
       if (view === 'reset') { frameAllLayers(); return; }
       const target = orbit.target.clone();
-      const dist = Math.max(35, activeCamera.position.distanceTo(target));
-      if (view === 'top') activeCamera.position.set(target.x, target.y + dist, target.z + 0.01);
-      else if (view === 'bottom') activeCamera.position.set(target.x, target.y - dist, target.z + 0.01);
-      else if (view === 'front') activeCamera.position.set(target.x, target.y, target.z + dist);
-      else if (view === 'right') activeCamera.position.set(target.x - dist, target.y, target.z);
-      else if (view === 'left') activeCamera.position.set(target.x + dist, target.y, target.z);
-      orbit.update();
+      const curDist = activeCamera.position.distanceTo(target);
+      const dist = curDist > 0.01 ? curDist : state.sceneRadius * 2.6;
+      const eps = dist * 0.0025;
+
+      if (view === 'top')         activeCamera.position.set(target.x, target.y + dist, target.z + eps);
+      else if (view === 'bottom') activeCamera.position.set(target.x, target.y - dist, target.z + eps);
+      else if (view === 'front')  activeCamera.position.set(target.x, target.y, target.z + dist);
+      else if (view === 'back')   activeCamera.position.set(target.x, target.y, target.z - dist);
+      else if (view === 'right')  activeCamera.position.set(target.x - dist, target.y, target.z);
+      else if (view === 'left')   activeCamera.position.set(target.x + dist, target.y, target.z);
+
+      activeCamera.up.set(0, 1, 0);
+      activeCamera.lookAt(target);
+      syncOrbitNoDrift();
+    }
+
+    function zoomCameraBy(factor) {
+      if (state.isOrtho) {
+        orthoCamera.zoom = THREE.MathUtils.clamp(orthoCamera.zoom / factor, orbit.minZoom, orbit.maxZoom);
+        orthoCamera.updateProjectionMatrix();
+      } else {
+        const offset = activeCamera.position.clone().sub(orbit.target);
+        const curLen = offset.length() || state.sceneRadius * 2.6;
+        const nextLen = THREE.MathUtils.clamp(curLen * factor, orbit.minDistance, orbit.maxDistance);
+        offset.setLength(nextLen);
+        activeCamera.position.copy(orbit.target).add(offset);
+      }
+      syncOrbitNoDrift();
+    }
+
+    function orbitCameraStep(deltaTheta, deltaPhi) {
+      const offset = activeCamera.position.clone().sub(orbit.target);
+      if (offset.lengthSq() < 1e-6) offset.set(0, 0, state.sceneRadius * 2.6);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      sph.theta += deltaTheta;
+      sph.phi = THREE.MathUtils.clamp(sph.phi + deltaPhi, 0.08, Math.PI - 0.08);
+      offset.setFromSpherical(sph);
+      activeCamera.position.copy(orbit.target).add(offset);
+      activeCamera.lookAt(orbit.target);
+      syncOrbitNoDrift();
+    }
+
+    function bindHoldButton(btnId, actionFn, intervalMs = 55) {
+      const btn = document.getElementById(btnId);
+      if (!btn) return;
+      let holdTimer = null;
+      let delayTimer = null;
+
+      const stop = () => {
+        clearTimeout(delayTimer);
+        clearInterval(holdTimer);
+        delayTimer = null;
+        holdTimer = null;
+      };
+
+      const start = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        actionFn();
+        stop();
+        delayTimer = setTimeout(() => {
+          holdTimer = setInterval(actionFn, intervalMs);
+        }, 220);
+      };
+
+      btn.addEventListener('pointerdown', start);
+      btn.addEventListener('pointerup', stop);
+      btn.addEventListener('pointerleave', stop);
+      btn.addEventListener('pointercancel', stop);
     }
 
     function toggleOrthoCamera() {
@@ -1269,15 +1561,11 @@
       activeCamera.position.copy(prevPos);
       if (state.isOrtho) {
         const dist = prevPos.distanceTo(prevTarget);
-        orthoCamera.zoom = Math.max(0.3, orthoFrustum / Math.max(10, dist * 0.85));
-        orthoCamera.updateProjectionMatrix();
+        const visibleH = 2 * dist * Math.tan(THREE.MathUtils.degToRad(perspCamera.fov * 0.5));
+        orthoCamera.zoom = THREE.MathUtils.clamp(state.orthoFrustum / Math.max(0.1, visibleH), 0.15, 18);
+        updateOrthoProjection();
       }
-      orbit.dispose();
-      orbit = new OrbitControls(activeCamera, renderer.domElement);
-      orbit.enableDamping = true;
-      orbit.dampingFactor = 0.08;
-      orbit.target.copy(prevTarget);
-      orbit.update();
+      setupOrbitControls(activeCamera, prevTarget);
       document.getElementById('btn-toggle-ortho').classList.toggle('active', state.isOrtho);
       showToast(state.isOrtho ? '📐 Orthographic (CAD) Projection' : '🎥 Perspective Projection');
     }
@@ -1286,8 +1574,9 @@
     // 3D Caliper Ruler (Point-to-Point mm Measurement)
     // =========================================================================
     function createPinMesh(pt, color = 0x38bdf8) {
+      const r = Math.max(0.25, state.sceneRadius * 0.015);
       const m = new THREE.Mesh(
-        new THREE.SphereGeometry(0.45, 16, 16),
+        new THREE.SphereGeometry(r, 16, 16),
         new THREE.MeshBasicMaterial({ color, depthTest: false })
       );
       m.position.copy(pt);
@@ -1312,7 +1601,8 @@
       ctx.fillText(text, 128, 49);
       const tex = new THREE.CanvasTexture(c);
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
-      sp.scale.set(9.5, 3.6, 1);
+      const s = Math.max(4, state.sceneRadius * 0.3);
+      sp.scale.set(s, s * 0.38, 1);
       sp.renderOrder = 1000;
       return sp;
     }
@@ -1345,7 +1635,7 @@
 
         const mid = p1.clone().add(p2).multiplyScalar(0.5);
         const label = createTextSprite(`${dist.toFixed(2)} mm`);
-        label.position.copy(mid).add(new THREE.Vector3(0, 2.2, 0));
+        label.position.copy(mid).add(new THREE.Vector3(0, state.sceneRadius * 0.07, 0));
         grp.add(label);
 
         rulerRoot.add(grp);
@@ -1523,7 +1813,7 @@
     });
 
     // =========================================================================
-    // Dual Android-Safe File Picker Wiring (Exact pattern from working v46)
+    // Dual Android-Safe File Picker Wiring
     // =========================================================================
     const inputSingle = document.getElementById('file-input-single');
     const inputMulti = document.getElementById('file-input-multi');
@@ -1554,7 +1844,6 @@
       e.target.value = '';
     });
 
-    // Buttons -> Pickers
     document.getElementById('btn-pick-single').addEventListener('click', () => openSinglePicker(false));
     document.getElementById('btn-pick-multi').addEventListener('click', () => openMultiPicker(false));
     document.getElementById('btn-top-load').addEventListener('click', () => openSinglePicker(false));
@@ -1600,11 +1889,29 @@
       document.getElementById('btn-collapse-dock').textContent = dock.classList.contains('collapsed') ? '▴' : '▾';
     });
 
-    // Camera Pills
+    // Top Camera View Buttons
     document.querySelectorAll('.cam-pill[data-view]').forEach(btn => {
-      btn.addEventListener('click', () => setCameraView(btn.dataset.view));
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setCameraView(btn.dataset.view);
+      });
     });
-    document.getElementById('btn-toggle-ortho').addEventListener('click', toggleOrthoCamera);
+    document.getElementById('btn-toggle-ortho').addEventListener('click', (e) => {
+      e.stopPropagation();
+      toggleOrthoCamera();
+    });
+
+    // Floating Side Camera Pad (Tap OR Hold!)
+    bindHoldButton('btn-cam-zoom-in',   () => zoomCameraBy(0.86));
+    bindHoldButton('btn-cam-zoom-out',  () => zoomCameraBy(1.16));
+    bindHoldButton('btn-cam-rot-left',  () => orbitCameraStep(-0.16, 0));
+    bindHoldButton('btn-cam-rot-right', () => orbitCameraStep(0.16, 0));
+    bindHoldButton('btn-cam-rot-up',    () => orbitCameraStep(0, -0.14));
+    bindHoldButton('btn-cam-rot-down',  () => orbitCameraStep(0, 0.14));
+    document.getElementById('btn-cam-fit').addEventListener('click', (e) => {
+      e.stopPropagation();
+      frameAllLayers();
+    });
 
     // Exocad Model Color Swatches
     document.querySelectorAll('[data-exocolor]').forEach(btn => {
@@ -1718,11 +2025,7 @@
       aspect = window.innerWidth / window.innerHeight;
       perspCamera.aspect = aspect;
       perspCamera.updateProjectionMatrix();
-      orthoCamera.left = (-orthoFrustum * aspect) / 2;
-      orthoCamera.right = (orthoFrustum * aspect) / 2;
-      orthoCamera.top = orthoFrustum / 2;
-      orthoCamera.bottom = -orthoFrustum / 2;
-      orthoCamera.updateProjectionMatrix();
+      updateOrthoProjection();
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
