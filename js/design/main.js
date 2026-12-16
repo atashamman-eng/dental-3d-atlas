@@ -14,7 +14,6 @@ import {
   restorationsRoot,
   requestRender,
   resizeViewport,
-  setQualityPreset,
   fitCameraToActiveScene
 } from './core/camera.js';
 import { loadToothManifest } from './core/library.js';
@@ -35,6 +34,7 @@ import {
 import {
   MARGIN_STATE,
   initMarginModule,
+  armMarginIfEmpty,
   syncUnitChipsAndLabels,
   syncAimUI,
   clearAllMargins,
@@ -107,9 +107,12 @@ function goToScreen(target) {
   } else if (target === 'cad') {
     syncUnitChipsAndLabels();
     syncSpecialSubpaneUI();
-    syncAimUI();
     resizeViewport();
-    if (getPrepMesh()) fitCameraToActiveScene();
+    if (getPrepMesh()) {
+      fitCameraToActiveScene();
+      armMarginIfEmpty();
+    }
+    syncAimUI();
   } else {
     updateOrderCardsUI();
     syncAimUI();
@@ -165,7 +168,7 @@ function switchRestorationMode(newMode) {
 }
 
 // =========================================================================
-// Clear & Async Race-Safe Restoration Builder
+// Clear & Async Race-Safe Restoration Builder (NO Fake Random Margin!)
 // =========================================================================
 function clearRestorationsGroup() {
   while (restorationsRoot.children.length > 0) {
@@ -177,37 +180,17 @@ function clearRestorationsGroup() {
   DESIGN_STATE.crownMeshes = [];
 }
 
-function ensureAtLeastOneMarginExists() {
+function hasValidTracedMargin() {
   saveCurrentMarginEntry();
-  if (MARGIN_STATE.savedMargins.size > 0) return true;
-
-  const prep = getPrepMesh();
-  if (!prep) {
-    showHintBanner('⚠️ Load a 3D Prep Scan (or Demo) first!', true, 2600);
-    return false;
+  if (MARGIN_STATE.savedMargins.size > 0) {
+    for (const entry of MARGIN_STATE.savedMargins.values()) {
+      if (entry.controlPoints && entry.controlPoints.length >= 3) return true;
+    }
   }
-
-  // Synthesize an automatic centered ring if user hits Build before tracing margin
-  const mm = DESIGN_STATE.mmScale || 1.0;
-  if (!prep.geometry.boundingBox) prep.geometry.computeBoundingBox();
-  const center = prep.geometry.boundingBox.getCenter(new THREE.Vector3()).applyMatrix4(prep.matrixWorld);
-  const fdi = DESIGN_STATE.activeFdi || 16;
-  const r = 4.1 * mm;
-  const pts = [];
-  const norms = [];
-  for (let k = 0; k < 12; k++) {
-    const a = (k / 12) * Math.PI * 2;
-    pts.push(new THREE.Vector3(center.x + Math.cos(a) * r, center.y + 0.85 * mm, center.z + Math.sin(a) * r));
-    norms.push(new THREE.Vector3(Math.cos(a) * 0.5, 0.86, Math.sin(a) * 0.5).normalize());
-  }
-
-  MARGIN_STATE.selectedFdi = fdi;
-  MARGIN_STATE.controlPoints = pts;
-  MARGIN_STATE.controlNormals = norms;
-  MARGIN_STATE.isClosed = true;
-  saveCurrentMarginEntry();
-  syncUnitChipsAndLabels();
-  return true;
+  showHintBanner('⚠️ First trace & close a margin line on the tooth (Manual or tap 1 seed point in Auto κ₂ mode).', true, 3600);
+  activateDockTab('tab-margin');
+  armMarginIfEmpty();
+  return false;
 }
 
 let rebuildToken = 0;
@@ -238,7 +221,7 @@ async function rebuildAllRestorationsLive() {
     return;
   }
 
-  if (!ensureAtLeastOneMarginExists()) return;
+  if (!hasValidTracedMargin()) return;
 
   const mode = DESIGN_STATE.restorationMode;
   const p = DESIGN_STATE.params;
@@ -355,19 +338,16 @@ async function rebuildAllRestorationsLive() {
 // Global Shell & Dock Event Wiring
 // =========================================================================
 function bindGlobalNavigationAndDock() {
-  // Floating bottom nav on Pages 1 & 2
   document.querySelectorAll('.fnav-btn[data-go]').forEach(btn => {
     btn.addEventListener('click', () => goToScreen(btn.dataset.go));
   });
   document.getElementById('fnav-params')?.addEventListener('click', () => openBottomSheet('params'));
 
-  // Page 3 Topbar Buttons
   document.getElementById('btn-cad-to-order')?.addEventListener('click', () => goToScreen('order'));
   document.getElementById('btn-cad-to-scans')?.addEventListener('click', () => goToScreen('scans'));
-  document.getElementById('btn-cad-viewport')?.addEventListener('click', () => openBottomSheet('viewport'));
+  document.getElementById('btn-cad-color')?.addEventListener('click', () => openBottomSheet('color'));
   document.getElementById('btn-fit-scene')?.addEventListener('click', fitCameraToActiveScene);
 
-  // Page 3 Workflow Dock Tabs & Collapse
   document.querySelectorAll('.step-tab').forEach(btn => {
     btn.addEventListener('click', () => activateDockTab(btn.dataset.tab));
   });
@@ -396,16 +376,7 @@ async function bootDesignApp() {
       syncAllCadSliders(DESIGN_STATE);
       if (DESIGN_STATE.isGenerated) scheduleRebuildRestorations();
     },
-    onScanColorChanged: () => updateScanMaterials(),
-    onQualityChanged: (qId) => {
-      setQualityPreset(qId);
-      updateScanMaterials();
-    },
-    onFitCamera: fitCameraToActiveScene,
-    onToggleWireframe: () => {
-      updateScanMaterials();
-      if (DESIGN_STATE.isGenerated) scheduleRebuildRestorations(true);
-    }
+    onScanColorChanged: () => updateScanMaterials()
   });
 
   initScansPage({
