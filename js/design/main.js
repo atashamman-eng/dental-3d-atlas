@@ -1,17 +1,15 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — 3-Screen Flow & Modular Engine Coordinator
+   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard
+   Shows ONLY the steps required by the Page 1 Case Order (Crown / Bridge /
+   Inlay / Implant) with <- Back and Next -> sequential flow
    ========================================================================== */
 
-import * as THREE from 'three';
 import {
   DESIGN_STATE,
-  showHintBanner,
-  showToast
+  showHintBanner
 } from './core/state.js';
-import { buildCrownShaderMaterial } from './core/materials.js';
 import { syncAllCadSliders } from './core/params.js';
 import {
-  restorationsRoot,
   requestRender,
   resizeViewport,
   fitCameraToActiveScene
@@ -41,41 +39,45 @@ import {
   saveCurrentMarginEntry
 } from './modules/margin.js';
 import {
-  buildCrownUnitGeometry,
-  bindCrownTabControls
+  clearAxisAndBottomsVisuals,
+  computeInsertionAxisForActiveUnit,
+  renderAxisAndUndercutPreview,
+  bindAxisStepControls
+} from './modules/axis.js?v=60';
+import {
+  renderCrownBottomsPreview,
+  bindCrownBottomsControls
+} from './modules/crown_bottoms.js';
+import {
+  getActiveCrownMesh,
+  clearAllCrownMeshes,
+  placeLibraryToothForActiveUnit,
+  attachCrownGizmoToActiveUnit,
+  detachCrownGizmo,
+  refreshAllCrownMaterials,
+  bindCrownAnatomyControls
 } from './modules/crown.js';
-import {
-  resolveBridgeAbutmentUnits,
-  buildBridgeAssembly,
-  bindBridgeTabControls
-} from './modules/bridge.js';
-import {
-  buildInlayUnitGeometry,
-  bindInlayTabControls
-} from './modules/inlay.js';
-import {
-  buildImplantUnitGeometry,
-  bindImplantTabControls
-} from './modules/implant.js';
 import {
   initSculptModule,
   setMassBrushActive,
   getSculptAimStatus,
-  applyManualMassAtCenterAim,
-  buildMillingSprueGeometry
+  applyManualMassAtCenterAim
 } from './modules/sculpt.js';
 import {
-  extractAntagonistSamplePoints,
-  updateQcStatusBar,
   applyClippingPlane,
   bindOcclusionAndSlicerControls
 } from './modules/occlusion.js';
-import { bindExportControls } from './modules/exporter.js';
-import { runMeshQCGates } from '../scan/kernel.js';
+import {
+  refreshExportQcSummary,
+  bindExportControls
+} from './modules/exporter.js';
+import { runIcpScanbodyRegistration } from './modules/scanbody_icp.js';
+import { buildInlayUnitGeometry, bindInlayTabControls } from './modules/inlay.js';
+import { buildCrownShaderMaterial } from './core/materials.js';
+import { restorationsRoot } from './core/camera.js';
+import * as THREE from 'three';
 
-// =========================================================================
-// Telegram WebApp Bootstrap (Lock vertical swipe so 3D touch never conflicts)
-// =========================================================================
+// Telegram WebApp Bootstrap
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
@@ -83,6 +85,167 @@ if (tg) {
   if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
   if (tg.setHeaderColor) tg.setHeaderColor('#08090f');
   if (tg.setBackgroundColor) tg.setBackgroundColor('#08090f');
+}
+
+// Ensure default adaptHeight & wizard step exist on state
+DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.0;
+DESIGN_STATE.currentWizardStep = 'margin';
+
+// =========================================================================
+// Dynamic Exocad Wizard Step Sequences (Strictly Filtered by Page 1 Order!)
+// =========================================================================
+const WIZARD_FLOWS = {
+  single: [
+    { id: 'margin',   label: '1. Margin' },
+    { id: 'axis',     label: '2. Axis' },
+    { id: 'bottoms',  label: '3. Bottoms' },
+    { id: 'anatomy',  label: '4. Anatomy' },
+    { id: 'sculpt',   label: '5. Sculpt' },
+    { id: 'contacts', label: '6. Contacts' },
+    { id: 'export',   label: '7. Export' }
+  ],
+  multi: [
+    { id: 'margin',   label: '1. Margin' },
+    { id: 'axis',     label: '2. Axis' },
+    { id: 'bottoms',  label: '3. Bottoms' },
+    { id: 'anatomy',  label: '4. Anatomy' },
+    { id: 'bridge',   label: '5. Bridge' },
+    { id: 'sculpt',   label: '6. Sculpt' },
+    { id: 'contacts', label: '7. Contacts' },
+    { id: 'export',   label: '8. Export' }
+  ],
+  inlay: [
+    { id: 'margin',   label: '1. Margin' },
+    { id: 'axis',     label: '2. Axis' },
+    { id: 'inlay',    label: '3. Inlay' },
+    { id: 'sculpt',   label: '4. Sculpt' },
+    { id: 'contacts', label: '5. Contacts' },
+    { id: 'export',   label: '6. Export' }
+  ],
+  implant: [
+    { id: 'margin',   label: '1. Margin' },
+    { id: 'implant',  label: '2. Implant' },
+    { id: 'anatomy',  label: '3. Anatomy' },
+    { id: 'sculpt',   label: '4. Sculpt' },
+    { id: 'contacts', label: '5. Contacts' },
+    { id: 'export',   label: '6. Export' }
+  ]
+};
+
+let activeSteps = WIZARD_FLOWS.single;
+let activeStepIdx = 0;
+
+function rebuildWizardStepsBar() {
+  const mode = DESIGN_STATE.restorationMode || 'single';
+  activeSteps = WIZARD_FLOWS[mode] || WIZARD_FLOWS.single;
+  if (activeStepIdx >= activeSteps.length) activeStepIdx = 0;
+
+  const bar = document.getElementById('wizard-steps-bar');
+  if (!bar) return;
+  bar.innerHTML = '';
+
+  activeSteps.forEach((step, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `step-tab ${idx === activeStepIdx ? 'active' : ''}`;
+    btn.dataset.step = step.id;
+    btn.textContent = step.label;
+    btn.addEventListener('click', () => activateWizardStepByIndex(idx));
+    bar.appendChild(btn);
+  });
+
+  updateWizardFooterUI();
+}
+
+function updateWizardFooterUI() {
+  const step = activeSteps[activeStepIdx] || activeSteps[0];
+  const backBtn = document.getElementById('btn-wiz-back');
+  const nextBtn = document.getElementById('btn-wiz-next');
+  const labelEl = document.getElementById('wiz-step-indicator');
+
+  if (backBtn) backBtn.disabled = activeStepIdx === 0;
+  if (nextBtn) {
+    const isLast = activeStepIdx >= activeSteps.length - 1;
+    nextBtn.textContent = isLast ? '💾 Export STL' : 'Next →';
+  }
+  if (labelEl) {
+    labelEl.textContent = `${activeStepIdx + 1} / ${activeSteps.length} • ${step.label.replace(/^\d+\.\s*/, '')}`;
+  }
+}
+
+async function activateWizardStepByIndex(idx) {
+  const clamped = Math.max(0, Math.min(activeSteps.length - 1, idx));
+  const step = activeSteps[clamped];
+
+  // Guard: steps after Margin require at least 3 margin points
+  if (step.id !== 'margin') {
+    saveCurrentMarginEntry();
+    const hasMargin = MARGIN_STATE.controlPoints.length >= 3 || MARGIN_STATE.savedMargins.size > 0;
+    if (!hasMargin) {
+      showHintBanner('⚠️ First trace a closed margin line on the tooth (Step 1).', true, 3000);
+      return;
+    }
+    // Auto-close margin cleanly when leaving Step 1
+    if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
+      MARGIN_STATE.isClosed = true;
+      saveCurrentMarginEntry();
+      syncUnitChipsAndLabels();
+    }
+    document.getElementById('margin-dpad-panel')?.classList.remove('visible');
+  }
+
+  activeStepIdx = clamped;
+  DESIGN_STATE.currentWizardStep = step.id;
+
+  // Toggle tab highlight & pane visibility
+  document.querySelectorAll('#wizard-steps-bar .step-tab').forEach((b, i) => {
+    b.classList.toggle('active', i === activeStepIdx);
+  });
+  document.querySelectorAll('#cad-dock .tab-pane').forEach(p => {
+    p.classList.toggle('active', p.id === `step-pane-${step.id}`);
+  });
+  document.getElementById('cad-dock')?.classList.remove('collapsed');
+  updateWizardFooterUI();
+
+  // Turn off transient tools from previous step
+  if (step.id !== 'sculpt' && DESIGN_STATE.massBrushActive) {
+    setMassBrushActive(false);
+  }
+  if (step.id !== 'anatomy') {
+    detachCrownGizmo();
+  }
+  if (step.id !== 'axis' && step.id !== 'bottoms') {
+    clearAxisAndBottomsVisuals();
+  }
+
+  // Execute step-specific entry behavior
+  if (step.id === 'margin') {
+    armMarginIfEmpty();
+  } else if (step.id === 'axis') {
+    if (!MARGIN_STATE.insertionAxis) {
+      computeInsertionAxisForActiveUnit(true);
+    }
+    renderAxisAndUndercutPreview(false);
+  } else if (step.id === 'bottoms') {
+    if (!MARGIN_STATE.insertionAxis) {
+      computeInsertionAxisForActiveUnit(false);
+    }
+    renderCrownBottomsPreview();
+    showHintBanner('🟩 <b>Green:</b> No Cement Gap (Margin Seal) • 🟨 <b>Yellow:</b> Cement Gap', true, 3400);
+  } else if (step.id === 'anatomy') {
+    if (!getActiveCrownMesh()) {
+      await placeLibraryToothForActiveUnit();
+    } else {
+      attachCrownGizmoToActiveUnit();
+    }
+  } else if (step.id === 'sculpt') {
+    setMassBrushActive(true);
+  } else if (step.id === 'export') {
+    refreshExportQcSummary();
+  }
+
+  syncAimUI();
+  requestRender();
 }
 
 // =========================================================================
@@ -106,238 +269,24 @@ function goToScreen(target) {
     renderScanPageSummary();
   } else if (target === 'cad') {
     syncUnitChipsAndLabels();
-    syncSpecialSubpaneUI();
+    rebuildWizardStepsBar();
     resizeViewport();
     if (getPrepMesh()) {
       fitCameraToActiveScene();
-      armMarginIfEmpty();
+      activateWizardStepByIndex(activeStepIdx);
     }
     syncAimUI();
   } else {
+    detachCrownGizmo();
     updateOrderCardsUI();
     syncAimUI();
   }
 }
 
 // =========================================================================
-// Dock Tabs & Mode Switching (Single / Bridge / Inlay / Implant)
+// Global Shell & Secondary Mode Controls
 // =========================================================================
-function activateDockTab(tabId) {
-  document.querySelectorAll('.step-tab').forEach(b => {
-    b.classList.toggle('active', b.dataset.tab === tabId);
-  });
-  document.querySelectorAll('.tab-pane').forEach(p => {
-    p.classList.toggle('active', p.id === tabId);
-  });
-  document.getElementById('cad-dock')?.classList.remove('collapsed');
-
-  if (tabId !== 'tab-sculpt' && DESIGN_STATE.massBrushActive) {
-    setMassBrushActive(false);
-  }
-  syncAimUI();
-}
-
-function syncSpecialSubpaneUI() {
-  const mode = DESIGN_STATE.restorationMode;
-  document.getElementById('btn-mode-single')?.classList.toggle('active', mode === 'single');
-  document.getElementById('btn-mode-bridge')?.classList.toggle('active', mode === 'multi');
-  document.getElementById('btn-mode-inlay')?.classList.toggle('active', mode === 'inlay');
-  document.getElementById('btn-mode-implant')?.classList.toggle('active', mode === 'implant');
-
-  const tabBtn = document.getElementById('tab-btn-special');
-  if (tabBtn) {
-    if (mode === 'inlay') tabBtn.textContent = '3. Inlay';
-    else if (mode === 'implant') tabBtn.textContent = '3. Implant';
-    else tabBtn.textContent = '3. Bridge';
-  }
-
-  document.getElementById('subpane-bridge')?.classList.toggle('hidden-subpane', mode !== 'multi' && mode !== 'single');
-  document.getElementById('subpane-inlay')?.classList.toggle('hidden-subpane', mode !== 'inlay');
-  document.getElementById('subpane-implant')?.classList.toggle('hidden-subpane', mode !== 'implant');
-}
-
-function switchRestorationMode(newMode) {
-  DESIGN_STATE.restorationMode = newMode;
-  syncSpecialSubpaneUI();
-  if (newMode === 'multi' || newMode === 'inlay' || newMode === 'implant') {
-    activateDockTab('tab-special');
-  }
-  if (DESIGN_STATE.isGenerated || MARGIN_STATE.controlPoints.length >= 3) {
-    scheduleRebuildRestorations();
-  }
-}
-
-// =========================================================================
-// Clear & Async Race-Safe Restoration Builder (NO Fake Random Margin!)
-// =========================================================================
-function clearRestorationsGroup() {
-  while (restorationsRoot.children.length > 0) {
-    const child = restorationsRoot.children[0];
-    restorationsRoot.remove(child);
-    if (child.geometry) child.geometry.dispose();
-    if (child.material) child.material.dispose();
-  }
-  DESIGN_STATE.crownMeshes = [];
-}
-
-function hasValidTracedMargin() {
-  saveCurrentMarginEntry();
-  if (MARGIN_STATE.savedMargins.size > 0) {
-    for (const entry of MARGIN_STATE.savedMargins.values()) {
-      if (entry.controlPoints && entry.controlPoints.length >= 3) return true;
-    }
-  }
-  showHintBanner('⚠️ First trace & close a margin line on the tooth (Manual or tap 1 seed point in Auto κ₂ mode).', true, 3600);
-  activateDockTab('tab-margin');
-  armMarginIfEmpty();
-  return false;
-}
-
-let rebuildToken = 0;
-let rebuildDebounceTimer = null;
-
-function scheduleRebuildRestorations(immediate = false) {
-  if (rebuildDebounceTimer) {
-    clearTimeout(rebuildDebounceTimer);
-    rebuildDebounceTimer = null;
-  }
-  if (immediate) {
-    rebuildAllRestorationsLive();
-  } else {
-    rebuildDebounceTimer = setTimeout(() => {
-      rebuildDebounceTimer = null;
-      rebuildAllRestorationsLive();
-    }, 35);
-  }
-}
-
-async function rebuildAllRestorationsLive() {
-  const myToken = ++rebuildToken;
-
-  if (!DESIGN_STATE.isVisible) {
-    clearRestorationsGroup();
-    updateQcStatusBar(null, 0, null);
-    requestRender();
-    return;
-  }
-
-  if (!hasValidTracedMargin()) return;
-
-  const mode = DESIGN_STATE.restorationMode;
-  const p = DESIGN_STATE.params;
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-
-  const useVertColors = DESIGN_STATE.heatmapEnabled
-    || DESIGN_STATE.highlightThinZonesRed
-    || mode === 'inlay'
-    || mode === 'multi';
-  const crownMat = buildCrownShaderMaterial(DESIGN_STATE, useVertColors);
-
-  const builtEntries = [];
-  let extraMeshes = [];
-  let worstConnectorInfo = null;
-  let totalThinVerts = 0;
-
-  try {
-    if (mode === 'multi') {
-      const units = resolveBridgeAbutmentUnits();
-      if (units.length === 0) return;
-
-      const firstCenter = new THREE.Vector3();
-      units[0].controlPoints.forEach(pt => firstCenter.add(pt));
-      firstCenter.divideScalar(units[0].controlPoints.length);
-      const antagData = (DESIGN_STATE.heatmapEnabled || DESIGN_STATE.autoCutIntersections)
-        ? extractAntagonistSamplePoints(firstCenter, p.occlusalHeight)
-        : null;
-
-      const bridgeRes = await buildBridgeAssembly({ units, antagData, crownMaterial: crownMat });
-      if (myToken !== rebuildToken) return;
-
-      builtEntries.push(...bridgeRes.builtRetainers);
-      extraMeshes = bridgeRes.extraMeshes;
-      worstConnectorInfo = bridgeRes.worstConnectorInfo;
-      totalThinVerts = bridgeRes.totalThinVerts;
-    } else {
-      const activeFdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || MARGIN_STATE.savedMargins.keys().next().value;
-      const unit = MARGIN_STATE.savedMargins.get(activeFdi);
-      if (!unit || unit.controlPoints.length < 3) return;
-
-      const uCenter = new THREE.Vector3();
-      unit.controlPoints.forEach(pt => uCenter.add(pt));
-      uCenter.divideScalar(unit.controlPoints.length);
-      const antagData = (DESIGN_STATE.heatmapEnabled || DESIGN_STATE.autoCutIntersections)
-        ? extractAntagonistSamplePoints(uCenter, p.occlusalHeight)
-        : null;
-
-      let built = null;
-      if (mode === 'inlay') {
-        built = buildInlayUnitGeometry(unit);
-      } else if (mode === 'implant') {
-        built = await buildImplantUnitGeometry(unit, antagData);
-      } else {
-        built = await buildCrownUnitGeometry(unit, { antagData, isImplantMode: false });
-      }
-
-      if (myToken !== rebuildToken) return;
-      if (built) {
-        builtEntries.push({ unit, built });
-        totalThinVerts += built.thinVertexCount || 0;
-      }
-    }
-  } catch (err) {
-    console.error('Restoration rebuild error:', err);
-    showToast(`❌ Build error: ${err.message}`);
-    return;
-  }
-
-  if (myToken !== rebuildToken || builtEntries.length === 0) return;
-
-  clearRestorationsGroup();
-
-  let primaryQc = null;
-  builtEntries.forEach(({ unit, built }, idx) => {
-    const mesh = new THREE.Mesh(built.geometry, crownMat);
-    mesh.name = `Restoration_${unit.fdi}_${mode}`;
-    mesh.userData = {
-      isCrown: true,
-      fdi: unit.fdi,
-      center: built.center,
-      upAxis: built.upAxis,
-      t1: built.t1,
-      t2: built.t2,
-      avgRadius: built.avgRadius
-    };
-    restorationsRoot.add(mesh);
-    DESIGN_STATE.crownMeshes.push(mesh);
-
-    if (idx === 0) {
-      primaryQc = runMeshQCGates(built.geometry, unit.controlPoints, mm);
-    }
-
-    if (p.sprueEnabled) {
-      const sprueGeo = buildMillingSprueGeometry(built.center, built.upAxis, built.t1, built.t2, built.avgRadius);
-      const sprueMesh = new THREE.Mesh(sprueGeo, buildCrownShaderMaterial(DESIGN_STATE, false));
-      sprueMesh.name = `Sprue_${unit.fdi}`;
-      restorationsRoot.add(sprueMesh);
-    }
-  });
-
-  extraMeshes.forEach(m => restorationsRoot.add(m));
-
-  DESIGN_STATE.isGenerated = true;
-  DESIGN_STATE.lastQcReport = primaryQc;
-  DESIGN_STATE.lastConnectorInfo = worstConnectorInfo;
-
-  applyClippingPlane();
-  updateQcStatusBar(primaryQc, totalThinVerts, worstConnectorInfo);
-  syncAimUI();
-  requestRender();
-}
-
-// =========================================================================
-// Global Shell & Dock Event Wiring
-// =========================================================================
-function bindGlobalNavigationAndDock() {
+function bindNavigationAndWizardFooter() {
   document.querySelectorAll('.fnav-btn[data-go]').forEach(btn => {
     btn.addEventListener('click', () => goToScreen(btn.dataset.go));
   });
@@ -348,33 +297,67 @@ function bindGlobalNavigationAndDock() {
   document.getElementById('btn-cad-color')?.addEventListener('click', () => openBottomSheet('color'));
   document.getElementById('btn-fit-scene')?.addEventListener('click', fitCameraToActiveScene);
 
-  document.querySelectorAll('.step-tab').forEach(btn => {
-    btn.addEventListener('click', () => activateDockTab(btn.dataset.tab));
-  });
-
   document.getElementById('btn-collapse-dock')?.addEventListener('click', () => {
     const dock = document.getElementById('cad-dock');
     const collapsed = dock?.classList.toggle('collapsed');
     const btn = document.getElementById('btn-collapse-dock');
     if (btn) btn.textContent = collapsed ? '▴' : '▾';
   });
+
+  document.getElementById('btn-wiz-back')?.addEventListener('click', () => {
+    if (activeStepIdx > 0) activateWizardStepByIndex(activeStepIdx - 1);
+  });
+
+  document.getElementById('btn-wiz-next')?.addEventListener('click', () => {
+    if (activeStepIdx < activeSteps.length - 1) {
+      activateWizardStepByIndex(activeStepIdx + 1);
+    } else {
+      document.getElementById('btn-export-stl-all')?.click();
+    }
+  });
+
+  // Implant Step ICP button (only visible when Page 1 Order = Implant)
+  document.getElementById('btn-icp-scanbody-match')?.addEventListener('click', () => {
+    runIcpScanbodyRegistration();
+  });
+
+  // Inlay Step Build button (only visible when Page 1 Order = Inlay)
+  const rebuildInlayOnly = () => {
+    const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 46;
+    const entry = MARGIN_STATE.savedMargins.get(fdi);
+    if (!entry || entry.controlPoints.length < 3) return;
+    clearAllCrownMeshes();
+    const res = buildInlayUnitGeometry(entry);
+    if (res?.geometry) {
+      const m = new THREE.Mesh(res.geometry, buildCrownShaderMaterial(DESIGN_STATE, true));
+      m.name = `Inlay_${fdi}`;
+      restorationsRoot.add(m);
+      DESIGN_STATE.crownMeshes = [m];
+      DESIGN_STATE.isGenerated = true;
+      applyClippingPlane();
+      requestRender();
+    }
+  };
+  document.getElementById('btn-build-inlay')?.addEventListener('click', rebuildInlayOnly);
+  bindInlayTabControls(rebuildInlayOnly);
 }
 
 // =========================================================================
-// Application Bootstrap
+// Boot
 // =========================================================================
 async function bootDesignApp() {
-  bindGlobalNavigationAndDock();
+  bindNavigationAndWizardFooter();
 
   initOrderPage({
     onGoToScreen: goToScreen,
     onOrderChanged: () => {
+      activeStepIdx = 0;
       syncUnitChipsAndLabels();
-      syncSpecialSubpaneUI();
+      rebuildWizardStepsBar();
     },
     onParamsChanged: () => {
       syncAllCadSliders(DESIGN_STATE);
-      if (DESIGN_STATE.isGenerated) scheduleRebuildRestorations();
+      refreshAllCrownMaterials();
     },
     onScanColorChanged: () => updateScanMaterials()
   });
@@ -383,50 +366,36 @@ async function bootDesignApp() {
     onGoToScreen: goToScreen,
     onScansLoaded: () => {
       clearAllMargins();
-      clearRestorationsGroup();
-      DESIGN_STATE.isGenerated = false;
-      updateQcStatusBar(null, 0, null);
+      clearAxisAndBottomsVisuals();
+      clearAllCrownMeshes();
+      activeStepIdx = 0;
+      rebuildWizardStepsBar();
     }
   });
 
   initMarginModule({
     onMarginLocked: () => {
-      activateDockTab('tab-design');
-      scheduleRebuildRestorations(true);
-      showHintBanner('👑 <b>Margin Locked</b> — Building watertight restoration...', true, 2600);
+      // Auto-advance from Step 1 (Margin) -> Step 2 (Axis) just like Exocad Wizard!
+      const nextIdx = activeSteps.findIndex(s => s.id === 'axis');
+      if (nextIdx !== -1) activateWizardStepByIndex(nextIdx);
+      else if (activeStepIdx < activeSteps.length - 1) activateWizardStepByIndex(activeStepIdx + 1);
     },
     onMarginUpdated: () => {
-      if (DESIGN_STATE.isGenerated) scheduleRebuildRestorations();
+      if (DESIGN_STATE.currentWizardStep === 'bottoms') renderCrownBottomsPreview();
     },
     getSculptAimStatus,
     onSculptAimConfirm: applyManualMassAtCenterAim
   });
 
-  bindCrownTabControls({
-    onRebuild: () => scheduleRebuildRestorations(),
-    onModeSwitch: switchRestorationMode,
-    onOpenParams: () => openBottomSheet('params')
-  });
-
-  bindBridgeTabControls(() => scheduleRebuildRestorations());
-  bindInlayTabControls(() => scheduleRebuildRestorations());
-  bindImplantTabControls({
-    onRebuild: () => scheduleRebuildRestorations(),
-    onModeSwitch: switchRestorationMode
-  });
-
-  initSculptModule({
-    onRebuild: () => scheduleRebuildRestorations(true)
-  });
-
-  bindOcclusionAndSlicerControls({
-    onRebuild: () => scheduleRebuildRestorations()
-  });
-
+  bindAxisStepControls();
+  bindCrownBottomsControls({ onParamsChanged: () => refreshAllCrownMaterials() });
+  bindCrownAnatomyControls({ onCrownChanged: () => applyClippingPlane() });
+  initSculptModule();
+  bindOcclusionAndSlicerControls();
   bindExportControls();
 
   syncAllCadSliders(DESIGN_STATE);
-  syncSpecialSubpaneUI();
+  rebuildWizardStepsBar();
 
   await loadToothManifest();
   populateLibraryDropdown();
