@@ -1,9 +1,9 @@
 /* ==========================================================================
-   Clinical Restoration Materials, Exocad Scan Palette & Shader Builders
+   Clinical Restoration Materials, Exocad Scan Colors & Shader Builders
    ========================================================================== */
 
 import * as THREE from 'three';
-import { EXOCAD_COLORS, buildScanMaterial } from '../../scan/materials.js';
+import { EXOCAD_COLORS } from '../../scan/materials.js';
 
 export { EXOCAD_COLORS };
 
@@ -119,9 +119,6 @@ export function getMaterialPreset(materialId) {
   return CROWN_MATERIALS[materialId] || CROWN_MATERIALS.zirconia;
 }
 
-/**
- * Builds the 3D shader material for generated crowns, bridges, inlays & implants.
- */
 export function buildCrownShaderMaterial(state, useVertexColors = true) {
   const matPreset = getMaterialPreset(state.materialId);
   const baseColor = useVertexColors ? '#FFFFFF' : matPreset.color;
@@ -154,14 +151,15 @@ export function buildCrownShaderMaterial(state, useVertexColors = true) {
 }
 
 /**
- * Builds the scan material (preserves true PLY vertex colors unless overridden by Exocad swatches).
+ * Builds the scan material with Exocad swatches, custom per-jaw color picker,
+ * or original .PLY vertex colors.
  */
 export function buildAdaptiveScanMaterial(state, isAntagonist, hasVertexColors) {
   const planes = state.clipAxis === 'off' ? [] : [state.clipPlane];
   const opacity = isAntagonist ? state.antagOpacity : state.prepOpacity;
   const transparent = opacity < 0.99;
 
-  if (hasVertexColors && !state.overrideScanVertexColors && !isAntagonist) {
+  if (hasVertexColors && !state.overrideScanVertexColors) {
     return new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -175,11 +173,16 @@ export function buildAdaptiveScanMaterial(state, isAntagonist, hasVertexColors) 
     });
   }
 
-  const colorId = isAntagonist ? 'green' : state.scanColorId;
-  const mat = buildScanMaterial(colorId, state.qualityId);
-  mat.wireframe = state.wireframe;
-  mat.transparent = transparent;
-  mat.opacity = opacity;
-  mat.clippingPlanes = planes;
-  return mat;
+  const hex = isAntagonist ? (state.antagColorHex || '#58B89C') : (state.prepColorHex || '#E2B857');
+  return new THREE.MeshPhongMaterial({
+    color: new THREE.Color(hex),
+    specular: new THREE.Color('#3b3424'),
+    shininess: 28,
+    flatShading: false,
+    side: THREE.DoubleSide,
+    wireframe: state.wireframe,
+    transparent,
+    opacity,
+    clippingPlanes: planes
+  });
 }
