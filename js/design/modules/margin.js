@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Margin Controller — Float64 κ₂ Ridge Walk, Geodesic Surface Curve,
-   Validation, Mobile Aim Crosshair, D-Pad Micro-Editor & Closed Prep Die
+   Margin Controller — Exact Legacy Float64 κ₂ Auto Ridge, Point-by-Point
+   Manual Mode, Loop Close/Lock, Mobile Aim Crosshair & D-Pad Micro-Editor
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -95,7 +95,7 @@ export const MARGIN_STATE = {
   splineMesh: null,
   activePointIdx: 0,
   stepTierIdx: 1,
-  savedMargins: new Map()    // fdi -> saved margin snapshot
+  savedMargins: new Map()
 };
 
 let callbacks = {
@@ -126,6 +126,14 @@ export function initMarginModule(cbs = {}) {
   syncUnitChipsAndLabels();
 }
 
+function computeMeshMmScale(mesh) {
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+  const size = mesh.geometry.boundingBox.getSize(new THREE.Vector3());
+  const maxDim = Math.max(size.x, size.y, size.z) || 60;
+  if (maxDim >= 18 && maxDim <= 180) return 1.0;
+  return maxDim / 65.0;
+}
+
 function clearAxisAndUndercutVisuals() {
   while (axisAnalysisRoot.children.length > 0) {
     const child = axisAnalysisRoot.children[0];
@@ -150,6 +158,33 @@ export function saveCurrentMarginEntry() {
     undercutMaxDepthMm: MARGIN_STATE.undercutMaxDepthMm || 0,
     prepDie: MARGIN_STATE.prepDie || null
   });
+}
+
+function announceSeedPrompt(fdi) {
+  if (MARGIN_STATE.mode === 'manual') {
+    showHintBanner(`✏️ <b>Tooth #${fdi} (Manual)</b> — Tap finish line for <b>Pt 1</b>, place points around tooth, then tap cyan <b>Pt 1</b> to close.`, true, 4200);
+  } else {
+    showHintBanner(`🤖 <b>Tooth #${fdi} (Auto κ₂ Ridge)</b> — Tap <b>1 seed point</b> on the tooth finish line to auto-trace ${MARGIN_STATE.desiredPointCount} anchors.`, true, 4200);
+  }
+}
+
+/**
+ * Automatically arms seed-tap mode when entering 3D CAD if the active tooth has no margin yet.
+ */
+export function armMarginIfEmpty() {
+  const prep = getPrepMesh();
+  if (!prep) return;
+  const fdi = DESIGN_STATE.activeFdi || Object.keys(DESIGN_STATE.orderTeeth).map(Number)[0] || 16;
+  MARGIN_STATE.selectedFdi = fdi;
+  const saved = MARGIN_STATE.savedMargins.get(fdi);
+  if ((!saved || saved.controlPoints.length === 0) && MARGIN_STATE.controlPoints.length === 0) {
+    MARGIN_STATE.awaitingSeedTap = true;
+    MARGIN_STATE.isClosed = false;
+    MARGIN_STATE.isLocked = false;
+    syncUnitChipsAndLabels();
+    syncAimUI();
+    announceSeedPrompt(fdi);
+  }
 }
 
 export function selectUnitForMargin(fdi, autoStartPick = false) {
@@ -180,6 +215,7 @@ export function selectUnitForMargin(fdi, autoStartPick = false) {
     MARGIN_STATE.awaitingNextManualTap = false;
     MARGIN_STATE.activePointIdx = Math.max(0, MARGIN_STATE.controlPoints.length - 1);
     rebuildMargin3DObjects(false);
+    if (!MARGIN_STATE.isLocked) dpadPanelEl?.classList.add('visible');
   } else {
     MARGIN_STATE.controlPoints = [];
     MARGIN_STATE.controlNormals = [];
@@ -190,8 +226,10 @@ export function selectUnitForMargin(fdi, autoStartPick = false) {
     MARGIN_STATE.insertionAxis = null;
     MARGIN_STATE.prepDie = null;
     MARGIN_STATE.activePointIdx = 0;
-    MARGIN_STATE.awaitingSeedTap = autoStartPick;
+    // Automatically arm seed-tap whenever selecting an empty tooth (exact legacy behavior)
+    MARGIN_STATE.awaitingSeedTap = Boolean(getPrepMesh());
     MARGIN_STATE.awaitingNextManualTap = false;
+    dpadPanelEl?.classList.remove('visible');
     rebuildMargin3DObjects(false);
   }
 
@@ -199,12 +237,8 @@ export function selectUnitForMargin(fdi, autoStartPick = false) {
   syncUnitChipsAndLabels();
   syncAimUI();
 
-  if (autoStartPick) {
-    if (MARGIN_STATE.mode === 'manual') {
-      showHintBanner(`✏️ <b>Tooth #${numFdi}</b> — Tap finish line for <b>Pt 1</b> (κ₂ Snap). Tap cyan <b>Pt 1</b> to close!`, true);
-    } else {
-      showHintBanner(`🤖 <b>Tooth #${numFdi} (Auto κ₂ Ridge)</b> — Tap finish line to trace ${MARGIN_STATE.desiredPointCount} anchors`, true);
-    }
+  if (MARGIN_STATE.awaitingSeedTap) {
+    announceSeedPrompt(numFdi);
   }
 }
 
@@ -260,7 +294,9 @@ export function syncUnitChipsAndLabels() {
   if (valEl) {
     const cnt = MARGIN_STATE.controlPoints.length;
     if (cnt === 0) {
-      valEl.textContent = MARGIN_STATE.awaitingSeedTap ? 'Tap scan to place Pt 1' : 'No margin traced';
+      valEl.textContent = MARGIN_STATE.mode === 'auto'
+        ? 'Tap 1 seed point on tooth'
+        : 'Tap finish line for Pt 1';
     } else if (MARGIN_STATE.isLocked) {
       valEl.textContent = `🔒 Locked (${cnt} Pts)`;
     } else if (MARGIN_STATE.isClosed && MARGIN_STATE.marginValidation) {
@@ -269,7 +305,7 @@ export function syncUnitChipsAndLabels() {
         ? `✅ ${cnt} Pts • ${v.perimeterMm.toFixed(1)}mm`
         : `🔴 ${v.hardFailures.join(', ')}`;
     } else {
-      valEl.textContent = `${cnt} Pts (${MARGIN_STATE.isClosed ? 'Closed' : 'Open'})`;
+      valEl.textContent = `${cnt} Pts (${MARGIN_STATE.isClosed ? 'Closed' : 'Tap Pt 1 to Close'})`;
     }
   }
 }
@@ -290,7 +326,7 @@ export function syncAimUI() {
     if (sculptAim.active) {
       btnConfirmAim.textContent = sculptAim.label;
     } else if (MARGIN_STATE.awaitingSeedTap || MARGIN_STATE.controlPoints.length === 0) {
-      btnConfirmAim.textContent = MARGIN_STATE.mode === 'auto' ? '🎯 Auto κ₂ Margin' : '🎯 Place Point 1';
+      btnConfirmAim.textContent = MARGIN_STATE.mode === 'auto' ? '🎯 Auto κ₂ Seed Here' : '🎯 Place Point 1';
     } else if (MARGIN_STATE.mode === 'manual' && !MARGIN_STATE.isClosed) {
       btnConfirmAim.textContent = `➕ Place Pt ${MARGIN_STATE.controlPoints.length + 1} (Tap Pt 1 to Close)`;
     } else {
@@ -307,7 +343,7 @@ export function toggleMobileAimMode(forceState) {
   const sculptAim = callbacks.getSculptAimStatus();
   if (MARGIN_STATE.mobileAimEnabled && !sculptAim.active && MARGIN_STATE.controlPoints.length === 0) {
     MARGIN_STATE.awaitingSeedTap = true;
-    showHintBanner(`📱 <b>Aim Active (#${MARGIN_STATE.selectedFdi})</b> — Align (+) on finish line & tap <b>🎯 Place Point 1</b>`, true);
+    showHintBanner(`📱 <b>Aim Active (#${MARGIN_STATE.selectedFdi})</b> — Align (+) on finish line & tap <b>🎯</b>`, true);
   }
   syncAimUI();
 }
@@ -468,7 +504,8 @@ function isPointNearFirstPoint(candidate3D, clientX, clientY) {
 function handleFirstToothPointHit(targetMesh, hitInfo) {
   MARGIN_STATE.awaitingSeedTap = false;
   MARGIN_STATE.targetMesh = targetMesh;
-  MARGIN_STATE.mmScale = DESIGN_STATE.mmScale || 1.0;
+  MARGIN_STATE.mmScale = computeMeshMmScale(targetMesh);
+  DESIGN_STATE.mmScale = MARGIN_STATE.mmScale;
 
   const normalMatrix = new THREE.Matrix3().getNormalMatrix(targetMesh.matrixWorld);
   const hitPoint = hitInfo.point.clone();
@@ -524,8 +561,9 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     updateDpadHeaderUI();
     dpadPanelEl?.classList.add('visible');
     showHintBanner(
-      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Ridge Snapped)' : ' (Surface Snapped)'}!</b> Tap next points around tooth.`,
-      true
+      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Ridge Snapped)' : ' (BVH Surface Snapped)'}!</b> Tap next points around tooth, then tap cyan <b>Pt 1</b> to close.`,
+      true,
+      4000
     );
   }
 
@@ -555,7 +593,7 @@ export function closeManualMarginLoop() {
   const valStr = val?.passed
     ? `✅ Geodesic Valid (${val.perimeterMm.toFixed(1)}mm • ${val.maxOffSurfaceUm.toFixed(0)}µm)`
     : `🔴 Validation Failed: ${(val?.hardFailures || []).join(', ')}`;
-  showHintBanner(`🔗 <b>Margin Closed</b> • ${valStr} • Undercut: ${MARGIN_STATE.undercutAreaMm2.toFixed(2)} mm²`, true, 4000);
+  showHintBanner(`🔗 <b>Margin Closed</b> • ${valStr} • Tap <b>✅ Lock & Build</b>`, true, 4000);
 }
 
 export function deleteMarginByFdi(fdi) {
@@ -569,7 +607,7 @@ export function deleteMarginByFdi(fdi) {
     MARGIN_STATE.isLocked = false;
     MARGIN_STATE.insertionAxis = null;
     MARGIN_STATE.prepDie = null;
-    MARGIN_STATE.awaitingSeedTap = false;
+    MARGIN_STATE.awaitingSeedTap = Boolean(getPrepMesh());
     MARGIN_STATE.awaitingNextManualTap = false;
     clearAxisAndUndercutVisuals();
     rebuildMargin3DObjects(false);
@@ -578,7 +616,7 @@ export function deleteMarginByFdi(fdi) {
   syncUnitChipsAndLabels();
   syncAimUI();
   callbacks.onMarginUpdated();
-  showHintBanner(`🗑 Margin for <b>#${fdi}</b> cleared.`, true, 2000);
+  showHintBanner(`🗑 Margin for <b>#${fdi}</b> cleared. Tap finish line to start again.`, true, 2400);
 }
 
 export function clearAllMargins() {
@@ -929,7 +967,7 @@ function setMarginPointCount(newCount) {
 
 export function lockOrUnlockCurrentMargin() {
   if (MARGIN_STATE.controlPoints.length < 3) {
-    showHintBanner('⚠️ Place at least 3 margin points before locking!', true, 2200);
+    showHintBanner('⚠️ Place at least 3 margin points before locking!', true, 2400);
     return;
   }
   MARGIN_STATE.isClosed = true;
@@ -1048,8 +1086,6 @@ function bindCanvasPointerInteractions() {
     if (!e.isPrimary || DESIGN_STATE.currentScreen !== 'cad') return;
     if (DESIGN_STATE.massBrushActive) return;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8 || performance.now() - downTime > 360) return;
-
-    // Ignore taps on UI controls
     if (e.target && e.target !== domEl) return;
 
     if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
@@ -1061,7 +1097,7 @@ function bindCanvasPointerInteractions() {
 
     updatePointerNDC(e.clientX, e.clientY);
 
-    if (MARGIN_STATE.awaitingSeedTap) {
+    if (MARGIN_STATE.awaitingSeedTap || MARGIN_STATE.controlPoints.length === 0) {
       const targetMesh = getPrepMesh();
       if (!targetMesh) return;
       const hits = raycaster.intersectObject(targetMesh, false);
@@ -1118,8 +1154,16 @@ function bindMarginAndDpadControls() {
     btnModeManual?.classList.toggle('active', MARGIN_STATE.mode === 'manual');
     btnModeAuto?.classList.toggle('active', MARGIN_STATE.mode === 'auto');
     autoPtCountBarEl?.classList.toggle('hidden-bar', MARGIN_STATE.mode !== 'auto');
+
+    // Arm seed tap immediately if no locked/closed margin exists yet (user taps 1 point first!)
+    if (MARGIN_STATE.controlPoints.length === 0 && getPrepMesh()) {
+      MARGIN_STATE.awaitingSeedTap = true;
+    }
+    syncUnitChipsAndLabels();
     syncAimUI();
+    announceSeedPrompt(MARGIN_STATE.selectedFdi || 16);
   };
+
   btnModeManual?.addEventListener('click', () => setMode('manual'));
   btnModeAuto?.addEventListener('click', () => setMode('auto'));
 
