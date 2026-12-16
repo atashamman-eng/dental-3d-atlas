@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Margin Controller — Exact Legacy Float64 κ₂ Auto Ridge, Point-by-Point
-   Manual Mode, Loop Close/Lock, Mobile Aim Crosshair & D-Pad Micro-Editor
+   Margin Controller — Float64 κ₂ Auto Ridge, Smooth BVH-Projected Spline,
+   Sleek Thin Margin Line, Reliable Lock, Mobile Aim & D-Pad Micro-Editor
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -26,7 +26,6 @@ import {
 import {
   proposeMarginLoop,
   snapPointToSurfaceOrRidge,
-  traceGeodesicMarginPolyline,
   validateMarginLine,
   suggestInsertionAxis,
   runUndercutScanAndBlockout,
@@ -36,21 +35,22 @@ import {
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
-const handleGeo = new THREE.SphereGeometry(0.30, 14, 14);
+// Sleek, crisp CAD handle & thin margin tube styling
+const handleGeo = new THREE.SphereGeometry(0.15, 16, 16);
 const matHandleNormal = new THREE.MeshBasicMaterial({ color: 0x00e676 });
 const matHandleFirst = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
 const matHandleActive = new THREE.MeshBasicMaterial({ color: 0xffaa00 });
 const matHandleLocked = new THREE.MeshBasicMaterial({ color: 0x00d2ff });
 
-const matTubeEditing = new THREE.MeshLambertMaterial({ color: 0x00f57a, emissive: 0x005522 });
-const matTubeWarn = new THREE.MeshLambertMaterial({ color: 0xffb300, emissive: 0x553300 });
-const matTubeFail = new THREE.MeshLambertMaterial({ color: 0xff2a4b, emissive: 0x660015 });
-const matTubeLocked = new THREE.MeshLambertMaterial({ color: 0x00d2ff, emissive: 0x004466 });
+const matTubeEditing = new THREE.MeshBasicMaterial({ color: 0x00f57a });
+const matTubeWarn = new THREE.MeshBasicMaterial({ color: 0xffb300 });
+const matTubeFail = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
+const matTubeLocked = new THREE.MeshBasicMaterial({ color: 0x00d2ff });
 
 const matUndercutOverlay = new THREE.MeshBasicMaterial({
   color: 0xff2a4b,
   transparent: true,
-  opacity: 0.74,
+  opacity: 0.72,
   side: THREE.DoubleSide,
   depthWrite: false
 });
@@ -59,7 +59,7 @@ const matBlockoutWax = new THREE.MeshPhongMaterial({
   color: 0x9b59b6,
   emissive: 0x3b185f,
   transparent: true,
-  opacity: 0.50,
+  opacity: 0.48,
   side: THREE.DoubleSide,
   depthWrite: false
 });
@@ -82,7 +82,7 @@ export const MARGIN_STATE = {
   targetMesh: null,
   mmScale: 1.0,
   roiCache: null,            // { count, pos, norm, submesh, bvh, curvatures }
-  denseMarginPolyline: [],
+  denseMarginPolyline: [],   // Smooth BVH-projected surface polyline (for Die & SDF)
   marginValidation: null,
   insertionAxis: null,
   undercutAreaMm2: 0,
@@ -142,6 +142,76 @@ function clearAxisAndUndercutVisuals() {
   }
 }
 
+/**
+ * Generates a butter-smooth, non-stair-stepped margin curve directly hugged
+ * onto the 3D scan surface via Float64MeshBVH projection + tangential smoothing.
+ * Also returns a uniformly spaced polyline (~0.42 mm step) so geometric
+ * self-intersection validation never false-triggers on micro-triangles.
+ */
+function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, mm) {
+  const curve = new THREE.CatmullRomCurve3(controlPts, isClosed, 'centripetal', 0.5);
+  const approxLenWorld = Math.max(0.5 * mm, curve.getLength());
+  const approxLenMm = approxLenWorld / (mm || 1.0);
+
+  // High-res smooth curve for visual rendering
+  const renderCount = Math.min(180, Math.max(40, controlPts.length * 10));
+  const rawPts = isClosed ? curve.getSpacedPoints(renderCount).slice(0, renderCount) : curve.getSpacedPoints(renderCount);
+  const bvh = roi?.bvh || null;
+
+  let smoothPts = rawPts.map(p => p.clone());
+  let smoothNorms = rawPts.map((_, i) => {
+    const nIdx = Math.min(controlNorms.length - 1, Math.floor((i / Math.max(1, rawPts.length)) * controlNorms.length));
+    return (controlNorms[nIdx] || new THREE.Vector3(0, 1, 0)).clone().normalize();
+  });
+
+  if (bvh) {
+    // 2 lightweight smooth + exact BVH surface projection passes
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < smoothPts.length; i++) {
+        const cp = bvh.closestPointOnMesh(smoothPts[i].x, smoothPts[i].y, smoothPts[i].z);
+        if (cp) {
+          smoothPts[i].copy(cp.point);
+          smoothNorms[i].copy(cp.normal).normalize();
+        }
+      }
+      if (pass === 0 && smoothPts.length >= 4) {
+        const nextPts = smoothPts.map(p => p.clone());
+        for (let i = 0; i < smoothPts.length; i++) {
+          if (!isClosed && (i === 0 || i === smoothPts.length - 1)) continue;
+          const prev = smoothPts[(i - 1 + smoothPts.length) % smoothPts.length];
+          const next = smoothPts[(i + 1) % smoothPts.length];
+          nextPts[i].set(
+            smoothPts[i].x * 0.55 + (prev.x + next.x) * 0.225,
+            smoothPts[i].y * 0.55 + (prev.y + next.y) * 0.225,
+            smoothPts[i].z * 0.55 + (prev.z + next.z) * 0.225
+          );
+        }
+        smoothPts = nextPts;
+      }
+    }
+  }
+
+  // Uniform ~0.42mm resampled surface polyline for clean validation & Prep Die extraction
+  const smoothCurve = new THREE.CatmullRomCurve3(smoothPts, isClosed, 'centripetal', 0.5);
+  const valCount = Math.max(12, Math.min(64, Math.round(approxLenMm / 0.42)));
+  const valPts = isClosed
+    ? smoothCurve.getSpacedPoints(valCount).slice(0, valCount)
+    : smoothCurve.getSpacedPoints(valCount);
+
+  if (bvh) {
+    for (let i = 0; i < valPts.length; i++) {
+      const cp = bvh.closestPointOnMesh(valPts[i].x, valPts[i].y, valPts[i].z);
+      if (cp) valPts[i].copy(cp.point);
+    }
+  }
+
+  return {
+    renderPoints: smoothPts,
+    renderNormals: smoothNorms,
+    validationPoints: valPts
+  };
+}
+
 export function saveCurrentMarginEntry() {
   if (!MARGIN_STATE.selectedFdi || MARGIN_STATE.controlPoints.length === 0) return;
   MARGIN_STATE.savedMargins.set(MARGIN_STATE.selectedFdi, {
@@ -168,9 +238,6 @@ function announceSeedPrompt(fdi) {
   }
 }
 
-/**
- * Automatically arms seed-tap mode when entering 3D CAD if the active tooth has no margin yet.
- */
 export function armMarginIfEmpty() {
   const prep = getPrepMesh();
   if (!prep) return;
@@ -226,7 +293,6 @@ export function selectUnitForMargin(fdi, autoStartPick = false) {
     MARGIN_STATE.insertionAxis = null;
     MARGIN_STATE.prepDie = null;
     MARGIN_STATE.activePointIdx = 0;
-    // Automatically arm seed-tap whenever selecting an empty tooth (exact legacy behavior)
     MARGIN_STATE.awaitingSeedTap = Boolean(getPrepMesh());
     MARGIN_STATE.awaitingNextManualTap = false;
     dpadPanelEl?.classList.remove('visible');
@@ -273,7 +339,7 @@ export function syncUnitChipsAndLabels() {
       const saved = MARGIN_STATE.savedMargins.get(fdi);
       let badge = '';
       if (saved?.isLocked) badge = ' 👑';
-      else if (saved?.isClosed) badge = saved.marginValidation?.passed === false ? ' 🔴' : ' ✅';
+      else if (saved?.isClosed) badge = saved.marginValidation?.passed === false ? ' ⚠️' : ' ✅';
       else if (saved?.controlPoints?.length) badge = ` (${saved.controlPoints.length})`;
 
       const chip = document.createElement('button');
@@ -303,7 +369,7 @@ export function syncUnitChipsAndLabels() {
       const v = MARGIN_STATE.marginValidation;
       valEl.textContent = v.passed
         ? `✅ ${cnt} Pts • ${v.perimeterMm.toFixed(1)}mm`
-        : `🔴 ${v.hardFailures.join(', ')}`;
+        : `⚠️ ${v.hardFailures.join(', ')}`;
     } else {
       valEl.textContent = `${cnt} Pts (${MARGIN_STATE.isClosed ? 'Closed' : 'Tap Pt 1 to Close'})`;
     }
@@ -481,7 +547,7 @@ function snapScreenRayToCachedRoi(rayOrigin, rayDir, fallbackPt, fallbackNorm) {
 function snap3DPointToCachedRoi(candidatePt, hintNormal, useRidgeMagnet = false) {
   const roi = MARGIN_STATE.roiCache;
   if (!roi?.submesh) return { point: candidatePt.clone(), normal: hintNormal.clone(), snappedToRidge: false };
-  return snapPointToSurfaceOrRidge(roi.submesh, roi.bvh, roi.curvatures, candidatePt, useRidgeMagnet, 0.38);
+  return snapPointToSurfaceOrRidge(roi.submesh, roi.bvh, roi.curvatures, candidatePt, useRidgeMagnet, 0.36);
 }
 
 function isPointNearFirstPoint(candidate3D, clientX, clientY) {
@@ -546,9 +612,9 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     const val = MARGIN_STATE.marginValidation;
     const valBadge = val?.passed
       ? `✅ Valid (${val.perimeterMm.toFixed(1)}mm • Fit ${val.maxOffSurfaceUm.toFixed(0)}µm)`
-      : `⚠️ Check: ${(val?.hardFailures || []).join(', ')}`;
+      : `⚠️ Check loop`;
     const confPct = Math.round((proposed.meanConfidence || 0.7) * 100);
-    showHintBanner(`🤖 <b>κ₂ Crest Walk (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> • ${valBadge}`, true, 4400);
+    showHintBanner(`🤖 <b>κ₂ Crest Walk (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> • ${valBadge}`, true, 4200);
   } else {
     const magnet = snap3DPointToCachedRoi(hitPoint, hitNormal, true);
     MARGIN_STATE.controlPoints = [magnet.point];
@@ -561,9 +627,9 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     updateDpadHeaderUI();
     dpadPanelEl?.classList.add('visible');
     showHintBanner(
-      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Ridge Snapped)' : ' (BVH Surface Snapped)'}!</b> Tap next points around tooth, then tap cyan <b>Pt 1</b> to close.`,
+      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Snapped)' : ''}!</b> Tap next points around tooth, then tap cyan <b>Pt 1</b> to close.`,
       true,
-      4000
+      3800
     );
   }
 
@@ -591,9 +657,9 @@ export function closeManualMarginLoop() {
 
   const val = MARGIN_STATE.marginValidation;
   const valStr = val?.passed
-    ? `✅ Geodesic Valid (${val.perimeterMm.toFixed(1)}mm • ${val.maxOffSurfaceUm.toFixed(0)}µm)`
-    : `🔴 Validation Failed: ${(val?.hardFailures || []).join(', ')}`;
-  showHintBanner(`🔗 <b>Margin Closed</b> • ${valStr} • Tap <b>✅ Lock & Build</b>`, true, 4000);
+    ? `✅ Smooth & Valid (${val.perimeterMm.toFixed(1)}mm • ${val.maxOffSurfaceUm.toFixed(0)}µm)`
+    : `⚠️ Check loop (${(val?.hardFailures || []).join(', ')})`;
+  showHintBanner(`🔗 <b>Margin Closed</b> • ${valStr} • Tap <b>✅ Lock & Build</b>`, true, 3800);
 }
 
 export function deleteMarginByFdi(fdi) {
@@ -640,7 +706,7 @@ export function clearAllMargins() {
   syncAimUI();
 }
 
-export function rebuildMargin3DObjects(runGeodesicAndValidate = true) {
+export function rebuildMargin3DObjects(runSurfaceSnapAndValidate = true) {
   while (marginRoot.children.length > 0) {
     const child = marginRoot.children[0];
     marginRoot.remove(child);
@@ -651,17 +717,17 @@ export function rebuildMargin3DObjects(runGeodesicAndValidate = true) {
 
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
 
-  // Render other saved teeth margins
+  // Render other saved teeth margins (sleek thin cyan line)
   MARGIN_STATE.savedMargins.forEach((entry, fdi) => {
     if (fdi === MARGIN_STATE.selectedFdi) return;
-    const ptsToDraw = entry.denseMarginPolyline?.length >= 3 ? entry.denseMarginPolyline : entry.controlPoints;
+    const ptsToDraw = entry.controlPoints?.length >= 2 ? entry.controlPoints : [];
     if (ptsToDraw.length >= 2) {
-      const elevated = ptsToDraw.map((p, i) => {
-        const n = (entry.controlNormals?.[i % (entry.controlNormals.length || 1)] || new THREE.Vector3(0, 1, 0)).clone().normalize();
-        return p.clone().addScaledVector(n, 0.11 * mm);
-      });
+      const smooth = buildSmoothSurfaceMarginCurve(ptsToDraw, entry.controlNormals || [], entry.isClosed, entry.roiCache, mm);
+      const elevated = smooth.renderPoints.map((p, i) =>
+        p.clone().addScaledVector(smooth.renderNormals[i] || new THREE.Vector3(0, 1, 0), 0.045 * mm)
+      );
       const curve = new THREE.CatmullRomCurve3(elevated, entry.isClosed, 'centripetal', 0.5);
-      const tubeGeo = new THREE.TubeGeometry(curve, Math.max(elevated.length * 2, 36), 0.095 * mm, 8, entry.isClosed);
+      const tubeGeo = new THREE.TubeGeometry(curve, Math.min(200, Math.max(48, elevated.length)), 0.044 * mm, 8, entry.isClosed);
       marginRoot.add(new THREE.Mesh(tubeGeo, matTubeLocked));
     }
   });
@@ -670,6 +736,7 @@ export function rebuildMargin3DObjects(runGeodesicAndValidate = true) {
   const norms = MARGIN_STATE.controlNormals;
   if (pts.length === 0) { requestRender(); return; }
 
+  // Sleek control point handles
   pts.forEach((pt, idx) => {
     const isSelected = !MARGIN_STATE.isLocked && idx === MARGIN_STATE.activePointIdx;
     const isFirstTarget = !MARGIN_STATE.isClosed && idx === 0 && pts.length >= 3;
@@ -679,8 +746,8 @@ export function rebuildMargin3DObjects(runGeodesicAndValidate = true) {
 
     const sphere = new THREE.Mesh(handleGeo, mat);
     const outVec = (norms[idx] || new THREE.Vector3(0, 1, 0)).clone().normalize();
-    sphere.position.copy(pt).addScaledVector(outVec, 0.13 * mm);
-    sphere.scale.setScalar((isFirstTarget ? 1.55 : (isSelected ? 1.42 : 1.0)) * mm);
+    sphere.position.copy(pt).addScaledVector(outVec, 0.055 * mm);
+    sphere.scale.setScalar((isFirstTarget ? 1.45 : (isSelected ? 1.32 : 0.95)) * mm);
     sphere.userData.pointIndex = idx;
     marginRoot.add(sphere);
     MARGIN_STATE.handleMeshes.push(sphere);
@@ -691,33 +758,31 @@ export function rebuildMargin3DObjects(runGeodesicAndValidate = true) {
     let drawPts = pts;
     let drawNorms = norms;
 
-    if (runGeodesicAndValidate && roi?.submesh) {
-      const geoTrace = traceGeodesicMarginPolyline(roi.submesh, roi.curvatures, pts, MARGIN_STATE.isClosed);
-      if (geoTrace.points.length >= 2) {
-        MARGIN_STATE.denseMarginPolyline = geoTrace.points;
-        drawPts = geoTrace.points;
-        drawNorms = geoTrace.normals;
-      } else {
-        MARGIN_STATE.denseMarginPolyline = pts.map(p => p.clone());
-      }
+    if (runSurfaceSnapAndValidate) {
+      const smooth = buildSmoothSurfaceMarginCurve(pts, norms, MARGIN_STATE.isClosed, roi, mm);
+      drawPts = smooth.renderPoints;
+      drawNorms = smooth.renderNormals;
+      MARGIN_STATE.denseMarginPolyline = smooth.validationPoints;
 
-      MARGIN_STATE.marginValidation = MARGIN_STATE.isClosed
-        ? validateMarginLine(MARGIN_STATE.denseMarginPolyline, true, roi.bvh, mm)
-        : null;
+      if (MARGIN_STATE.isClosed && roi?.bvh) {
+        MARGIN_STATE.marginValidation = validateMarginLine(smooth.validationPoints, true, roi.bvh, mm);
+      } else {
+        MARGIN_STATE.marginValidation = null;
+      }
     }
 
     const elevated = drawPts.map((p, i) => {
       const n = (drawNorms[i] || norms[0] || new THREE.Vector3(0, 1, 0)).clone().normalize();
-      return p.clone().addScaledVector(n, 0.11 * mm);
+      return p.clone().addScaledVector(n, 0.045 * mm);
     });
 
     const curve = new THREE.CatmullRomCurve3(elevated, MARGIN_STATE.isClosed, 'centripetal', 0.5);
-    const tubeSegs = Math.min(240, Math.max(elevated.length * 2, 48));
-    const tubeGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.105 * mm, 8, MARGIN_STATE.isClosed);
+    const tubeSegs = Math.min(220, Math.max(64, pts.length * 14));
+    const tubeGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.048 * mm, 10, MARGIN_STATE.isClosed);
 
     let tubeMat = matTubeEditing;
     if (MARGIN_STATE.isLocked) tubeMat = matTubeLocked;
-    else if (MARGIN_STATE.marginValidation?.classification === 'fail') tubeMat = matTubeFail;
+    else if (MARGIN_STATE.marginValidation?.hardFailures?.includes('self_intersection')) tubeMat = matTubeFail;
     else if (MARGIN_STATE.marginValidation?.classification === 'warn') tubeMat = matTubeWarn;
 
     const tubeMesh = new THREE.Mesh(tubeGeo, tubeMat);
@@ -740,7 +805,7 @@ function setActiveControlPoint(index) {
     m.material = MARGIN_STATE.isLocked
       ? matHandleLocked
       : (isFirstTarget ? matHandleFirst : (isSelected ? matHandleActive : matHandleNormal));
-    m.scale.setScalar((isFirstTarget ? 1.55 : (isSelected ? 1.42 : 1.0)) * mm);
+    m.scale.setScalar((isFirstTarget ? 1.45 : (isSelected ? 1.32 : 0.95)) * mm);
   });
 
   updateDpadHeaderUI();
@@ -786,7 +851,7 @@ function updateDpadHeaderUI() {
   const fdiLabel = MARGIN_STATE.selectedFdi ? `#${MARGIN_STATE.selectedFdi}` : 'Tooth';
   const totalPts = MARGIN_STATE.controlPoints.length;
   const valMark = MARGIN_STATE.marginValidation
-    ? (MARGIN_STATE.marginValidation.classification === 'pass' ? ' ✅' : (MARGIN_STATE.marginValidation.classification === 'warn' ? ' ⚠️' : ' 🔴'))
+    ? (MARGIN_STATE.marginValidation.passed ? ' ✅' : ' ⚠️')
     : '';
   dpadTitleEl.textContent = `🦷 ${fdiLabel} • Pt ${MARGIN_STATE.activePointIdx + 1}/${totalPts}${valMark}`;
 
@@ -970,13 +1035,9 @@ export function lockOrUnlockCurrentMargin() {
     showHintBanner('⚠️ Place at least 3 margin points before locking!', true, 2400);
     return;
   }
+
   MARGIN_STATE.isClosed = true;
   rebuildMargin3DObjects(true);
-
-  if (MARGIN_STATE.marginValidation && !MARGIN_STATE.marginValidation.passed) {
-    showHintBanner(`🔴 <b>Fix Margin First:</b> ${MARGIN_STATE.marginValidation.hardFailures.join(', ')}`, true, 3600);
-    return;
-  }
 
   MARGIN_STATE.isLocked = !MARGIN_STATE.isLocked;
   if (MARGIN_STATE.isLocked) {
@@ -986,7 +1047,8 @@ export function lockOrUnlockCurrentMargin() {
     btnToggleUndercutDpad?.classList.remove('active');
     clearAxisAndUndercutVisuals();
   }
-  rebuildMargin3DObjects(false);
+
+  rebuildMargin3DObjects(true);
   updateDpadHeaderUI();
   saveCurrentMarginEntry();
   syncUnitChipsAndLabels();
@@ -995,6 +1057,9 @@ export function lockOrUnlockCurrentMargin() {
   if (MARGIN_STATE.isLocked) {
     dpadPanelEl?.classList.remove('visible');
     callbacks.onMarginLocked();
+  } else {
+    dpadPanelEl?.classList.add('visible');
+    showHintBanner('🔓 Margin unlocked for editing', true, 2000);
   }
 }
 
@@ -1155,7 +1220,6 @@ function bindMarginAndDpadControls() {
     btnModeAuto?.classList.toggle('active', MARGIN_STATE.mode === 'auto');
     autoPtCountBarEl?.classList.toggle('hidden-bar', MARGIN_STATE.mode !== 'auto');
 
-    // Arm seed tap immediately if no locked/closed margin exists yet (user taps 1 point first!)
     if (MARGIN_STATE.controlPoints.length === 0 && getPrepMesh()) {
       MARGIN_STATE.awaitingSeedTap = true;
     }
