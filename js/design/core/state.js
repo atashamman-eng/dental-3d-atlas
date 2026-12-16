@@ -53,8 +53,9 @@ export const DESIGN_STATE = {
   selectedLibId: 'dannydesigner_5',
   materialId: 'zirconia',
 
-  // Viewport & Scans
-  scanColorId: 'gold',
+  // Scan Colors & Layer Opacity
+  prepColorHex: '#E2B857',
+  antagColorHex: '#58B89C',
   overrideScanVertexColors: false,
   qualityId: 'medium',
   wireframe: false,
