@@ -1,99 +1,170 @@
 /* ==========================================================================
-   Occlusion Analysis, Auto-Cut Intersections, Cross-Section Slicer & QC Bar
+   Step 6: Occlusal Contacts Heatmap, Boolean Auto-Cut & Cross-Section Slicer
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE, getActiveClipPlanes, showHintBanner } from '../core/state.js';
+import { buildCrownShaderMaterial } from '../core/materials.js';
 import { bindParamSlider } from '../core/params.js';
 import { restorationsRoot, requestRender } from '../core/camera.js';
 import { getAntagonistMeshes, updateScanClipping } from '../core/loader.js';
-import { MARGIN_STATE } from './margin.js';
-import { updateBridgeAreaBadge } from './bridge.js';
+import { getActiveCrownMesh } from './crown.js';
 
-/**
- * Extracts nearby opposing/antagonist surface points around `crownCenter`
- * for real-time Occlusal Contact Heatmap and Boolean Auto-Cut.
- */
-export function extractAntagonistSamplePoints(crownCenter, occlusalHeightMm) {
-  const antagonistMeshes = getAntagonistMeshes() || [];
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const samplePts = [];
-  const searchRadSq = (11.0 * mm) ** 2;
-  const vTemp = new THREE.Vector3();
+function buildAntagonistSpatialGrid(cellSize = 1.8) {
+  const antags = getAntagonistMeshes();
+  if (!antags || antags.length === 0) return null;
 
-  antagonistMeshes.forEach(m => {
-    if (!m || !m.geometry?.attributes?.position) return;
-    m.updateMatrixWorld(true);
-    const pos = m.geometry.attributes.position;
-    const stride = Math.max(1, Math.floor(pos.count / 2400));
-    for (let i = 0; i < pos.count; i += stride) {
-      vTemp.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
-      if (vTemp.distanceToSquared(crownCenter) <= searchRadSq) {
-        samplePts.push(vTemp.clone());
-      }
+  const grid = new Map();
+  const v = new THREE.Vector3();
+  const antagBox = new THREE.Box3();
+
+  antags.forEach(mesh => {
+    if (!mesh?.geometry?.attributes?.position) return;
+    mesh.updateMatrixWorld(true);
+    antagBox.expandByObject(mesh);
+    const pos = mesh.geometry.attributes.position;
+    const step = pos.count > 45000 ? Math.ceil(pos.count / 45000) : 1;
+    for (let i = 0; i < pos.count; i += step) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      const key = `${Math.floor(v.x / cellSize)},${Math.floor(v.y / cellSize)},${Math.floor(v.z / cellSize)}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(v.clone());
     }
   });
 
-  return {
-    points: samplePts,
-    virtualOcclusalCeilingH: (occlusalHeightMm + 0.22) * mm
-  };
+  return { grid, cellSize, center: antagBox.getCenter(new THREE.Vector3()) };
+}
+
+function queryNearestAntag(spatial, pt) {
+  const { grid, cellSize } = spatial;
+  const gx = Math.floor(pt.x / cellSize);
+  const gy = Math.floor(pt.y / cellSize);
+  const gz = Math.floor(pt.z / cellSize);
+  let bestSq = Infinity;
+  let bestPt = null;
+
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const dSq = pt.distanceToSquared(bucket[k]);
+          if (dSq < bestSq) {
+            bestSq = dSq;
+            bestPt = bucket[k];
+          }
+        }
+      }
+    }
+  }
+  return { dist: Math.sqrt(bestSq), point: bestPt };
 }
 
 /**
- * Updates the live QC Gates status bar above the CAD dock
- * (Watertight, 2-Manifold, Margin Fit µm, Wall Thickness / Connector Area).
+ * Computes real 3D occlusal clearance heatmap on the active library crown mesh
+ * and optionally performs one-tap Auto-Cut relief of penetrating contacts.
  */
-export function updateQcStatusBar(qcReport, thinVertexCount = 0, connectorInfo = null) {
-  const barEl = document.getElementById('qc-status-bar');
-  if (!barEl) return;
-
-  if (!qcReport) {
-    barEl.classList.remove('visible');
+export function runOcclusalContactMap(autoCut = false) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh) {
+    showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
     return;
   }
 
-  const wtPill = qcReport.watertight
-    ? '<span class="qc-pill pass">✅ Watertight</span>'
-    : `<span class="qc-pill warn">⚠️ Open(${qcReport.openEdges})</span>`;
-  const mfPill = qcReport.manifold
-    ? '<span class="qc-pill pass">✅ 2-Manifold</span>'
-    : `<span class="qc-pill warn">⚠️ Non-Mf(${qcReport.nonManifoldEdges})</span>`;
-
-  const mgUm = Number.isFinite(qcReport.marginFitMaxUm) ? qcReport.marginFitMaxUm : 0;
-  const mgPill = mgUm <= 20.0
-    ? `<span class="qc-pill pass">✅ Fit ${mgUm.toFixed(1)}µm</span>`
-    : `<span class="qc-pill warn">⚠️ Fit ${mgUm.toFixed(0)}µm</span>`;
-
-  let extraPill = thinVertexCount === 0
-    ? '<span class="qc-pill pass">✅ Thick OK</span>'
-    : `<span class="qc-pill fail">🔴 Thin(${thinVertexCount})</span>`;
-
-  if (DESIGN_STATE.restorationMode === 'multi' && connectorInfo) {
-    extraPill = connectorInfo.passed
-      ? `<span class="qc-pill pass">✅ Conn ${connectorInfo.areaMm2.toFixed(1)}mm²</span>`
-      : `<span class="qc-pill fail">🔴 Conn ${connectorInfo.areaMm2.toFixed(1)}&lt;${connectorInfo.requiredAreaMm2}mm²</span>`;
+  const spatial = buildAntagonistSpatialGrid(1.8);
+  if (!spatial) {
+    showHintBanner('⚠️ Load an Antagonist jaw scan (Page 2) for occlusal contacts!', true, 2800);
+    return;
   }
 
-  barEl.innerHTML = `${wtPill}${mfPill}${mgPill}${extraPill}`;
-  barEl.classList.add('visible');
-  updateBridgeAreaBadge(connectorInfo);
+  if (!autoCut && DESIGN_STATE.heatmapEnabled) {
+    DESIGN_STATE.heatmapEnabled = false;
+    document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
+    mesh.material?.dispose();
+    mesh.material = buildCrownShaderMaterial(DESIGN_STATE, false);
+    requestRender();
+    showHintBanner('🌡 Occlusal Heatmap OFF', true, 1600);
+    return;
+  }
+
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld.clone();
+  const invMat = worldMat.clone().invert();
+  const geo = mesh.geometry;
+  const pos = geo.attributes.position;
+
+  if (autoCut) {
+    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
+    mesh.userData.undoStack.push(new Float32Array(pos.array));
+  }
+
+  const unitCenter = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
+  const antagAbove = spatial.center.y >= unitCenter.y;
+  const cutClearance = Math.max(0.0, -DESIGN_STATE.params.booleanCutOffset || 0.04);
+
+  const colors = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3();
+  const c = new THREE.Color();
+  let heavyContacts = 0;
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+    const { dist, point } = queryNearestAntag(spatial, v);
+    let signedDist = dist;
+
+    if (point) {
+      const penetrating = antagAbove ? (v.y > point.y) : (v.y < point.y);
+      if (penetrating && dist < 2.0) {
+        signedDist = -dist;
+        heavyContacts++;
+        if (autoCut) {
+          v.y = antagAbove ? (point.y - cutClearance) : (point.y + cutClearance);
+          v.applyMatrix4(invMat);
+          pos.setXYZ(i, v.x, v.y, v.z);
+          signedDist = cutClearance;
+        }
+      }
+    }
+
+    if (signedDist <= 0.05) c.setHex(0xef4444);
+    else if (signedDist <= 0.25) c.setHex(0xf59e0b);
+    else if (signedDist <= 0.60) c.setHex(0x22c55e);
+    else c.setHex(0x3b82f6);
+
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
+  }
+
+  if (autoCut) {
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  DESIGN_STATE.heatmapEnabled = true;
+  document.getElementById('btn-toggle-heatmap')?.classList.add('active');
+  mesh.material?.dispose();
+  mesh.material = buildCrownShaderMaterial(DESIGN_STATE, true);
+  requestRender();
+
+  showHintBanner(
+    autoCut
+      ? `✂️ <b>Auto-Cut Relieved ${heavyContacts} contact points</b>`
+      : `🔥 <b>Heatmap Active</b> (${heavyContacts} heavy occlusal contacts)`,
+    true,
+    3000
+  );
 }
 
-/**
- * Applies the active X / Y / Z clipping plane across all scans and restorations.
- */
 export function applyClippingPlane() {
   const s = DESIGN_STATE.clipFlip;
   const pos = DESIGN_STATE.clipPos;
 
-  if (DESIGN_STATE.clipAxis === 'x') {
-    DESIGN_STATE.clipPlane.set(new THREE.Vector3(-s, 0, 0), pos * s);
-  } else if (DESIGN_STATE.clipAxis === 'y') {
-    DESIGN_STATE.clipPlane.set(new THREE.Vector3(0, -s, 0), pos * s);
-  } else if (DESIGN_STATE.clipAxis === 'z') {
-    DESIGN_STATE.clipPlane.set(new THREE.Vector3(0, 0, -s), pos * s);
-  }
+  if (DESIGN_STATE.clipAxis === 'x') DESIGN_STATE.clipPlane.set(new THREE.Vector3(-s, 0, 0), pos * s);
+  else if (DESIGN_STATE.clipAxis === 'y') DESIGN_STATE.clipPlane.set(new THREE.Vector3(0, -s, 0), pos * s);
+  else if (DESIGN_STATE.clipAxis === 'z') DESIGN_STATE.clipPlane.set(new THREE.Vector3(0, 0, -s), pos * s);
 
   const planes = getActiveClipPlanes();
   restorationsRoot.traverse(c => {
@@ -106,39 +177,14 @@ export function applyClippingPlane() {
   requestRender();
 }
 
-export function bindOcclusionAndSlicerControls({ onRebuild }) {
-  const btnHeatmap = document.getElementById('btn-toggle-heatmap');
-  btnHeatmap?.addEventListener('click', () => {
-    DESIGN_STATE.heatmapEnabled = !DESIGN_STATE.heatmapEnabled;
-    btnHeatmap.classList.toggle('active', DESIGN_STATE.heatmapEnabled);
-    onRebuild();
-    showHintBanner(
-      DESIGN_STATE.heatmapEnabled ? '🔥 <b>Occlusal Contact Heatmap ON</b>' : '🌡 Occlusal Heatmap OFF',
-      true,
-      2000
-    );
-  });
+export function bindOcclusionAndSlicerControls() {
+  document.getElementById('btn-toggle-heatmap')?.addEventListener('click', () => runOcclusalContactMap(false));
+  document.getElementById('btn-auto-cut-occl')?.addEventListener('click', () => runOcclusalContactMap(true));
+  bindParamSlider('slider-boolean-offset', 'val-boolean-offset', DESIGN_STATE.params, 'booleanCutOffset', 'mm');
 
-  const btnAutoCut = document.getElementById('btn-auto-cut-occl');
-  btnAutoCut?.addEventListener('click', () => {
-    DESIGN_STATE.autoCutIntersections = !DESIGN_STATE.autoCutIntersections;
-    btnAutoCut.classList.toggle('active', DESIGN_STATE.autoCutIntersections);
-    onRebuild();
-    showHintBanner(
-      DESIGN_STATE.autoCutIntersections
-        ? `✂️ <b>Auto-Cut Intersections ON</b> (Clearance: ${DESIGN_STATE.params.booleanCutOffset.toFixed(2)} mm)`
-        : '✂️ Auto-Cut Intersections OFF',
-      true,
-      2600
-    );
-  });
-
-  bindParamSlider('slider-boolean-offset', 'val-boolean-offset', DESIGN_STATE.params, 'booleanCutOffset', 'mm', onRebuild);
-
-  // Cross-Section Slicer
-  document.querySelectorAll('#tab-qc [data-clip]').forEach(btn => {
+  document.querySelectorAll('#step-pane-contacts [data-clip]').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('#tab-qc [data-clip]').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('#step-pane-contacts [data-clip]').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       DESIGN_STATE.clipAxis = btn.dataset.clip || 'off';
       applyClippingPlane();
@@ -155,6 +201,6 @@ export function bindOcclusionAndSlicerControls({ onRebuild }) {
   document.getElementById('btn-flip-clip')?.addEventListener('click', () => {
     DESIGN_STATE.clipFlip *= -1;
     if (DESIGN_STATE.clipAxis !== 'off') applyClippingPlane();
-    showHintBanner('⇄ Flipped slice side', true, 1600);
+    showHintBanner('⇄ Flipped cross-section side', true, 1600);
   });
 }
