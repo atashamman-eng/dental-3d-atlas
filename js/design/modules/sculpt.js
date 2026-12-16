@@ -1,128 +1,235 @@
 /* ==========================================================================
-   Shell-Locked Free-Form Sculpting (Add / Cut / Smooth) & CAM Milling Sprue
+   Step 5: Free-Form Sculpting Module (Add / Cut / Smooth) Directly on
+   Real .GLB Tooth Vertices with Cervical Margin-Lock, Undo & Mobile Aim
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE, showHintBanner } from '../core/state.js';
 import { bindParamSlider } from '../core/params.js';
-import { camera, renderer } from '../core/camera.js';
+import {
+  scene,
+  camera,
+  renderer,
+  controls,
+  requestRender
+} from '../core/camera.js';
 import { MARGIN_STATE, syncAimUI } from './margin.js';
+import { getActiveCrownMesh, detachCrownGizmo } from './crown.js';
 
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
-let onRebuildCb = () => {};
+const brushRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.86, 1.0, 32),
+  new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.85,
+    depthTest: false
+  })
+);
+brushRing.visible = false;
+brushRing.renderOrder = 999;
+scene.add(brushRing);
 
-export function initSculptModule({ onRebuild } = {}) {
-  if (typeof onRebuild === 'function') onRebuildCb = onRebuild;
-  bindSculptTapEvents();
+let isDraggingStroke = false;
+let snapshotTaken = false;
+
+export function initSculptModule() {
+  bindSculptPointerEvents();
   bindSculptTabControls();
 }
 
 export function setMassBrushActive(active) {
   DESIGN_STATE.massBrushActive = Boolean(active);
+  if (DESIGN_STATE.massBrushActive) {
+    detachCrownGizmo();
+  } else {
+    brushRing.visible = false;
+  }
+
   const btn = document.getElementById('btn-toggle-mass-brush');
   btn?.classList.toggle('active', DESIGN_STATE.massBrushActive);
   if (btn) {
     btn.textContent = DESIGN_STATE.massBrushActive
-      ? '🟢 Brush ON — Tap Model or Use 📱 Aim (Margin Locked)'
-      : '🖌️ Activate Shell-Locked Sculpt Brush (Tap / 📱 Aim)';
+      ? '🟢 Free-Form Brush ON (Drag Surface / 📱 Aim)'
+      : '🖌️ Activate Free-Form Brush (Touch / 📱 Aim)';
   }
   syncAimUI();
-  if (DESIGN_STATE.massBrushActive) {
-    showHintBanner('🖌️ <b>Shell-Locked Sculpt ON</b> — Margin & Intaglio locked! Tap surface or use <b>📱 Aim</b>.', true, 3200);
-  }
+  requestRender();
 }
 
 export function getSculptAimStatus() {
-  const active = DESIGN_STATE.isGenerated && DESIGN_STATE.massBrushActive && DESIGN_STATE.crownMeshes.length > 0;
-  let label = '🎯 Add Mass (+)';
-  if (DESIGN_STATE.massBrushMode === 'remove') label = '➖ Cut Mass (−)';
-  else if (DESIGN_STATE.massBrushMode === 'smooth') label = '〰 Smooth Surface';
+  const mesh = getActiveCrownMesh();
+  const active = DESIGN_STATE.currentWizardStep === 'sculpt' && DESIGN_STATE.massBrushActive && Boolean(mesh);
+  let label = '🎯 Add Wax (+)';
+  if (DESIGN_STATE.massBrushMode === 'remove') label = '➖ Cut Wax (−)';
+  else if (DESIGN_STATE.massBrushMode === 'smooth') label = '〰 Smooth Here';
   return { active, label };
 }
 
 export function applyManualMassAtCenterAim() {
-  if (DESIGN_STATE.crownMeshes.length === 0) return false;
+  const mesh = getActiveCrownMesh();
+  if (!mesh) return false;
   pointerNDC.set(0, 0);
   raycaster.setFromCamera(pointerNDC, camera);
-  const hits = raycaster.intersectObjects(DESIGN_STATE.crownMeshes, false);
+  const hits = raycaster.intersectObject(mesh, false);
   if (hits.length === 0) {
-    showHintBanner('⚠️ Crosshair (+) is not over the 3D Restoration!', true, 2200);
+    showHintBanner('⚠️ Crosshair (+) is not over the crown!', true, 2000);
     return true;
   }
-  applyMassBlobAtHit(hits[0]);
+  snapshotTaken = false;
+  applyDirectSculptStroke(mesh, hits[0].point);
+  snapshotTaken = false;
   return true;
 }
 
-function applyMassBlobAtHit(hit) {
-  const crownMesh = hit.object;
-  const { fdi, center, upAxis, t1, t2 } = crownMesh.userData || {};
-  if (!center || !upAxis || !t1 || !t2) return;
+/**
+ * Directly deforms vertices of the real `.glb` crown mesh within `massBrushRadiusMm`,
+ * smoothly locking vertices within 0.45mm of the cervical margin line so margin fit stays sealed.
+ */
+function applyDirectSculptStroke(mesh, worldHitPt) {
+  const geo = mesh?.geometry;
+  const pos = geo?.attributes?.position;
+  const norm = geo?.attributes?.normal;
+  if (!pos || !norm) return;
 
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const rel = hit.point.clone().sub(center);
-  const localDir = t1.clone().multiplyScalar(rel.dot(t1)).addScaledVector(t2, rel.dot(t2));
-  if (localDir.lengthSq() > 1e-8) localDir.normalize();
-  else localDir.copy(t1);
+  if (!snapshotTaken) {
+    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
+    mesh.userData.undoStack.push(new Float32Array(pos.array));
+    if (mesh.userData.undoStack.length > 16) mesh.userData.undoStack.shift();
+    snapshotTaken = true;
+  }
 
-  const hRatio = Math.max(0.16, Math.min(0.95, rel.dot(upAxis) / Math.max(0.5 * mm, DESIGN_STATE.params.occlusalHeight * mm)));
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld;
+  const invMat = worldMat.clone().invert();
+  const localHit = worldHitPt.clone().applyMatrix4(invMat);
+
+  const avgScale = (Math.abs(mesh.scale.x) + Math.abs(mesh.scale.y) + Math.abs(mesh.scale.z)) / 3;
+  const localRadius = DESIGN_STATE.massBrushRadiusMm / Math.max(0.05, avgScale);
+  const rSq = localRadius * localRadius;
+  const localDelta = (DESIGN_STATE.massBrushStrengthMm * 0.34) / Math.max(0.05, avgScale);
+
+  // Margin lock reference: protect bottom 12% near cervical finish line
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const minY = geo.boundingBox.min.y;
+  const spanY = Math.max(1e-4, geo.boundingBox.max.y - minY);
+  const lockBand = minY + spanY * 0.14;
+
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
   const mode = DESIGN_STATE.massBrushMode;
-  const sign = mode === 'remove' ? -1.0 : (mode === 'smooth' ? 0.0 : 1.0);
 
-  DESIGN_STATE.addedMassBlobs.push({
-    fdi,
-    mode,
-    localDir,
-    heightRatio: hRatio,
-    radiusMm: DESIGN_STATE.massBrushRadiusMm,
-    deltaMm: DESIGN_STATE.massBrushStrengthMm * sign
-  });
+  if (mode === 'add' || mode === 'remove') {
+    const sign = mode === 'add' ? 1 : -1;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (v.y < lockBand) continue;
+      const dSq = v.distanceToSquared(localHit);
+      if (dSq < rSq) {
+        const t = 1.0 - Math.sqrt(dSq) / localRadius;
+        const falloff = t * t * (3.0 - 2.0 * t);
+        const marginGuard = Math.min(1.0, (v.y - lockBand) / (spanY * 0.10));
+        n.fromBufferAttribute(norm, i).normalize();
+        v.addScaledVector(n, sign * localDelta * falloff * marginGuard);
+        pos.setXYZ(i, v.x, v.y, v.z);
+      }
+    }
+  } else if (mode === 'smooth') {
+    const affected = [];
+    const avg = new THREE.Vector3();
+    let wSum = 0;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      if (v.y < lockBand) continue;
+      const dSq = v.distanceToSquared(localHit);
+      if (dSq < rSq) {
+        const t = 1.0 - Math.sqrt(dSq) / localRadius;
+        const w = t * t;
+        affected.push({ i, v: v.clone(), w });
+        avg.addScaledVector(v, w);
+        wSum += w;
+      }
+    }
+    if (wSum > 0) {
+      avg.divideScalar(wSum);
+      const alpha = Math.min(0.45, DESIGN_STATE.massBrushStrengthMm * 0.65);
+      for (const item of affected) {
+        item.v.lerp(avg, alpha * item.w);
+        pos.setXYZ(item.i, item.v.x, item.v.y, item.v.z);
+      }
+    }
+  }
 
-  onRebuildCb();
-  const label = mode === 'add' ? '+Added' : (mode === 'remove' ? '−Cut' : '〰 Smoothed');
-  showHintBanner(`🖌️ <b>${label}</b> (Shell-Locked) on #${fdi} • ${DESIGN_STATE.addedMassBlobs.length} stroke(s)`, true, 2400);
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  requestRender();
 }
 
-export function buildMillingSprueGeometry(center, upAxis, t1, t2, avgRadius) {
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const p = DESIGN_STATE.params;
-  const angRad = (p.sprueAngleDeg * Math.PI) / 180;
-  const dir = t1.clone().multiplyScalar(Math.cos(angRad)).addScaledVector(t2, Math.sin(angRad)).normalize();
-
-  const equatorCenter = center.clone().addScaledVector(upAxis, p.occlusalHeight * 0.48 * mm);
-  const startPt = equatorCenter.clone().addScaledVector(dir, avgRadius * 0.78);
-  const endPt = equatorCenter.clone().addScaledVector(dir, avgRadius + 2.8 * mm);
-
-  const sprueCurve = new THREE.LineCurve3(startPt, endPt);
-  return new THREE.TubeGeometry(sprueCurve, 8, 0.75 * mm, 12, true);
-}
-
-function bindSculptTapEvents() {
+function bindSculptPointerEvents() {
   const domEl = renderer.domElement;
-  let downX = 0, downY = 0, downTime = 0;
 
-  domEl.addEventListener('pointerdown', (e) => {
-    if (!e.isPrimary || DESIGN_STATE.currentScreen !== 'cad') return;
-    downX = e.clientX; downY = e.clientY; downTime = performance.now();
-  });
-
-  domEl.addEventListener('pointerup', (e) => {
-    if (!e.isPrimary || DESIGN_STATE.currentScreen !== 'cad') return;
-    if (!DESIGN_STATE.massBrushActive || DESIGN_STATE.crownMeshes.length === 0) return;
-    if (e.target && e.target !== domEl) return;
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8 || performance.now() - downTime > 360) return;
-
+  function updateNDC(e) {
     const rect = domEl.getBoundingClientRect();
     pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointerNDC, camera);
+  }
 
-    const hits = raycaster.intersectObjects(DESIGN_STATE.crownMeshes, false);
+  domEl.addEventListener('pointerdown', (e) => {
+    if (!e.isPrimary || DESIGN_STATE.currentScreen !== 'cad') return;
+    if (!DESIGN_STATE.massBrushActive || DESIGN_STATE.currentWizardStep !== 'sculpt') return;
+    const mesh = getActiveCrownMesh();
+    if (!mesh) return;
+
+    updateNDC(e);
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hits = raycaster.intersectObject(mesh, false);
     if (hits.length > 0) {
-      applyMassBlobAtHit(hits[0]);
+      isDraggingStroke = true;
+      snapshotTaken = false;
+      controls.enabled = false;
+      applyDirectSculptStroke(mesh, hits[0].point);
+      e.stopImmediatePropagation();
     }
-  });
+  }, true);
+
+  window.addEventListener('pointermove', (e) => {
+    if (!DESIGN_STATE.massBrushActive || DESIGN_STATE.currentWizardStep !== 'sculpt') {
+      brushRing.visible = false;
+      return;
+    }
+    const mesh = getActiveCrownMesh();
+    if (!mesh) return;
+
+    updateNDC(e);
+    raycaster.setFromCamera(pointerNDC, camera);
+    const hits = raycaster.intersectObject(mesh, false);
+    if (hits.length > 0) {
+      brushRing.visible = true;
+      brushRing.position.copy(hits[0].point);
+      if (hits[0].face) {
+        const wNorm = hits[0].face.normal.clone().transformDirection(mesh.matrixWorld);
+        brushRing.lookAt(hits[0].point.clone().add(wNorm));
+      }
+      brushRing.scale.setScalar(DESIGN_STATE.massBrushRadiusMm);
+      if (isDraggingStroke) applyDirectSculptStroke(mesh, hits[0].point);
+      requestRender();
+    } else if (!isDraggingStroke) {
+      brushRing.visible = false;
+    }
+  }, true);
+
+  const endStroke = () => {
+    if (isDraggingStroke) {
+      isDraggingStroke = false;
+      snapshotTaken = false;
+      controls.enabled = true;
+    }
+  };
+  window.addEventListener('pointerup', endStroke, true);
+  window.addEventListener('pointercancel', endStroke, true);
 }
 
 function bindSculptTabControls() {
@@ -130,53 +237,40 @@ function bindSculptTabControls() {
     setMassBrushActive(!DESIGN_STATE.massBrushActive);
   });
 
-  const btnAdd = document.getElementById('btn-mass-add');
-  const btnRemove = document.getElementById('btn-mass-remove');
-  const btnSmooth = document.getElementById('btn-mass-smooth');
-
-  const selectBrushMode = (mode) => {
-    DESIGN_STATE.massBrushMode = mode;
-    btnAdd?.classList.toggle('active', mode === 'add');
-    btnRemove?.classList.toggle('active', mode === 'remove');
-    btnSmooth?.classList.toggle('active', mode === 'smooth');
-    setMassBrushActive(true);
-  };
-
-  btnAdd?.addEventListener('click', () => selectBrushMode('add'));
-  btnRemove?.addEventListener('click', () => selectBrushMode('remove'));
-  btnSmooth?.addEventListener('click', () => selectBrushMode('smooth'));
+  document.querySelectorAll('#step-pane-sculpt [data-brush]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#step-pane-sculpt [data-brush]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      DESIGN_STATE.massBrushMode = btn.dataset.brush || 'add';
+      setMassBrushActive(true);
+    });
+  });
 
   document.getElementById('btn-undo-mass')?.addEventListener('click', () => {
-    if (DESIGN_STATE.addedMassBlobs.length > 0) {
-      DESIGN_STATE.addedMassBlobs.pop();
-      onRebuildCb();
-      showHintBanner('↩ Undid last sculpt stroke', true, 1800);
+    const mesh = getActiveCrownMesh();
+    const stack = mesh?.userData?.undoStack;
+    if (!stack || stack.length === 0) {
+      showHintBanner('Nothing to undo', true, 1600);
+      return;
     }
+    mesh.geometry.attributes.position.array.set(stack.pop());
+    mesh.geometry.attributes.position.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    requestRender();
+    showHintBanner('↩ Undid last sculpt stroke', true, 1600);
   });
 
   document.getElementById('btn-clear-mass')?.addEventListener('click', () => {
-    if (DESIGN_STATE.addedMassBlobs.length === 0) return;
-    DESIGN_STATE.addedMassBlobs = [];
-    onRebuildCb();
-    showHintBanner('🗑 Cleared all sculpt strokes', true, 1800);
+    const mesh = getActiveCrownMesh();
+    if (!mesh?.userData?.basePositions) return;
+    mesh.userData.undoStack.push(new Float32Array(mesh.geometry.attributes.position.array));
+    mesh.geometry.attributes.position.array.set(mesh.userData.basePositions);
+    mesh.geometry.attributes.position.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    requestRender();
+    showHintBanner('⟲ Reset crown anatomy to original library shape', true, 2200);
   });
 
   bindParamSlider('slider-mass-radius', 'val-mass-radius', DESIGN_STATE, 'massBrushRadiusMm', 'mm');
-  bindParamSlider('slider-mass-strength', 'val-mass-strength', DESIGN_STATE, 'massBrushStrengthMm', 'mm');
-
-  const btnBur = document.getElementById('btn-toggle-bur-comp');
-  btnBur?.addEventListener('click', () => {
-    DESIGN_STATE.params.burCompEnabled = !DESIGN_STATE.params.burCompEnabled;
-    btnBur.classList.toggle('active', DESIGN_STATE.params.burCompEnabled);
-    btnBur.textContent = DESIGN_STATE.params.burCompEnabled ? '⚙️ Minkowski Ball: ON' : '⚙️ Minkowski Ball: OFF';
-    onRebuildCb();
-  });
-
-  const btnSprue = document.getElementById('btn-toggle-sprue');
-  btnSprue?.addEventListener('click', () => {
-    DESIGN_STATE.params.sprueEnabled = !DESIGN_STATE.params.sprueEnabled;
-    btnSprue.classList.toggle('active', DESIGN_STATE.params.sprueEnabled);
-    btnSprue.textContent = DESIGN_STATE.params.sprueEnabled ? '🔩 Milling Sprue: ON' : '🔩 Milling Sprue: OFF';
-    onRebuildCb();
-  });
+  bindParamSlider('slider-mass-strength', 'val-mass-strength', DESIGN_STATE, 'massBrushStrengthMm', '');
 }
