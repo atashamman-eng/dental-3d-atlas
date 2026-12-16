@@ -1,10 +1,11 @@
 /* ==========================================================================
-   CAD Exporter Module — Watertight Binary .STL, .GLB & Case Order .JSON
+   Step 7: Final QC Summary & Manufacturing Exporter (Binary STL, GLB & JSON)
    ========================================================================== */
 
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { DESIGN_STATE, showHintBanner, showToast } from '../core/state.js';
+import { DESIGN_STATE, getActiveLibrary, showHintBanner, showToast } from '../core/state.js';
+import { getMaterialPreset } from '../core/materials.js';
 import { restorationsRoot } from '../core/camera.js';
 import { MARGIN_STATE } from './margin.js';
 
@@ -24,22 +25,44 @@ function triggerBlobDownload(blob, filename) {
 function buildSafeBaseFilename() {
   const safeCase = (DESIGN_STATE.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
   const fdiNum = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 16;
-  const tagMap = {
-    single: 'Crown',
-    multi: DESIGN_STATE.params.frameworkCutbackEnabled ? 'Bridge_Framework' : 'Bridge',
-    inlay: DESIGN_STATE.params.cuspCoverageEnabled ? 'Onlay' : 'Inlay',
-    implant: DESIGN_STATE.implantSubType === 'custom_abutment' ? 'Implant_Abutment' : 'Implant_ScrewCrown'
-  };
-  return `${safeCase}_${tagMap[DESIGN_STATE.restorationMode] || 'Crown'}_FDI_${fdiNum}_${DESIGN_STATE.materialId}`;
+  return `${safeCase}_FDI_${fdiNum}_${DESIGN_STATE.materialId}`;
 }
 
-/**
- * Exports all generated restoration meshes inside `restorationsRoot` as a single
- * precision Binary STL file with computed facet normals.
- */
+export function refreshExportQcSummary() {
+  const el = document.getElementById('export-qc-summary');
+  if (!el) return;
+
+  let tris = 0;
+  let meshCount = 0;
+  let adaptedCount = 0;
+
+  restorationsRoot.traverse(obj => {
+    if (obj.isMesh && obj.geometry?.attributes?.position) {
+      meshCount++;
+      const g = obj.geometry;
+      tris += g.index ? Math.floor(g.index.count / 3) : Math.floor(g.attributes.position.count / 3);
+      if (obj.userData?.adapted) adaptedCount++;
+    }
+  });
+
+  if (meshCount === 0) {
+    el.innerHTML = '⚠️ No restoration placed yet. Go back to <b>Anatomy</b> step to place and adapt your tooth.';
+    return;
+  }
+
+  const mat = getMaterialPreset(DESIGN_STATE.materialId);
+  const lib = getActiveLibrary();
+  const adaptBadge = adaptedCount > 0 ? '✅ Adapted to Margin' : '⚠️ Not yet adapted to margin';
+
+  el.innerHTML =
+    `<b>Units Ready:</b> ${meshCount} mesh(es) • <b>${tris.toLocaleString()} Triangles</b><br/>` +
+    `<b>Material:</b> ${mat.name} (Gap ${Math.round(DESIGN_STATE.params.cementGap * 1000)}µm • Seal ${DESIGN_STATE.params.borderWidth.toFixed(2)}mm)<br/>` +
+    `<b>Library:</b> ${lib.name} • <b>Status:</b> ${adaptBadge}`;
+}
+
 export function exportRestorationSTL() {
   if (restorationsRoot.children.length === 0) {
-    showHintBanner('⚠️ Build a restoration first before exporting STL!', true, 2600);
+    showHintBanner('⚠️ Place a restoration before exporting STL!', true, 2400);
     return;
   }
 
@@ -49,33 +72,21 @@ export function exportRestorationSTL() {
   restorationsRoot.traverse(obj => {
     if (obj.isMesh && obj.geometry?.attributes?.position) {
       const g = obj.geometry;
-      totalTriangles += g.index
-        ? Math.floor(g.index.count / 3)
-        : Math.floor(g.attributes.position.count / 3);
+      totalTriangles += g.index ? Math.floor(g.index.count / 3) : Math.floor(g.attributes.position.count / 3);
       meshList.push(obj);
     }
   });
 
-  if (totalTriangles === 0) {
-    showToast('⚠️ No triangles to export.');
-    return;
-  }
-
   const arrayBuffer = new ArrayBuffer(84 + totalTriangles * 50);
   const view = new DataView(arrayBuffer);
 
-  const headerStr = `DentalCAD ${DESIGN_STATE.restorationMode.toUpperCase()} - ${DESIGN_STATE.materialId.toUpperCase()}`;
-  for (let i = 0; i < 80; i++) {
-    view.setUint8(i, i < headerStr.length ? headerStr.charCodeAt(i) : 0);
-  }
+  const headerStr = `DentalCAD ${DESIGN_STATE.materialId.toUpperCase()} - ${DESIGN_STATE.caseName}`;
+  for (let i = 0; i < 80; i++) view.setUint8(i, i < headerStr.length ? headerStr.charCodeAt(i) : 0);
   view.setUint32(80, totalTriangles, true);
 
   let offset = 84;
-  const vA = new THREE.Vector3();
-  const vB = new THREE.Vector3();
-  const vC = new THREE.Vector3();
-  const cb = new THREE.Vector3();
-  const ab = new THREE.Vector3();
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+  const cb = new THREE.Vector3(), ab = new THREE.Vector3();
 
   meshList.forEach(mesh => {
     const g = mesh.geometry;
@@ -119,17 +130,12 @@ export function exportRestorationSTL() {
 
   const filename = `${buildSafeBaseFilename()}.stl`;
   triggerBlobDownload(new Blob([arrayBuffer], { type: 'application/octet-stream' }), filename);
-
-  const qcTag = DESIGN_STATE.lastQcReport?.watertight ? '✅ Watertight 2-Manifold' : '⚠️ Check QC';
-  showHintBanner(`💾 <b>${filename}</b> (${totalTriangles.toLocaleString()} Tris • ${qcTag})`, true, 3600);
+  showHintBanner(`💾 <b>${filename}</b> (${totalTriangles.toLocaleString()} Tris) exported!`, true, 3400);
 }
 
-/**
- * Exports all generated restoration meshes as a binary GLB file.
- */
 export function exportRestorationGLB() {
   if (restorationsRoot.children.length === 0) {
-    showHintBanner('⚠️ Build a restoration first before exporting GLB!', true, 2600);
+    showHintBanner('⚠️ Place a restoration before exporting GLB!', true, 2400);
     return;
   }
 
@@ -150,17 +156,11 @@ export function exportRestorationGLB() {
       triggerBlobDownload(new Blob([result], { type: 'model/gltf-binary' }), filename);
       showToast(`📦 Exported ${filename}`);
     },
-    (err) => {
-      console.error('GLB export error:', err);
-      showToast('❌ GLB export failed');
-    },
+    () => showToast('❌ GLB export failed'),
     { binary: true }
   );
 }
 
-/**
- * Exports full case order metadata, FDI units, bridge links, parameters & QC summary as JSON.
- */
 export function exportCaseJSON() {
   const payload = {
     caseName: DESIGN_STATE.caseName,
@@ -170,15 +170,7 @@ export function exportCaseJSON() {
     libraryId: DESIGN_STATE.selectedLibId,
     orderTeeth: DESIGN_STATE.orderTeeth,
     bridgeLinks: Array.from(DESIGN_STATE.bridgeLinks),
-    parameters: DESIGN_STATE.params,
-    qc: DESIGN_STATE.lastQcReport,
-    connectorQC: DESIGN_STATE.lastConnectorInfo
-      ? {
-          areaMm2: DESIGN_STATE.lastConnectorInfo.areaMm2,
-          requiredAreaMm2: DESIGN_STATE.lastConnectorInfo.requiredAreaMm2,
-          passed: DESIGN_STATE.lastConnectorInfo.passed
-        }
-      : null
+    parameters: DESIGN_STATE.params
   };
 
   const filename = `${buildSafeBaseFilename()}_Order.json`;
@@ -187,7 +179,6 @@ export function exportCaseJSON() {
 }
 
 export function bindExportControls() {
-  document.getElementById('btn-export-quick')?.addEventListener('click', exportRestorationSTL);
   document.getElementById('btn-export-stl-all')?.addEventListener('click', exportRestorationSTL);
   document.getElementById('btn-export-glb')?.addEventListener('click', exportRestorationGLB);
   document.getElementById('btn-export-json')?.addEventListener('click', exportCaseJSON);
