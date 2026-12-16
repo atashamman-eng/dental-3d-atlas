@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>3D Dental CAD Designer</title>
+
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./css/design.css?v=52" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+        "./js/scan/parsers.js": "./js/scan/parsers.js?v=37",
+        "./js/scan/materials.js": "./js/scan/materials.js?v=37",
+        "./js/scan/kernel.js": "./js/scan/kernel.js?v=44",
+        "./js/scan/bridge_inlay.js": "./js/scan/bridge_inlay.js?v=46",
+        "./js/scan/cad/math_mesh.js": "./js/scan/cad/math_mesh.js?v=47",
+        "./js/scan/cad/margin_engine.js": "./js/scan/cad/margin_engine.js?v=47",
+        "./js/scan/cad/sdf_mc.js": "./js/scan/cad/sdf_mc.js?v=48",
+        "./js/scan/cad/crown_engine.js": "./js/scan/cad/crown_engine.js?v=48",
+        "./js/design/main.js": "./js/design/main.js?v=52",
+        "./js/design/core/state.js": "./js/design/core/state.js?v=52",
+        "./js/design/core/materials.js": "./js/design/core/materials.js?v=52",
+        "./js/design/core/params.js": "./js/design/core/params.js?v=52",
+        "./js/design/core/camera.js": "./js/design/core/camera.js?v=52",
+        "./js/design/core/library.js": "./js/design/core/library.js?v=52",
+        "./js/design/core/loader.js": "./js/design/core/loader.js?v=52",
+        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=52",
+        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=52",
+        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=52",
+        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=52",
+        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=52",
+        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=52",
+        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=52",
+        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=52",
+        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=52",
+        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=52",
+        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=52"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Android/Telegram-Safe File Inputs (No accept attribute) -->
+  <input id="input-prep-single" type="file" style="display:none" />
+  <input id="input-prep-multi" type="file" multiple style="display:none" />
+  <input id="input-antag-file" type="file" style="display:none" />
+
+  <!-- PAGE 1: CASE ORDER & FDI 32-TOOTH CHART -->
+  <section class="screen active" id="screen-order">
+    <div class="screen-scroll">
+      <div class="hero-head">
+        <h1 class="hero-title">Dental CAD</h1>
+        <div class="hero-pill">
+          <span id="badge-units-count">1 Unit</span>
+          <span class="pill-accent" id="badge-lib-short">Danny 5</span>
+        </div>
+      </div>
+
+      <div class="patient-bar">
+        <span class="input-icon">👤</span>
+        <input type="text" id="db-case-name" value="Case_001_Crown" placeholder="Patient Name / Lab Case ID..." />
+      </div>
+
+      <div class="pill-row" id="quick-presets-row">
+        <button class="mode-pill active" data-preset="single" type="button">👑 Single #16</button>
+        <button class="mode-pill" data-preset="bridge" type="button">🌉 Bridge 14–16</button>
+        <button class="mode-pill" data-preset="inlay" type="button">🧩 Inlay #46</button>
+        <button class="mode-pill" data-preset="veneer" type="button">✨ Veneers 11–21</button>
+        <button class="mode-pill" data-preset="implant" type="button">🔩 Implant #36</button>
+      </div>
+
+      <div class="fdi-banner">
+        <div class="fdi-banner-head">
+          <div class="fdi-banner-title">
+            <strong>🦷 FDI 32-Tooth Chart</strong>
+            <span>Tap teeth to assign active restoration brush</span>
+          </div>
+          <button class="fdi-brush-badge" id="btn-fdi-brush-badge" type="button">
+            <span class="dot" id="fdi-brush-dot" style="background:var(--crown)"></span>
+            <span id="fdi-brush-text">CRN ▾</span>
+          </button>
+        </div>
+
+        <div class="arch-strip">
+          <div class="arch-caption">
+            <span>UPPER RIGHT (18→11)</span>
+            <span>UPPER LEFT (21→28)</span>
+          </div>
+          <div class="teeth-row" id="upper-arch-row"></div>
+        </div>
+
+        <div class="arch-strip">
+          <div class="arch-caption">
+            <span>LOWER RIGHT (48→41)</span>
+            <span>LOWER LEFT (31→38)</span>
+          </div>
+          <div class="teeth-row" id="lower-arch-row"></div>
+        </div>
+
+        <div class="fdi-footer-bar">
+          <span id="fdi-selection-summary">Selected: <b>#16 (CRN)</b></span>
+          <button class="clear-link" id="btn-clear-all-teeth" type="button">Clear All</button>
+        </div>
+      </div>
+
+      <div class="feature-grid">
+        <button class="feature-card" data-open-sheet="restoration" type="button">
+          <div class="fc-cover c-restoration">
+            <span class="fc-icon">👑</span>
+            <span class="fc-badge" id="card-badge-rest">CRN</span>
+          </div>
+          <div class="fc-body">
+            <div class="fc-title">Restoration &amp; Bridge</div>
+            <div class="fc-sub" id="card-sub-rest">Brush: Crown • 0 bridge links</div>
+          </div>
+        </button>
+
+        <button class="feature-card" data-open-sheet="material" type="button">
+          <div class="fc-cover c-material">
+            <span class="fc-icon">💎</span>
+            <span class="fc-badge" id="card-badge-mat">0.60mm</span>
+          </div>
+          <div class="fc-body">
+            <div class="fc-title">Material Preset</div>
+            <div class="fc-sub" id="card-sub-mat">Zirconia • 50µm gap</div>
+          </div>
+        </button>
+
+        <button class="feature-card" data-open-sheet="library" type="button">
+          <div class="fc-cover c-library">
+            <span class="fc-icon">🦷</span>
+            <span class="fc-badge" id="card-badge-lib">30 GLB</span>
+          </div>
+          <div class="fc-body">
+            <div class="fc-title">Tooth Library</div>
+            <div class="fc-sub" id="card-sub-lib">DannyDesigner 5 (Natural)</div>
+          </div>
+        </button>
+
+        <button class="feature-card" data-open-sheet="params" type="button">
+          <div class="fc-cover c-params">
+            <span class="fc-icon">⚙️</span>
+            <span class="fc-badge" id="card-badge-params">50µm</span>
+          </div>
+          <div class="fc-body">
+            <div class="fc-title">Clinical Params</div>
+            <div class="fc-sub" id="card-sub-params">Gap 0.05 • Wall 0.60 • Occ 1.00</div>
+          </div>
+        </button>
+      </div>
+
+      <button class="cta-btn" id="btn-next-to-scans" type="button">
+        <span>Next: Select 3D Scans</span>
+        <span>→</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- PAGE 2: 3D SCAN SELECTION -->
+  <section class="screen" id="screen-scans">
+    <div class="screen-scroll">
+      <div class="hero-head">
+        <h1 class="hero-title">3D Scans</h1>
+        <button class="hero-pill" id="btn-back-to-order" type="button" style="cursor:pointer;">
+          <span>← Edit Order</span>
+        </button>
+      </div>
+
+      <div class="order-summary-strip">
+        <div style="font-weight:800;font-size:13px;" id="scan-page-case-name">Case_001_Crown</div>
+        <div class="summary-chips" id="scan-page-chips"></div>
+      </div>
+
+      <div class="scan-card" id="card-prep-scan">
+        <div class="scan-card-top">
+          <div class="scan-card-title">🦷 Master / Prep Jaw Scan</div>
+          <span class="scan-status" id="prep-scan-status">Not Loaded</span>
+        </div>
+        <p class="scan-desc">
+          Load your prepared arch (<b>.STL, .PLY, .OBJ, 3Shape .DCM, .GLB</b>) or a <b>.ZIP</b> archive. Multi-file selection loads Prep + Antagonist in shared coordinates.
+        </p>
+        <div class="grid-2">
+          <button class="btn primary" id="btn-pick-prep-single" type="button">📂 Single / ZIP</button>
+          <button class="btn" id="btn-pick-prep-multi" type="button">📑 Multi-File</button>
+        </div>
+      </div>
+
+      <div class="scan-card" id="card-antag-scan">
+        <div class="scan-card-top">
+          <div class="scan-card-title">🔗 Antagonist Jaw (Opposing)</div>
+          <span class="scan-status" id="antag-scan-status">Optional</span>
+        </div>
+        <p class="scan-desc">
+          Enables live <b>Occlusal Contact Heatmap</b> and one-tap <b>Boolean Occlusal Auto-Cut</b> inside the 3D CAD workspace.
+        </p>
+        <button class="btn" id="btn-pick-antag" type="button">🦷 Select Antagonist Scan</button>
+      </div>
+
+      <div class="scan-card">
+        <div class="scan-card-top">
+          <div class="scan-card-title">⚡ Instant Sample Prep &amp; Antagonist</div>
+          <span class="scan-status">Built-in</span>
+        </div>
+        <p class="scan-desc">
+          Generate a prepared die + opposing jaw immediately to test Auto κ₂ Margin, Mobile Aim, D-Pad, SDF+GLB Crown, Bridge &amp; Implant tools.
+        </p>
+        <button class="btn warning" id="btn-gen-demo-page2" type="button">⚡ Load Sample Prep + Antagonist</button>
+      </div>
+
+      <button class="cta-btn cyan" id="btn-enter-3d-cad" type="button">
+        <span>🚀 Enter 3D CAD Workspace</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- PAGE 3: FULLSCREEN 3D CAD WORKSPACE -->
+  <section class="screen" id="screen-cad">
+    <div id="canvas-container"></div>
+
+    <div class="cad-topbar">
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-cad-to-order" type="button">← Order</button>
+        <button class="icon-btn" id="btn-cad-to-scans" type="button">📂 Scans</button>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-mobile-aim" type="button" title="Toggle Center Crosshair Aim Mode">📱 Aim</button>
+        <button class="icon-btn" id="btn-cad-color" type="button" title="Scan Model Colors">🎨 Color</button>
+        <button class="icon-btn success" id="btn-export-quick" type="button">💾 STL</button>
+      </div>
+    </div>
+
+    <div class="cad-units-strip">
+      <div class="unit-chips-row" id="unit-chips-container"></div>
+    </div>
+
+    <div id="margin-hint-banner" class="margin-hint-banner" aria-live="polite"></div>
+
+    <div id="aim-crosshair-overlay" class="aim-crosshair-overlay" aria-hidden="true">
+      <div class="aim-reticle">
+        <span class="reticle-ring"></span>
+        <span class="reticle-h"></span>
+        <span class="reticle-v"></span>
+        <span class="reticle-dot"></span>
+      </div>
+    </div>
+    <button id="btn-confirm-aim" class="aim-confirm-btn" type="button">🎯 Place Point 1</button>
+
+    <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
+      <div class="dpad-header">
+        <span id="dpad-title">🦷 #16 • Pt 1/1</span>
+        <div class="dpad-header-btns">
+          <button id="btn-close-loop" class="close-loop-btn" type="button">🔗 Close</button>
+          <button id="btn-lock-margin" class="dpad-lock-top-btn" type="button">✅ Lock &amp; Build</button>
+          <button id="btn-collapse-dpad" class="mini-close-btn" type="button">▾</button>
+          <button id="btn-close-dpad" class="mini-close-btn" type="button">✕</button>
+        </div>
+      </div>
+
+      <div class="dpad-compact-body">
+        <div class="dpad-left-controls">
+          <div class="dpad-row-2">
+            <button id="dpad-prev" class="pt-nav-btn" type="button">⏮ Prev</button>
+            <button id="dpad-next" class="pt-nav-btn" type="button">Next ⏭</button>
+          </div>
+          <div class="dpad-row-2">
+            <button id="btn-add-pt" class="pt-edit-btn add" type="button">➕ +Pt</button>
+            <button id="btn-del-pt" class="pt-edit-btn del" type="button">🗑 -Pt</button>
+          </div>
+          <div class="dpad-row-2">
+            <button id="btn-auto-axis-dpad" class="pt-nav-btn" type="button">📐 Axis</button>
+            <button id="btn-toggle-undercut-dpad" class="pt-nav-btn" type="button">🔴 Cut</button>
+          </div>
+          <div class="dpad-row-2">
+            <button id="btn-repick-margin" class="pt-nav-btn" type="button">🔄 Reset</button>
+            <button id="btn-delete-whole-margin" class="pt-nav-btn danger-btn" type="button">🗑 Del</button>
+          </div>
+        </div>
+
+        <div class="dpad-cross">
+          <div></div>
+          <button id="dpad-up" class="dpad-dir-btn" type="button">▲</button>
+          <div></div>
+          <button id="dpad-left" class="dpad-dir-btn" type="button">◀</button>
+          <button id="dpad-step" class="dpad-step-btn" type="button">20<br/>0.2mm</button>
+          <button id="dpad-right" class="dpad-dir-btn" type="button">▶</button>
+          <div></div>
+          <button id="dpad-down" class="dpad-dir-btn" type="button">▼</button>
+          <div></div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="dock" id="cad-dock">
+      <div id="qc-status-bar" class="qc-status-bar"></div>
+
+      <div class="dock-header">
+        <div class="step-tabs">
+          <button class="step-tab active" data-tab="tab-margin" type="button">1. Margin</button>
+          <button class="step-tab" data-tab="tab-design" type="button">2. Crown</button>
+          <button class="step-tab" data-tab="tab-special" id="tab-btn-special" type="button">3. Bridge</button>
+          <button class="step-tab" data-tab="tab-sculpt" type="button">4. Sculpt</button>
+          <button class="step-tab" data-tab="tab-qc" type="button">5. QC &amp; STL</button>
+        </div>
+        <button class="collapse-btn" id="btn-collapse-dock" type="button">▾</button>
+      </div>
+
+      <div class="dock-body">
+        <!-- MODULE 1: MARGIN -->
+        <div class="tab-pane active" id="tab-margin">
+          <div class="status-line">
+            <span>Unit: <b id="margin-unit-label">#16 CRN</b></span>
+            <span id="margin-val-badge">Tap finish line for Pt 1</span>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button id="btn-mode-manual" class="btn sm active" type="button">✏️ Manual (κ₂ Snap)</button>
+            <button id="btn-mode-auto" class="btn sm" type="button">🤖 Auto κ₂ Ridge</button>
+          </div>
+
+          <div id="auto-pt-count-bar" class="pt-count-bar hidden-bar">
+            <span style="font-size:11px;font-weight:700;color:var(--text-secondary);">Auto Anchors:</span>
+            <div class="pt-count-chips">
+              <button class="pt-preset-btn" data-ptcount="6" type="button">6</button>
+              <button class="pt-preset-btn active" data-ptcount="8" type="button">8</button>
+              <button class="pt-preset-btn" data-ptcount="10" type="button">10</button>
+              <button class="pt-preset-btn" data-ptcount="12" type="button">12</button>
+              <button class="pt-preset-btn" data-ptcount="16" type="button">16</button>
+            </div>
+          </div>
+
+          <div class="grid-2" style="margin-bottom:7px;">
+            <button id="btn-start-margin" class="btn primary" type="button">🎯 Re-Pick Seed / Start</button>
+            <button id="btn-open-dpad" class="btn violet" type="button">🎛️ Micro D-Pad</button>
+          </div>
+
+          <div class="grid-3" style="margin-bottom:8px;">
+            <button id="btn-auto-axis" class="btn sm" type="button">📐 Fib Axis</button>
+            <button id="btn-toggle-undercut" class="btn sm" type="button">🔴 Undercut</button>
+            <button id="btn-lock-margin-tab" class="btn sm success" type="button">✅ Lock</button>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <span>Scan Opacity &amp; Camera</span>
+              <button id="btn-fit-scene" class="btn sm" type="button" style="width:auto;padding:3px 9px;">🔄 Fit</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Prep Jaw</span>
+              <input type="range" id="op-prep" min="0" max="100" value="100" />
+              <span class="slider-val" id="op-prep-val">100%</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Antagonist</span>
+              <input type="range" id="op-antag" min="0" max="100" value="55" />
+              <span class="slider-val" id="op-antag-val">55%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODULE 2: CROWN -->
+        <div class="tab-pane" id="tab-design">
+          <div class="grid-4" style="margin-bottom:8px;">
+            <button id="btn-mode-single" class="btn sm active" type="button">👑 Single</button>
+            <button id="btn-mode-bridge" class="btn sm" type="button">🌉 Bridge</button>
+            <button id="btn-mode-inlay" class="btn sm" type="button">🧩 Inlay</button>
+            <button id="btn-mode-implant" class="btn sm" type="button">🔩 Implant</button>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <span>Tooth Library &amp; Engine</span>
+              <span id="lib-tooth-status" style="color:var(--accent);">Ready</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:7px;">
+              <select id="select-library"></select>
+              <button id="btn-build-restoration" class="btn violet" type="button">👑 Build / Update</button>
+            </div>
+            <div class="grid-3">
+              <button id="btn-toggle-sdf-engine" class="btn sm active" type="button">🧬 SDF+GLB</button>
+              <button id="btn-crown-ghost" class="btn sm" type="button">👻 Fit X-Ray</button>
+              <button id="btn-crown-visibility" class="btn sm active" type="button">👁️ Visible</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Anatomy Morph &amp; Thickness</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Occlusal Height</span>
+              <input type="range" id="slider-occ-height" min="1.60" max="5.50" step="0.05" value="3.20" />
+              <span class="slider-val" id="val-occ-height">3.20 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Contour Bulge</span>
+              <input type="range" id="slider-contour-bulge" min="0.00" max="1.40" step="0.05" value="0.55" />
+              <span class="slider-val" id="val-contour-bulge">0.55 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Buccal Cusp</span>
+              <input type="range" id="slider-buccal-cusp" min="-0.80" max="1.20" step="0.05" value="0.00" />
+              <span class="slider-val" id="val-buccal-cusp">0.00 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Crown Rotation</span>
+              <input type="range" id="slider-crown-rot" min="-45" max="45" step="1" value="0" />
+              <span class="slider-val" id="val-crown-rot">0°</span>
+            </div>
+            <div class="grid-2" style="margin-top:6px;">
+              <button id="btn-enforce-min-thick" class="btn sm active" type="button">🛡️ Min Thick: ON</button>
+              <button id="btn-show-thin-red" class="btn sm active" type="button">🔴 Thin Red: ON</button>
+            </div>
+            <div class="grid-2" style="margin-top:6px;">
+              <button id="btn-toggle-rbf-morph" class="btn sm active" type="button">🧬 RBF Morph: ON</button>
+              <button id="btn-open-params-cad" class="btn sm" type="button">⚙️ All Params</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODULE 3: BRIDGE / INLAY / IMPLANT -->
+        <div class="tab-pane" id="tab-special">
+          <div id="subpane-bridge" class="special-subpane">
+            <div class="card">
+              <div class="section-title"><span>Pontic Gingival Profile</span></div>
+              <div class="grid-3" style="margin-bottom:8px;">
+                <button class="btn sm pontic-style-btn" data-pontic="hygienic" type="button">Hygienic</button>
+                <button class="btn sm pontic-style-btn active" data-pontic="modified_ridge_lap" type="button">Ridge-Lap</button>
+                <button class="btn sm pontic-style-btn" data-pontic="ovate" type="button">Ovate</button>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Connector Width</span>
+                <input type="range" id="slider-conn-width" min="1.80" max="5.50" step="0.10" value="3.40" />
+                <span class="slider-val" id="val-conn-width">3.40 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Connector Height</span>
+                <input type="range" id="slider-conn-height" min="1.80" max="5.50" step="0.10" value="3.60" />
+                <span class="slider-val" id="val-conn-height">3.60 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Cutback Depth</span>
+                <input type="range" id="slider-cutback-depth" min="0.40" max="1.60" step="0.10" value="1.00" />
+                <span class="slider-val" id="val-cutback-depth">1.00 mm</span>
+              </div>
+            </div>
+            <div class="status-line">
+              <span id="bridge-conn-area-badge">🟢 Area: 9.6 mm² (Min 9 mm²)</span>
+            </div>
+            <div class="grid-2">
+              <button id="btn-toggle-bridge-pontic" class="btn sm active" type="button">🦷 Pontic: ON</button>
+              <button id="btn-toggle-framework-cutback" class="btn sm" type="button">✂️ Cutback: OFF</button>
+            </div>
+          </div>
+
+          <div id="subpane-inlay" class="special-subpane hidden-subpane">
+            <div class="card">
+              <div class="section-title"><span>Inlay / Onlay Cavity Engine</span></div>
+              <div class="slider-row">
+                <span class="slider-label">Cavity Depth</span>
+                <input type="range" id="slider-cavity-depth" min="1.00" max="4.00" step="0.10" value="2.00" />
+                <span class="slider-val" id="val-cavity-depth">2.00 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">G1 Patch Smooth</span>
+                <input type="range" id="slider-inlay-g1" min="0.10" max="1.00" step="0.05" value="0.70" />
+                <span class="slider-val" id="val-inlay-g1">0.70</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Class II Box</span>
+                <input type="range" id="slider-prox-box" min="0.00" max="1.80" step="0.10" value="0.00" />
+                <span class="slider-val" id="val-prox-box">0.00 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Cusp Cap Thick</span>
+                <input type="range" id="slider-cusp-thick" min="0.50" max="2.40" step="0.10" value="1.20" />
+                <span class="slider-val" id="val-cusp-thick">1.20 mm</span>
+              </div>
+            </div>
+            <button id="btn-toggle-cusp-coverage" class="btn" type="button">🧩 Inlay Only (Tap for Onlay Cusp Cap)</button>
+          </div>
+
+          <div id="subpane-implant" class="special-subpane hidden-subpane">
+            <div class="status-line">
+              <button id="btn-icp-scanbody-match" class="btn sm primary" type="button" style="width:auto;padding:5px 10px;">🎯 Run ICP Match</button>
+              <span id="icp-status-badge">🟢 Ready (Kabsch SVD)</span>
+            </div>
+            <div class="card">
+              <div class="slider-row">
+                <span class="slider-label">Screw Radius</span>
+                <input type="range" id="slider-screw-radius" min="0.70" max="1.60" step="0.05" value="1.05" />
+                <span class="slider-val" id="val-screw-radius">1.05 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Milling Tol.</span>
+                <input type="range" id="slider-screw-tol" min="0.05" max="0.35" step="0.01" value="0.15" />
+                <span class="slider-val" id="val-screw-tol">0.15 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">S-Emergence</span>
+                <input type="range" id="slider-emergence-concavity" min="-0.40" max="1.10" step="0.05" value="0.45" />
+                <span class="slider-val" id="val-emergence-concavity">0.45 mm</span>
+              </div>
+              <div class="slider-row">
+                <span class="slider-label">Ti-Base Depth</span>
+                <input type="range" id="slider-tibase-depth" min="0.60" max="3.20" step="0.10" value="1.60" />
+                <span class="slider-val" id="val-tibase-depth">1.60 mm</span>
+              </div>
+            </div>
+            <div class="grid-2">
+              <button id="btn-toggle-screw-channel" class="btn sm active" type="button">🕳️ Screw Hole: ON</button>
+              <button id="btn-implant-type-switch" class="btn sm" type="button">🔩 Screw Crown</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODULE 4: SCULPT -->
+        <div class="tab-pane" id="tab-sculpt">
+          <button id="btn-toggle-mass-brush" class="btn violet" type="button" style="margin-bottom:8px;">
+            🖌️ Activate Shell-Locked Sculpt Brush (Tap / 📱 Aim)
+          </button>
+
+          <div class="grid-5" style="margin-bottom:8px;">
+            <button id="btn-mass-add" class="btn sm active" type="button">＋ Add</button>
+            <button id="btn-mass-remove" class="btn sm" type="button">－ Cut</button>
+            <button id="btn-mass-smooth" class="btn sm" type="button">〰 Sm</button>
+            <button id="btn-undo-mass" class="btn sm" type="button">↩</button>
+            <button id="btn-clear-mass" class="btn sm danger" type="button">🗑</button>
+          </div>
+
+          <div class="card">
+            <div class="slider-row">
+              <span class="slider-label">Brush Radius</span>
+              <input type="range" id="slider-mass-radius" min="0.50" max="3.50" step="0.10" value="1.50" />
+              <span class="slider-val" id="val-mass-radius">1.50 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Brush Strength</span>
+              <input type="range" id="slider-mass-strength" min="0.05" max="0.80" step="0.05" value="0.25" />
+              <span class="slider-val" id="val-mass-strength">0.25 mm</span>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <button id="btn-toggle-bur-comp" class="btn sm active" type="button">⚙️ Minkowski Ball: ON</button>
+            <button id="btn-toggle-sprue" class="btn sm" type="button">🔩 Milling Sprue: OFF</button>
+          </div>
+        </div>
+
+        <!-- MODULE 5: QC & EXPORT -->
+        <div class="tab-pane" id="tab-qc">
+          <div class="card">
+            <div class="section-title"><span>Antagonist Occlusal Contact Map</span></div>
+            <div class="grid-2" style="margin-bottom:7px;">
+              <button id="btn-toggle-heatmap" class="btn warning" type="button">🔥 Contact Heatmap</button>
+              <button id="btn-auto-cut-occl" class="btn" type="button">✂️ Auto-Cut Intersect</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Cut Clearance</span>
+              <input type="range" id="slider-boolean-offset" min="-0.15" max="0.20" step="0.01" value="-0.02" />
+              <span class="slider-val" id="val-boolean-offset">-0.02 mm</span>
+            </div>
+            <div class="heatmap-legend">
+              <span>&lt;0mm</span>
+              <div class="legend-bar"></div>
+              <span>&gt;0.6mm</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <span>Cross-Section Slicer</span>
+              <button id="btn-flip-clip" class="btn sm" type="button" style="width:auto;padding:3px 8px;">⇄ Flip</button>
+            </div>
+            <div class="grid-4" style="margin-bottom:7px;">
+              <button class="btn sm active" data-clip="off" type="button">Off</button>
+              <button class="btn sm" data-clip="x" type="button">Slice X</button>
+              <button class="btn sm" data-clip="y" type="button">Slice Y</button>
+              <button class="btn sm" data-clip="z" type="button">Slice Z</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Slice Position</span>
+              <input type="range" id="clip-pos" min="-25" max="25" step="0.2" value="0" />
+              <span class="slider-val" id="val-clip-pos">0.0 mm</span>
+            </div>
+          </div>
+
+          <div class="grid-3">
+            <button id="btn-export-stl-all" class="btn success" type="button">💾 STL</button>
+            <button id="btn-export-glb" class="btn primary" type="button">📦 GLB</button>
+            <button id="btn-export-json" class="btn" type="button">🧾 JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- FLOATING GLASS NAV (Pages 1 & 2) -->
+  <nav class="floating-nav" id="floating-nav">
+    <button class="fnav-btn active" data-go="order" type="button">🦷 Order</button>
+    <button class="fnav-btn" data-go="scans" type="button">📂 Scans</button>
+    <button class="fnav-btn" data-go="cad" type="button">👑 3D CAD</button>
+    <button class="fnav-btn" id="fnav-params" type="button">⚙️</button>
+  </nav>
+
+  <!-- BOTTOM SHEET MODAL -->
+  <div class="sheet-backdrop" id="sheet-backdrop">
+    <div class="sheet-panel">
+      <div class="sheet-handle"></div>
+      <div class="sheet-head">
+        <div class="sheet-title" id="sheet-title">Settings</div>
+        <button class="sheet-close" id="btn-close-sheet" type="button">✕</button>
+      </div>
+      <div class="sheet-body">
+        <div class="sheet-view" id="sheet-restoration">
+          <div class="section-title" style="margin-top:0;">Select Active Tooth Brush (for FDI Chart)</div>
+          <div class="option-list" id="restoration-options-list"></div>
+          <div class="section-title" style="margin-top:14px;">🌉 Detected Bridge Connectors</div>
+          <div id="sheet-bridge-list" style="font-size:12px;color:var(--text-secondary);"></div>
+        </div>
+
+        <div class="sheet-view" id="sheet-material">
+          <div class="section-title" style="margin-top:0;">Clinical Restoration Material</div>
+          <div class="option-list" id="material-options-list"></div>
+        </div>
+
+        <div class="sheet-view" id="sheet-library">
+          <div class="section-title" style="margin-top:0;">3D Tooth Anatomy Libraries (manifest.json)</div>
+          <div class="option-list" id="library-options-list"></div>
+        </div>
+
+        <div class="sheet-view" id="sheet-params">
+          <div class="card">
+            <div class="section-title"><span>Two-Zone Cement Space &amp; Intaglio</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Cement Gap</span>
+              <input type="range" id="slider-cement-gap" min="0.00" max="0.20" step="0.01" value="0.05" />
+              <span class="slider-val" id="val-cement-gap">0.05 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Extra Occ Gap</span>
+              <input type="range" id="slider-extra-cement-gap" min="0.00" max="0.25" step="0.01" value="0.08" />
+              <span class="slider-val" id="val-extra-cement-gap">0.08 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Margin Seal</span>
+              <input type="range" id="slider-border-width" min="0.20" max="1.60" step="0.05" value="0.80" />
+              <span class="slider-val" id="val-border-width">0.80 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Draft Angle</span>
+              <input type="range" id="slider-draft-angle" min="0" max="12" step="1" value="3" />
+              <span class="slider-val" id="val-draft-angle">3°</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Minimum Wall &amp; Margin Collar</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Wall Min Thick</span>
+              <input type="range" id="slider-min-thick" min="0.30" max="1.50" step="0.05" value="0.60" />
+              <span class="slider-val" id="val-min-thick">0.60 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Occlusal Min</span>
+              <input type="range" id="slider-occ-min-thick" min="0.50" max="2.00" step="0.05" value="1.00" />
+              <span class="slider-val" id="val-occ-min-thick">1.00 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Margin Edge</span>
+              <input type="range" id="slider-margin-thick" min="0.05" max="0.45" step="0.01" value="0.18" />
+              <span class="slider-val" id="val-margin-thick">0.18 mm</span>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Emergence Angle</span>
+              <input type="range" id="slider-collar-angle" min="15" max="75" step="1" value="45" />
+              <span class="slider-val" id="val-collar-angle">45°</span>
+            </div>
+          </div>
+
+          <button class="btn violet" id="btn-sheet-params-done" type="button" style="padding:10px;">✅ Save &amp; Rebuild</button>
+        </div>
+
+        <div class="sheet-view" id="sheet-color">
+          <div class="card">
+            <div class="section-title"><span>🎨 Exocad Model Color</span></div>
+            <div class="swatch-grid">
+              <button class="swatch-btn active" data-exocolor="#E2B857" type="button">
+                <span class="swatch-dot" style="background:#E2B857;"></span>Yellow
+              </button>
+              <button class="swatch-btn" data-exocolor="#E6D7B8" type="button">
+                <span class="swatch-dot" style="background:#E6D7B8;"></span>Cream
+              </button>
+              <button class="swatch-btn" data-exocolor="#58B89C" type="button">
+                <span class="swatch-dot" style="background:#58B89C;"></span>Green
+              </button>
+              <button class="swatch-btn" data-exocolor="#F4F4F6" type="button">
+                <span class="swatch-dot" style="background:#F4F4F6;"></span>White
+              </button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="section-title"><span>Custom Jaw Colors</span></div>
+            <div class="slider-row">
+              <span class="slider-label">Prep / Master Jaw</span>
+              <input type="color" id="input-prep-color" value="#E2B857" style="width:48px;height:30px;border:1px solid var(--border);border-radius:8px;background:transparent;cursor:pointer;" />
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Antagonist Jaw</span>
+              <input type="color" id="input-antag-color" value="#58B89C" style="width:48px;height:30px;border:1px solid var(--border);border-radius:8px;background:transparent;cursor:pointer;" />
+            </div>
+          </div>
+
+          <button id="btn-scan-color-natural" class="btn primary" type="button" style="padding:10px;">
+            🎨 Restore Original Scan Color (.PLY)
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="loading-mask">
+    <div class="spinner"></div>
+    <div id="loading-text" style="font-weight:700;font-size:13px;">Loading 3D Scan...</div>
+  </div>
+  <div id="toast"></div>
+
+  <script type="module">
+    const showBootErr = (err) => {
+      const box = document.createElement('div');
+      box.style.cssText = 'position:fixed;inset:12px 12px auto 12px;z-index:9999;background:#7f1d1d;color:#fff;padding:12px;border-radius:12px;font-size:12px;word-break:break-word;box-shadow:0 10px 30px rgba(0,0,0,0.6);';
+      box.textContent = '❌ Boot Error: ' + (err?.message || err);
+      document.body.appendChild(box);
+    };
+    window.addEventListener('error', (e) => {
+      if (String(e.message || '').includes('OrbitControls')) return;
+      showBootErr(e.message + ' @ ' + e.filename);
+    });
+    import('./js/design/main.js?v=52').catch(showBootErr);
+  </script>
+</body>
+</html>
