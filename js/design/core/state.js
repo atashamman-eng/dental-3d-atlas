@@ -40,13 +40,14 @@ export const FALLBACK_MANIFEST = {
 };
 
 export const DESIGN_STATE = {
-  // Navigation & Case Order
+  // Navigation & Case Order (Starts clean — user chooses teeth on FDI chart)
   currentScreen: 'order',        // 'order' | 'scans' | 'cad'
-  caseName: 'Case_001_Crown',
+  currentWizardStep: 'margin',
+  caseName: 'Case_001',
   paletteBrush: 'crown',
-  orderTeeth: { 16: 'crown' },
+  orderTeeth: {},
   bridgeLinks: new Set(),
-  activeFdi: 16,
+  activeFdi: null,
 
   // Library & Material
   manifest: FALLBACK_MANIFEST,
@@ -99,11 +100,11 @@ export const DESIGN_STATE = {
   // Clinical Parameters
   params: createDefaultParams(),
 
-  // Shell-Locked Sculpting
+  // Free-Form Sculpting
   massBrushActive: false,
   massBrushMode: 'add',          // 'add' | 'remove' | 'smooth'
-  massBrushRadiusMm: 1.50,
-  massBrushStrengthMm: 0.25,
+  massBrushRadiusMm: 1.80,
+  massBrushStrengthMm: 0.20,
   addedMassBlobs: [],
   crownMeshes: []
 };
