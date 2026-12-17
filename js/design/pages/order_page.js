@@ -100,6 +100,10 @@ function buildOdontogram() {
           DESIGN_STATE.orderTeeth[fdi] = DESIGN_STATE.paletteBrush;
           DESIGN_STATE.activeFdi = fdi;
         }
+        const remaining = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
+        if (!DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]) {
+          DESIGN_STATE.activeFdi = remaining.length > 0 ? remaining[0] : null;
+        }
         updateToothCellDOM(cell, fdi);
         autoDetectBridges();
         syncRestorationModeFromOrder();
@@ -130,6 +134,7 @@ function updateToothCellDOM(cell, fdi) {
 
 function syncRestorationModeFromOrder() {
   const types = Object.values(DESIGN_STATE.orderTeeth);
+  if (types.length === 0) return;
   if (DESIGN_STATE.bridgeLinks.size > 0 || types.includes('pontic')) {
     DESIGN_STATE.restorationMode = 'multi';
   } else if (types.includes('implant')) {
@@ -163,7 +168,7 @@ export function updateOrderCardsUI() {
   const summaryEl = document.getElementById('fdi-selection-summary');
   if (summaryEl) {
     if (count === 0) {
-      summaryEl.innerHTML = 'No teeth selected — tap any FDI tooth above';
+      summaryEl.innerHTML = 'No teeth selected — tap teeth on FDI chart above';
     } else {
       const preview = entries.slice(0, 5).map(([f, t]) => `#${f} (${RESTORATION_META[t].short})`).join(', ');
       const extra = count > 5 ? ` +${count - 5}` : '';
@@ -236,7 +241,7 @@ function renderRestorationSheet() {
   if (!bridgeBox) return;
   const pairs = getOrderedBridgePairs();
   if (pairs.length === 0) {
-    bridgeBox.innerHTML = 'Select 2+ adjacent teeth on the FDI chart (e.g. 14–15–16) to toggle bridge connectors.';
+    bridgeBox.innerHTML = 'Select 2+ adjacent teeth on the FDI chart to toggle bridge connectors.';
     return;
   }
   bridgeBox.innerHTML = '';
@@ -332,61 +337,47 @@ function renderLibrarySheet() {
 export function syncParamSlidersUI() {
   const p = DESIGN_STATE.params;
   const pairs = [
-    ['slider-cement-gap', 'val-cement-gap', p.cementGap, 'mm'],
-    ['slider-extra-cement-gap', 'val-extra-cement-gap', p.extraCementGap, 'mm'],
-    ['slider-border-width', 'val-border-width', p.borderWidth, 'mm'],
-    ['slider-draft-angle', 'val-draft-angle', p.draftAngleDeg, '°'],
-    ['slider-min-thick', 'val-min-thick', p.minThickness, 'mm'],
-    ['slider-occ-min-thick', 'val-occ-min-thick', p.occlusalMinThickness, 'mm'],
-    ['slider-margin-thick', 'val-margin-thick', p.marginThickness, 'mm'],
-    ['slider-collar-angle', 'val-collar-angle', p.collarAngleDeg, '°']
+    ['sheet-cement-gap', 'val-sheet-cement-gap', p.cementGap, 'mm'],
+    ['sheet-border-width', 'val-sheet-border-width', p.borderWidth, 'mm'],
+    ['sheet-min-thick', 'val-sheet-min-thick', p.minThickness, 'mm']
   ];
   pairs.forEach(([sId, vId, val, unit]) => {
     const s = document.getElementById(sId);
     const v = document.getElementById(vId);
     if (s) s.value = String(val);
-    if (v) v.textContent = unit === '°' ? `${Math.round(val)}°` : `${Number(val).toFixed(2)} ${unit}`;
+    if (v) v.textContent = `${Number(val).toFixed(2)} ${unit}`;
   });
 }
 
 function bindOrderEvents() {
+  // Mode pills ONLY select restoration type & active FDI brush — NEVER auto-pick hardcoded teeth!
   document.querySelectorAll('.mode-pill[data-preset]').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.mode-pill').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       const p = btn.dataset.preset;
-      if (p === 'single') {
-        DESIGN_STATE.orderTeeth = { 16: 'crown' };
-        DESIGN_STATE.bridgeLinks.clear();
+      if (p === 'single' || p === 'crown') {
         DESIGN_STATE.paletteBrush = 'crown';
-        DESIGN_STATE.activeFdi = 16;
         DESIGN_STATE.restorationMode = 'single';
+        showToast('👑 Crown brush active — tap tooth on FDI chart');
       } else if (p === 'bridge') {
-        DESIGN_STATE.orderTeeth = { 14: 'crown', 15: 'pontic', 16: 'crown' };
-        DESIGN_STATE.bridgeLinks = new Set(['15-14', '16-15']);
-        DESIGN_STATE.paletteBrush = 'pontic';
-        DESIGN_STATE.activeFdi = 16;
+        DESIGN_STATE.paletteBrush = Object.keys(DESIGN_STATE.orderTeeth).length === 0 ? 'crown' : 'pontic';
         DESIGN_STATE.restorationMode = 'multi';
+        showToast('🌉 Bridge mode — tap abutment & pontic teeth on FDI chart');
       } else if (p === 'inlay') {
-        DESIGN_STATE.orderTeeth = { 46: 'inlay' };
-        DESIGN_STATE.bridgeLinks.clear();
         DESIGN_STATE.paletteBrush = 'inlay';
-        DESIGN_STATE.activeFdi = 46;
         DESIGN_STATE.restorationMode = 'inlay';
+        showToast('🧩 Inlay/Onlay brush active — tap tooth on FDI chart');
       } else if (p === 'veneer') {
-        DESIGN_STATE.orderTeeth = { 11: 'veneer', 21: 'veneer' };
-        DESIGN_STATE.bridgeLinks.clear();
         DESIGN_STATE.paletteBrush = 'veneer';
-        DESIGN_STATE.activeFdi = 11;
         DESIGN_STATE.restorationMode = 'single';
+        showToast('✨ Veneer brush active — tap teeth on FDI chart');
       } else if (p === 'implant') {
-        DESIGN_STATE.orderTeeth = { 36: 'implant' };
-        DESIGN_STATE.bridgeLinks.clear();
         DESIGN_STATE.paletteBrush = 'implant';
-        DESIGN_STATE.activeFdi = 36;
         DESIGN_STATE.restorationMode = 'implant';
+        showToast('🔩 Implant brush active — tap tooth on FDI chart');
       }
-      buildOdontogram();
+      updateOrderCardsUI();
       callbacks.onOrderChanged();
     });
   });
@@ -394,6 +385,7 @@ function bindOrderEvents() {
   document.getElementById('btn-clear-all-teeth')?.addEventListener('click', () => {
     DESIGN_STATE.orderTeeth = {};
     DESIGN_STATE.bridgeLinks.clear();
+    DESIGN_STATE.activeFdi = null;
     buildOdontogram();
     callbacks.onOrderChanged();
   });
@@ -407,7 +399,13 @@ function bindOrderEvents() {
   });
 
   document.getElementById('btn-fdi-brush-badge')?.addEventListener('click', () => openBottomSheet('restoration'));
-  document.getElementById('btn-next-to-scans')?.addEventListener('click', () => callbacks.onGoToScreen('scans'));
+  document.getElementById('btn-next-to-scans')?.addEventListener('click', () => {
+    if (Object.keys(DESIGN_STATE.orderTeeth).length === 0) {
+      showToast('⚠️ Please select at least one tooth on the FDI chart first!', 3000);
+      return;
+    }
+    callbacks.onGoToScreen('scans');
+  });
 }
 
 function bindBottomSheets() {
@@ -422,33 +420,9 @@ function bindBottomSheets() {
     showToast('✅ Clinical parameters saved');
   });
 
-  const bindParamSlider = (sId, vId, key, unit = 'mm') => {
-    const s = document.getElementById(sId);
-    const v = document.getElementById(vId);
-    if (!s) return;
-    s.addEventListener('input', (e) => {
-      const num = parseFloat(e.target.value);
-      DESIGN_STATE.params[key] = num;
-      if (v) v.textContent = unit === '°' ? `${Math.round(num)}°` : `${num.toFixed(2)} ${unit}`;
-      updateOrderCardsUI();
-      callbacks.onParamsChanged();
-    });
-  };
-
-  bindParamSlider('slider-cement-gap', 'val-cement-gap', 'cementGap');
-  bindParamSlider('slider-extra-cement-gap', 'val-extra-cement-gap', 'extraCementGap');
-  bindParamSlider('slider-border-width', 'val-border-width', 'borderWidth');
-  bindParamSlider('slider-draft-angle', 'val-draft-angle', 'draftAngleDeg', '°');
-  bindParamSlider('slider-min-thick', 'val-min-thick', 'minThickness');
-  bindParamSlider('slider-occ-min-thick', 'val-occ-min-thick', 'occlusalMinThickness');
-  bindParamSlider('slider-margin-thick', 'val-margin-thick', 'marginThickness');
-  bindParamSlider('slider-collar-angle', 'val-collar-angle', 'collarAngleDeg', '°');
-
-  // Sheet 5: Scan Colors (Exocad Swatches + Per-Jaw Color Pickers + Natural PLY)
   document.querySelectorAll('#sheet-color [data-exocolor]').forEach(btn => {
     btn.addEventListener('click', () => {
-      const hex = btn.dataset.exocolor;
-      DESIGN_STATE.prepColorHex = hex;
+      DESIGN_STATE.prepColorHex = btn.dataset.exocolor;
       DESIGN_STATE.overrideScanVertexColors = true;
       syncColorSheetUI();
       callbacks.onScanColorChanged();
