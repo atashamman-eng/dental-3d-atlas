@@ -1,27 +1,36 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard
-   Shows ONLY the steps required by the Page 1 Case Order (Crown / Bridge /
-   Inlay / Implant) with <- Back and Next -> sequential flow
+   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v61)
+   Zero Default Teeth • Antagonist Layers Sheet • Hollow Merge & Solo View
    ========================================================================== */
 
+import * as THREE from 'three';
 import {
   DESIGN_STATE,
-  showHintBanner
+  showHintBanner,
+  showToast
 } from './core/state.js';
+import { buildCrownShaderMaterial } from './core/materials.js';
 import { syncAllCadSliders } from './core/params.js';
 import {
+  scansRoot,
+  marginRoot,
+  axisAnalysisRoot,
+  restorationsRoot,
   requestRender,
   resizeViewport,
-  fitCameraToActiveScene
+  fitCameraToActiveScene,
+  fitCameraToMeshes
 } from './core/camera.js';
 import { loadToothManifest } from './core/library.js';
 import {
   getPrepMesh,
+  setScanOpacity,
   updateScanMaterials
 } from './core/loader.js';
 import {
   initOrderPage,
   openBottomSheet,
+  closeBottomSheet,
   populateLibraryDropdown,
   updateOrderCardsUI
 } from './pages/order_page.js';
@@ -43,7 +52,7 @@ import {
   computeInsertionAxisForActiveUnit,
   renderAxisAndUndercutPreview,
   bindAxisStepControls
-} from './modules/axis.js?v=60';
+} from './modules/axis.js';
 import {
   renderCrownBottomsPreview,
   bindCrownBottomsControls
@@ -54,6 +63,7 @@ import {
   placeLibraryToothForActiveUnit,
   attachCrownGizmoToActiveUnit,
   detachCrownGizmo,
+  mergeHollowCrownWithIntaglio,
   refreshAllCrownMaterials,
   bindCrownAnatomyControls
 } from './modules/crown.js';
@@ -73,9 +83,6 @@ import {
 } from './modules/exporter.js';
 import { runIcpScanbodyRegistration } from './modules/scanbody_icp.js';
 import { buildInlayUnitGeometry, bindInlayTabControls } from './modules/inlay.js';
-import { buildCrownShaderMaterial } from './core/materials.js';
-import { restorationsRoot } from './core/camera.js';
-import * as THREE from 'three';
 
 // Telegram WebApp Bootstrap
 const tg = window.Telegram?.WebApp;
@@ -87,12 +94,11 @@ if (tg) {
   if (tg.setBackgroundColor) tg.setBackgroundColor('#08090f');
 }
 
-// Ensure default adaptHeight & wizard step exist on state
 DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.0;
 DESIGN_STATE.currentWizardStep = 'margin';
 
 // =========================================================================
-// Dynamic Exocad Wizard Step Sequences (Strictly Filtered by Page 1 Order!)
+// Dynamic Exocad Wizard Step Sequences (Filtered strictly by Page 1 Order)
 // =========================================================================
 const WIZARD_FLOWS = {
   single: [
@@ -134,6 +140,8 @@ const WIZARD_FLOWS = {
 
 let activeSteps = WIZARD_FLOWS.single;
 let activeStepIdx = 0;
+let soloCrownActive = false;
+let lastPrepMeshRef = null;
 
 function rebuildWizardStepsBar() {
   const mode = DESIGN_STATE.restorationMode || 'single';
@@ -162,22 +170,114 @@ function updateWizardFooterUI() {
   const backBtn = document.getElementById('btn-wiz-back');
   const nextBtn = document.getElementById('btn-wiz-next');
   const labelEl = document.getElementById('wiz-step-indicator');
+  const fillEl = document.getElementById('wiz-progress-fill');
 
   if (backBtn) backBtn.disabled = activeStepIdx === 0;
   if (nextBtn) {
     const isLast = activeStepIdx >= activeSteps.length - 1;
     nextBtn.textContent = isLast ? '💾 Export STL' : 'Next →';
+    nextBtn.classList.toggle('export-ready', isLast);
+    nextBtn.classList.toggle('primary', !isLast);
   }
   if (labelEl) {
     labelEl.textContent = `${activeStepIdx + 1} / ${activeSteps.length} • ${step.label.replace(/^\d+\.\s*/, '')}`;
   }
+  if (fillEl) {
+    const pct = Math.round(((activeStepIdx + 1) / Math.max(1, activeSteps.length)) * 100);
+    fillEl.style.width = `${pct}%`;
+  }
+}
+
+// =========================================================================
+// Layers Visibility, Antagonist Quick Controls & Solo Crown Mode
+// =========================================================================
+function syncLayersUI() {
+  const prepVis = Boolean(DESIGN_STATE.prepMesh?.visible) && scansRoot.visible;
+  const antagLoaded = Boolean(DESIGN_STATE.antagMesh);
+  const antagVis = antagLoaded && Boolean(DESIGN_STATE.antagMesh.visible) && scansRoot.visible;
+
+  const setToggleBtn = (id, label, on) => {
+    const btn = document.getElementById(id);
+    if (!btn) return;
+    btn.classList.toggle('active', on);
+    btn.textContent = `${label}: ${on ? 'ON' : 'OFF'}`;
+  };
+
+  setToggleBtn('layer-toggle-prep', '🦷 Prep Scan', prepVis);
+  setToggleBtn('layer-toggle-antag', '🔗 Antagonist', antagVis);
+  setToggleBtn('layer-toggle-margin', '🟢 Margin Line', marginRoot.visible);
+  setToggleBtn('layer-toggle-crown', '👑 Restoration', restorationsRoot.visible);
+
+  const soloBtn1 = document.getElementById('layer-solo-crown');
+  const soloBtn2 = document.getElementById('btn-solo-crown');
+  [soloBtn1, soloBtn2].forEach(b => {
+    if (!b) return;
+    b.classList.toggle('active', soloCrownActive);
+  });
+  if (soloBtn2) soloBtn2.textContent = soloCrownActive ? '🦷 Show Full Scene' : '👑 Solo Crown Only';
+
+  const statusTxt = antagLoaded ? (DESIGN_STATE.antagLabel || 'Loaded') : 'Not Loaded';
+  const layerSt = document.getElementById('layer-antag-status');
+  const contactSt = document.getElementById('contacts-antag-badge');
+  if (layerSt) layerSt.textContent = statusTxt;
+  if (contactSt) contactSt.textContent = statusTxt;
+
+  const quickAntag = document.getElementById('btn-toggle-antag-quick');
+  if (quickAntag) quickAntag.classList.toggle('active', antagVis);
+}
+
+function setSoloCrownMode(enable) {
+  const crown = getActiveCrownMesh();
+  if (enable && !crown) {
+    showHintBanner('⚠️ Place a crown first before entering Solo Crown view!', true, 2400);
+    return;
+  }
+
+  soloCrownActive = Boolean(enable);
+  if (soloCrownActive) {
+    scansRoot.visible = false;
+    marginRoot.visible = false;
+    axisAnalysisRoot.visible = false;
+    restorationsRoot.visible = true;
+    detachCrownGizmo();
+    fitCameraToMeshes([restorationsRoot]);
+    showHintBanner('👑 <b>Solo Crown View</b> — Rotate 360° to inspect outer anatomy & hollow intaglio!', true, 3200);
+  } else {
+    scansRoot.visible = true;
+    marginRoot.visible = true;
+    axisAnalysisRoot.visible = true;
+    restorationsRoot.visible = true;
+    fitCameraToActiveScene();
+  }
+  syncLayersUI();
+  requestRender();
+}
+
+function toggleAntagonistVisibility() {
+  if (!DESIGN_STATE.antagMesh) {
+    const inAntag = document.getElementById('input-antag-file');
+    if (inAntag) { inAntag.value = ''; inAntag.click(); }
+    return;
+  }
+  if (soloCrownActive) setSoloCrownMode(false);
+  const nextOp = DESIGN_STATE.antagMesh.visible ? 0 : Math.max(0.55, DESIGN_STATE.antagOpacity || 0.55);
+  setScanOpacity(true, nextOp);
+  const pct = Math.round(nextOp * 100);
+  const s1 = document.getElementById('op-antag');
+  const v1 = document.getElementById('op-antag-val');
+  const s2 = document.getElementById('layer-op-antag');
+  const v2 = document.getElementById('val-layer-op-antag');
+  if (s1) s1.value = String(pct);
+  if (v1) v1.textContent = `${pct}%`;
+  if (s2) s2.value = String(pct);
+  if (v2) v2.textContent = `${pct}%`;
+  syncLayersUI();
 }
 
 async function activateWizardStepByIndex(idx) {
   const clamped = Math.max(0, Math.min(activeSteps.length - 1, idx));
   const step = activeSteps[clamped];
 
-  // Guard: steps after Margin require at least 3 margin points
   if (step.id !== 'margin') {
     saveCurrentMarginEntry();
     const hasMargin = MARGIN_STATE.controlPoints.length >= 3 || MARGIN_STATE.savedMargins.size > 0;
@@ -185,7 +285,6 @@ async function activateWizardStepByIndex(idx) {
       showHintBanner('⚠️ First trace a closed margin line on the tooth (Step 1).', true, 3000);
       return;
     }
-    // Auto-close margin cleanly when leaving Step 1
     if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
       MARGIN_STATE.isClosed = true;
       saveCurrentMarginEntry();
@@ -194,10 +293,14 @@ async function activateWizardStepByIndex(idx) {
     document.getElementById('margin-dpad-panel')?.classList.remove('visible');
   }
 
+  // Exit solo view automatically when going back to earlier design steps
+  if (step.id !== 'export' && soloCrownActive) {
+    setSoloCrownMode(false);
+  }
+
   activeStepIdx = clamped;
   DESIGN_STATE.currentWizardStep = step.id;
 
-  // Toggle tab highlight & pane visibility
   document.querySelectorAll('#wizard-steps-bar .step-tab').forEach((b, i) => {
     b.classList.toggle('active', i === activeStepIdx);
   });
@@ -207,7 +310,6 @@ async function activateWizardStepByIndex(idx) {
   document.getElementById('cad-dock')?.classList.remove('collapsed');
   updateWizardFooterUI();
 
-  // Turn off transient tools from previous step
   if (step.id !== 'sculpt' && DESIGN_STATE.massBrushActive) {
     setMassBrushActive(false);
   }
@@ -218,7 +320,6 @@ async function activateWizardStepByIndex(idx) {
     clearAxisAndBottomsVisuals();
   }
 
-  // Execute step-specific entry behavior
   if (step.id === 'margin') {
     armMarginIfEmpty();
   } else if (step.id === 'axis') {
@@ -231,7 +332,7 @@ async function activateWizardStepByIndex(idx) {
       computeInsertionAxisForActiveUnit(false);
     }
     renderCrownBottomsPreview();
-    showHintBanner('🟩 <b>Green:</b> No Cement Gap (Margin Seal) • 🟨 <b>Yellow:</b> Cement Gap', true, 3400);
+    showHintBanner('🟩 <b>Green:</b> No Cement Gap (Margin Seal) • 🟨 <b>Yellow:</b> Cement Gap', true, 3200);
   } else if (step.id === 'anatomy') {
     if (!getActiveCrownMesh()) {
       await placeLibraryToothForActiveUnit();
@@ -240,10 +341,13 @@ async function activateWizardStepByIndex(idx) {
     }
   } else if (step.id === 'sculpt') {
     setMassBrushActive(true);
+  } else if (step.id === 'contacts') {
+    syncLayersUI();
   } else if (step.id === 'export') {
     refreshExportQcSummary();
   }
 
+  syncLayersUI();
   syncAimUI();
   requestRender();
 }
@@ -252,6 +356,11 @@ async function activateWizardStepByIndex(idx) {
 // Screen Navigation (Page 1: Order <-> Page 2: Scans <-> Page 3: 3D CAD)
 // =========================================================================
 function goToScreen(target) {
+  if (target !== 'order' && Object.keys(DESIGN_STATE.orderTeeth).length === 0) {
+    showToast('⚠️ Select at least one tooth on the FDI chart first!', 2800);
+    return;
+  }
+
   const caseInput = document.getElementById('db-case-name');
   if (caseInput) DESIGN_STATE.caseName = caseInput.value.trim() || 'DentalCAD_Case';
 
@@ -275,6 +384,7 @@ function goToScreen(target) {
       fitCameraToActiveScene();
       activateWizardStepByIndex(activeStepIdx);
     }
+    syncLayersUI();
     syncAimUI();
   } else {
     detachCrownGizmo();
@@ -284,7 +394,7 @@ function goToScreen(target) {
 }
 
 // =========================================================================
-// Global Shell & Secondary Mode Controls
+// Global Shell, Layers Sheet & Secondary Controls
 // =========================================================================
 function bindNavigationAndWizardFooter() {
   document.querySelectorAll('.fnav-btn[data-go]').forEach(btn => {
@@ -295,7 +405,16 @@ function bindNavigationAndWizardFooter() {
   document.getElementById('btn-cad-to-order')?.addEventListener('click', () => goToScreen('order'));
   document.getElementById('btn-cad-to-scans')?.addEventListener('click', () => goToScreen('scans'));
   document.getElementById('btn-cad-color')?.addEventListener('click', () => openBottomSheet('color'));
-  document.getElementById('btn-fit-scene')?.addEventListener('click', fitCameraToActiveScene);
+  document.getElementById('btn-cad-layers')?.addEventListener('click', () => {
+    syncLayersUI();
+    openBottomSheet('layers');
+    const t = document.getElementById('sheet-title');
+    if (t) t.textContent = '👁 Layers & Antagonist Jaw';
+  });
+  document.getElementById('btn-fit-scene')?.addEventListener('click', () => {
+    if (soloCrownActive) fitCameraToMeshes([restorationsRoot]);
+    else fitCameraToActiveScene();
+  });
 
   document.getElementById('btn-collapse-dock')?.addEventListener('click', () => {
     const dock = document.getElementById('cad-dock');
@@ -316,15 +435,72 @@ function bindNavigationAndWizardFooter() {
     }
   });
 
-  // Implant Step ICP button (only visible when Page 1 Order = Implant)
+  // Step 4 & Step 6 Quick Antagonist Controls
+  document.getElementById('btn-toggle-antag-quick')?.addEventListener('click', toggleAntagonistVisibility);
+  document.getElementById('btn-contacts-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
+  document.getElementById('btn-contacts-load-antag')?.addEventListener('click', () => {
+    const inAntag = document.getElementById('input-antag-file');
+    if (inAntag) { inAntag.value = ''; inAntag.click(); }
+  });
+
+  // Layers Bottom Sheet Controls
+  document.getElementById('layer-toggle-prep')?.addEventListener('click', () => {
+    if (soloCrownActive) setSoloCrownMode(false);
+    if (DESIGN_STATE.prepMesh) {
+      DESIGN_STATE.prepMesh.visible = !DESIGN_STATE.prepMesh.visible;
+      syncLayersUI();
+      requestRender();
+    }
+  });
+  document.getElementById('layer-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
+  document.getElementById('layer-toggle-margin')?.addEventListener('click', () => {
+    marginRoot.visible = !marginRoot.visible;
+    syncLayersUI();
+    requestRender();
+  });
+  document.getElementById('layer-toggle-crown')?.addEventListener('click', () => {
+    restorationsRoot.visible = !restorationsRoot.visible;
+    syncLayersUI();
+    requestRender();
+  });
+  document.getElementById('layer-solo-crown')?.addEventListener('click', () => {
+    setSoloCrownMode(!soloCrownActive);
+    closeBottomSheet();
+  });
+  document.getElementById('layer-op-antag')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    const valEl = document.getElementById('val-layer-op-antag');
+    if (valEl) valEl.textContent = `${v}%`;
+    setScanOpacity(true, v / 100);
+    syncLayersUI();
+  });
+  document.getElementById('layer-btn-load-antag')?.addEventListener('click', () => {
+    closeBottomSheet();
+    const inAntag = document.getElementById('input-antag-file');
+    if (inAntag) { inAntag.value = ''; inAntag.click(); }
+  });
+
+  // Step 7: Merge Hollow Crown & Solo Crown Only
+  document.getElementById('btn-merge-hollow')?.addEventListener('click', () => {
+    const ok = mergeHollowCrownWithIntaglio();
+    if (ok) {
+      refreshExportQcSummary();
+      setSoloCrownMode(true);
+    }
+  });
+  document.getElementById('btn-solo-crown')?.addEventListener('click', () => {
+    setSoloCrownMode(!soloCrownActive);
+  });
+
+  // Implant ICP button
   document.getElementById('btn-icp-scanbody-match')?.addEventListener('click', () => {
     runIcpScanbodyRegistration();
   });
 
-  // Inlay Step Build button (only visible when Page 1 Order = Inlay)
+  // Inlay Build button
   const rebuildInlayOnly = () => {
-    const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 46;
-    const entry = MARGIN_STATE.savedMargins.get(fdi);
+    const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+    const entry = fdi ? MARGIN_STATE.savedMargins.get(fdi) : null;
     if (!entry || entry.controlPoints.length < 3) return;
     clearAllCrownMeshes();
     const res = buildInlayUnitGeometry(entry);
@@ -365,17 +541,26 @@ async function bootDesignApp() {
   initScansPage({
     onGoToScreen: goToScreen,
     onScansLoaded: () => {
-      clearAllMargins();
-      clearAxisAndBottomsVisuals();
-      clearAllCrownMeshes();
-      activeStepIdx = 0;
-      rebuildWizardStepsBar();
+      // ONLY reset margins/crowns when a NEW Prep scan replaces the old one.
+      // Loading/replacing the Antagonist scan preserves all active margins & crowns!
+      if (DESIGN_STATE.prepMesh !== lastPrepMeshRef) {
+        lastPrepMeshRef = DESIGN_STATE.prepMesh;
+        clearAllMargins();
+        clearAxisAndBottomsVisuals();
+        clearAllCrownMeshes();
+        soloCrownActive = false;
+        scansRoot.visible = true;
+        marginRoot.visible = true;
+        axisAnalysisRoot.visible = true;
+        activeStepIdx = 0;
+        rebuildWizardStepsBar();
+      }
+      syncLayersUI();
     }
   });
 
   initMarginModule({
     onMarginLocked: () => {
-      // Auto-advance from Step 1 (Margin) -> Step 2 (Axis) just like Exocad Wizard!
       const nextIdx = activeSteps.findIndex(s => s.id === 'axis');
       if (nextIdx !== -1) activateWizardStepByIndex(nextIdx);
       else if (activeStepIdx < activeSteps.length - 1) activateWizardStepByIndex(activeStepIdx + 1);
@@ -400,6 +585,7 @@ async function bootDesignApp() {
   await loadToothManifest();
   populateLibraryDropdown();
   updateOrderCardsUI();
+  syncLayersUI();
   requestRender();
 }
 
