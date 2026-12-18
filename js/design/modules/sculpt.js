@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Step 5: Free-Form Sculpting Module (Add / Cut / Smooth) Directly on
-   Real .GLB Tooth Vertices with Cervical Margin-Lock, Undo & Mobile Aim
+   Step 5: Tear-Free Free-Form Sculpting Module (Add / Cut / Laplacian Smooth)
+   on Welded Indexed .GLB Crown Vertices with Cervical Margin-Lock & Mobile Aim
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -13,8 +13,12 @@ import {
   controls,
   requestRender
 } from '../core/camera.js';
-import { MARGIN_STATE, syncAimUI } from './margin.js';
-import { getActiveCrownMesh, detachCrownGizmo } from './crown.js';
+import { syncAimUI } from './margin.js';
+import {
+  getActiveCrownMesh,
+  detachCrownGizmo,
+  buildVertexAdjacency
+} from './crown.js';
 
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
@@ -80,20 +84,22 @@ export function applyManualMassAtCenterAim() {
     return true;
   }
   snapshotTaken = false;
-  applyDirectSculptStroke(mesh, hits[0].point);
+  applyDirectSculptStroke(mesh, hits[0]);
   snapshotTaken = false;
   return true;
 }
 
 /**
- * Directly deforms vertices of the real `.glb` crown mesh within `massBrushRadiusMm`,
- * smoothly locking vertices within 0.45mm of the cervical margin line so margin fit stays sealed.
+ * Smooth continuous clay sculpting on the welded indexed mesh:
+ * - Add / Cut pushes along a blended surface+hit normal (prevents spikes & self-folds)
+ * - Smooth uses genuine 1-ring topological Laplacian averaging across shared neighbors
+ * - Cervical finish line stays locked
  */
-function applyDirectSculptStroke(mesh, worldHitPt) {
+function applyDirectSculptStroke(mesh, hitInfo) {
   const geo = mesh?.geometry;
   const pos = geo?.attributes?.position;
   const norm = geo?.attributes?.normal;
-  if (!pos || !norm) return;
+  if (!pos || !norm || !hitInfo) return;
 
   if (!snapshotTaken) {
     if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
@@ -102,17 +108,24 @@ function applyDirectSculptStroke(mesh, worldHitPt) {
     snapshotTaken = true;
   }
 
+  if (!mesh.userData.neighbors && geo.index) {
+    mesh.userData.neighbors = buildVertexAdjacency(geo);
+  }
+
   mesh.updateMatrixWorld(true);
-  const worldMat = mesh.matrixWorld;
-  const invMat = worldMat.clone().invert();
-  const localHit = worldHitPt.clone().applyMatrix4(invMat);
+  const invMat = mesh.matrixWorld.clone().invert();
+  const localHit = hitInfo.point.clone().applyMatrix4(invMat);
+
+  // Average hit normal in local space for stable, spike-free wax addition/removal
+  const hitLocalNorm = hitInfo.face
+    ? hitInfo.face.normal.clone().normalize()
+    : new THREE.Vector3(0, 1, 0);
 
   const avgScale = (Math.abs(mesh.scale.x) + Math.abs(mesh.scale.y) + Math.abs(mesh.scale.z)) / 3;
   const localRadius = DESIGN_STATE.massBrushRadiusMm / Math.max(0.05, avgScale);
   const rSq = localRadius * localRadius;
-  const localDelta = (DESIGN_STATE.massBrushStrengthMm * 0.34) / Math.max(0.05, avgScale);
+  const localDelta = (DESIGN_STATE.massBrushStrengthMm * 0.28) / Math.max(0.05, avgScale);
 
-  // Margin lock reference: protect bottom 12% near cervical finish line
   if (!geo.boundingBox) geo.computeBoundingBox();
   const minY = geo.boundingBox.min.y;
   const spanY = Math.max(1e-4, geo.boundingBox.max.y - minY);
@@ -120,6 +133,7 @@ function applyDirectSculptStroke(mesh, worldHitPt) {
 
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
+  const dir = new THREE.Vector3();
   const mode = DESIGN_STATE.massBrushMode;
 
   if (mode === 'add' || mode === 'remove') {
@@ -131,35 +145,51 @@ function applyDirectSculptStroke(mesh, worldHitPt) {
       if (dSq < rSq) {
         const t = 1.0 - Math.sqrt(dSq) / localRadius;
         const falloff = t * t * (3.0 - 2.0 * t);
-        const marginGuard = Math.min(1.0, (v.y - lockBand) / (spanY * 0.10));
+        const marginGuard = Math.min(1.0, (v.y - lockBand) / (spanY * 0.12));
+
         n.fromBufferAttribute(norm, i).normalize();
-        v.addScaledVector(n, sign * localDelta * falloff * marginGuard);
+        // Blend vertex normal (65%) with brush hit normal (35%) to avoid creases
+        dir.copy(n).multiplyScalar(0.65).addScaledVector(hitLocalNorm, 0.35).normalize();
+        v.addScaledVector(dir, sign * localDelta * falloff * marginGuard);
         pos.setXYZ(i, v.x, v.y, v.z);
       }
     }
   } else if (mode === 'smooth') {
-    const affected = [];
-    const avg = new THREE.Vector3();
-    let wSum = 0;
+    const neighbors = mesh.userData.neighbors;
+    const snap = new Float32Array(pos.array);
+    const alpha = Math.min(0.55, DESIGN_STATE.massBrushStrengthMm * 1.15);
+
     for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i);
-      if (v.y < lockBand) continue;
-      const dSq = v.distanceToSquared(localHit);
-      if (dSq < rSq) {
-        const t = 1.0 - Math.sqrt(dSq) / localRadius;
-        const w = t * t;
-        affected.push({ i, v: v.clone(), w });
-        avg.addScaledVector(v, w);
-        wSum += w;
+      const vx = snap[i * 3], vy = snap[i * 3 + 1], vz = snap[i * 3 + 2];
+      if (vy < lockBand) continue;
+      const dx = vx - localHit.x, dy = vy - localHit.y, dz = vz - localHit.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq >= rSq) continue;
+
+      const nbrs = neighbors ? neighbors[i] : null;
+      if (!nbrs || nbrs.length === 0) continue;
+
+      let ax = 0, ay = 0, az = 0;
+      for (let k = 0; k < nbrs.length; k++) {
+        const j3 = nbrs[k] * 3;
+        ax += snap[j3];
+        ay += snap[j3 + 1];
+        az += snap[j3 + 2];
       }
-    }
-    if (wSum > 0) {
-      avg.divideScalar(wSum);
-      const alpha = Math.min(0.45, DESIGN_STATE.massBrushStrengthMm * 0.65);
-      for (const item of affected) {
-        item.v.lerp(avg, alpha * item.w);
-        pos.setXYZ(item.i, item.v.x, item.v.y, item.v.z);
-      }
+      ax /= nbrs.length;
+      ay /= nbrs.length;
+      az /= nbrs.length;
+
+      const t = 1.0 - Math.sqrt(dSq) / localRadius;
+      const marginGuard = Math.min(1.0, (vy - lockBand) / (spanY * 0.12));
+      const w = t * t * alpha * marginGuard;
+
+      pos.setXYZ(
+        i,
+        vx + (ax - vx) * w,
+        vy + (ay - vy) * w,
+        vz + (az - vz) * w
+      );
     }
   }
 
@@ -190,7 +220,7 @@ function bindSculptPointerEvents() {
       isDraggingStroke = true;
       snapshotTaken = false;
       controls.enabled = false;
-      applyDirectSculptStroke(mesh, hits[0].point);
+      applyDirectSculptStroke(mesh, hits[0]);
       e.stopImmediatePropagation();
     }
   }, true);
@@ -214,7 +244,7 @@ function bindSculptPointerEvents() {
         brushRing.lookAt(hits[0].point.clone().add(wNorm));
       }
       brushRing.scale.setScalar(DESIGN_STATE.massBrushRadiusMm);
-      if (isDraggingStroke) applyDirectSculptStroke(mesh, hits[0].point);
+      if (isDraggingStroke) applyDirectSculptStroke(mesh, hits[0]);
       requestRender();
     } else if (!isDraggingStroke) {
       brushRing.visible = false;
@@ -263,6 +293,10 @@ function bindSculptTabControls() {
   document.getElementById('btn-clear-mass')?.addEventListener('click', () => {
     const mesh = getActiveCrownMesh();
     if (!mesh?.userData?.basePositions) return;
+    if (mesh.userData.basePositions.length !== mesh.geometry.attributes.position.array.length) {
+      showHintBanner('ℹ️ Reset unavailable after hollow merge — use Undo', true, 2200);
+      return;
+    }
     mesh.userData.undoStack.push(new Float32Array(mesh.geometry.attributes.position.array));
     mesh.geometry.attributes.position.array.set(mesh.userData.basePositions);
     mesh.geometry.attributes.position.needsUpdate = true;
