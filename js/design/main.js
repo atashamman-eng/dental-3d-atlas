@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v61)
-   Zero Default Teeth • Antagonist Layers Sheet • Hollow Merge & Solo View
+   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v62)
+   Exocad Yellow Sizing/Sculpt • Exocad Sage-Green Final / Solo Crown View
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -96,6 +96,7 @@ if (tg) {
 
 DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.0;
 DESIGN_STATE.currentWizardStep = 'margin';
+DESIGN_STATE.soloCrownActive = false;
 
 // =========================================================================
 // Dynamic Exocad Wizard Step Sequences (Filtered strictly by Page 1 Order)
@@ -234,12 +235,19 @@ function setSoloCrownMode(enable) {
   }
 
   soloCrownActive = Boolean(enable);
+  DESIGN_STATE.soloCrownActive = soloCrownActive;
+
   if (soloCrownActive) {
+    // Turn off occlusal heatmap in Solo view so Exocad sage-green shows cleanly
+    DESIGN_STATE.heatmapEnabled = false;
+    document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
+
     scansRoot.visible = false;
     marginRoot.visible = false;
     axisAnalysisRoot.visible = false;
     restorationsRoot.visible = true;
     detachCrownGizmo();
+    refreshAllCrownMaterials();
     fitCameraToMeshes([restorationsRoot]);
     showHintBanner('👑 <b>Solo Crown View</b> — Rotate 360° to inspect outer anatomy & hollow intaglio!', true, 3200);
   } else {
@@ -247,6 +255,7 @@ function setSoloCrownMode(enable) {
     marginRoot.visible = true;
     axisAnalysisRoot.visible = true;
     restorationsRoot.visible = true;
+    refreshAllCrownMaterials();
     fitCameraToActiveScene();
   }
   syncLayersUI();
@@ -293,7 +302,6 @@ async function activateWizardStepByIndex(idx) {
     document.getElementById('margin-dpad-panel')?.classList.remove('visible');
   }
 
-  // Exit solo view automatically when going back to earlier design steps
   if (step.id !== 'export' && soloCrownActive) {
     setSoloCrownMode(false);
   }
@@ -318,6 +326,12 @@ async function activateWizardStepByIndex(idx) {
   }
   if (step.id !== 'axis' && step.id !== 'bottoms') {
     clearAxisAndBottomsVisuals();
+  }
+
+  // Clear heatmap when leaving Contacts for Export so Exocad sage-green displays cleanly
+  if (step.id === 'export' && DESIGN_STATE.heatmapEnabled) {
+    DESIGN_STATE.heatmapEnabled = false;
+    document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
   }
 
   if (step.id === 'margin') {
@@ -347,6 +361,8 @@ async function activateWizardStepByIndex(idx) {
     refreshExportQcSummary();
   }
 
+  // Switch crown shade smoothly (Exocad Yellow in Anatomy/Sculpt <-> Exocad Sage Green in Export/Solo)
+  refreshAllCrownMaterials();
   syncLayersUI();
   syncAimUI();
   requestRender();
@@ -435,7 +451,6 @@ function bindNavigationAndWizardFooter() {
     }
   });
 
-  // Step 4 & Step 6 Quick Antagonist Controls
   document.getElementById('btn-toggle-antag-quick')?.addEventListener('click', toggleAntagonistVisibility);
   document.getElementById('btn-contacts-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
   document.getElementById('btn-contacts-load-antag')?.addEventListener('click', () => {
@@ -541,14 +556,13 @@ async function bootDesignApp() {
   initScansPage({
     onGoToScreen: goToScreen,
     onScansLoaded: () => {
-      // ONLY reset margins/crowns when a NEW Prep scan replaces the old one.
-      // Loading/replacing the Antagonist scan preserves all active margins & crowns!
       if (DESIGN_STATE.prepMesh !== lastPrepMeshRef) {
         lastPrepMeshRef = DESIGN_STATE.prepMesh;
         clearAllMargins();
         clearAxisAndBottomsVisuals();
         clearAllCrownMeshes();
         soloCrownActive = false;
+        DESIGN_STATE.soloCrownActive = false;
         scansRoot.visible = true;
         marginRoot.visible = true;
         axisAnalysisRoot.visible = true;
