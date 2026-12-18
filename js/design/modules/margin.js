@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Margin Controller — Float64 κ₂ Auto Ridge, Smooth BVH-Projected Spline,
-   Sleek Thin Margin Line, Reliable Lock, Mobile Aim & D-Pad Micro-Editor
+   Step 1: Margin Line Module — Zero Default Teeth, Smooth BVH-Projected Line,
+   κ₂ Auto Ridge Walk, Laplacian Smooth, Mobile Aim & Micro D-Pad
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -14,7 +14,6 @@ import {
   renderer,
   controls,
   marginRoot,
-  axisAnalysisRoot,
   requestRender
 } from '../core/camera.js';
 import { getPrepMesh } from '../core/loader.js';
@@ -26,16 +25,12 @@ import {
 import {
   proposeMarginLoop,
   snapPointToSurfaceOrRidge,
-  validateMarginLine,
-  suggestInsertionAxis,
-  runUndercutScanAndBlockout,
-  extractCertifiedClosedPrepDie
+  validateMarginLine
 } from '../../scan/cad/margin_engine.js';
 
 const raycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
-// Sleek, crisp CAD handle & thin margin tube styling
 const handleGeo = new THREE.SphereGeometry(0.15, 16, 16);
 const matHandleNormal = new THREE.MeshBasicMaterial({ color: 0x00e676 });
 const matHandleFirst = new THREE.MeshBasicMaterial({ color: 0x00e5ff });
@@ -47,23 +42,6 @@ const matTubeWarn = new THREE.MeshBasicMaterial({ color: 0xffb300 });
 const matTubeFail = new THREE.MeshBasicMaterial({ color: 0xff2a4b });
 const matTubeLocked = new THREE.MeshBasicMaterial({ color: 0x00d2ff });
 
-const matUndercutOverlay = new THREE.MeshBasicMaterial({
-  color: 0xff2a4b,
-  transparent: true,
-  opacity: 0.72,
-  side: THREE.DoubleSide,
-  depthWrite: false
-});
-
-const matBlockoutWax = new THREE.MeshPhongMaterial({
-  color: 0x9b59b6,
-  emissive: 0x3b185f,
-  transparent: true,
-  opacity: 0.48,
-  side: THREE.DoubleSide,
-  depthWrite: false
-});
-
 const NUDGE_STEPS = [
   { label: '50\n0.5mm', mm: 0.50 },
   { label: '20\n0.2mm', mm: 0.20 },
@@ -72,7 +50,7 @@ const NUDGE_STEPS = [
 
 export const MARGIN_STATE = {
   mode: 'manual',            // 'manual' | 'auto'
-  selectedFdi: 16,
+  selectedFdi: null,         // Strictly null until user selects a tooth on FDI chart!
   desiredPointCount: 8,
   awaitingSeedTap: false,
   awaitingNextManualTap: false,
@@ -81,14 +59,13 @@ export const MARGIN_STATE = {
   isLocked: false,
   targetMesh: null,
   mmScale: 1.0,
-  roiCache: null,            // { count, pos, norm, submesh, bvh, curvatures }
-  denseMarginPolyline: [],   // Smooth BVH-projected surface polyline (for Die & SDF)
+  roiCache: null,
+  denseMarginPolyline: [],
   marginValidation: null,
   insertionAxis: null,
   undercutAreaMm2: 0,
   undercutMaxDepthMm: 0,
   prepDie: null,
-  showUndercutOverlay: false,
   controlPoints: [],
   controlNormals: [],
   handleMeshes: [],
@@ -116,8 +93,6 @@ const btnConfirmAim = document.getElementById('btn-confirm-aim');
 const btnModeManual = document.getElementById('btn-mode-manual');
 const btnModeAuto = document.getElementById('btn-mode-auto');
 const autoPtCountBarEl = document.getElementById('auto-pt-count-bar');
-const btnToggleUndercut = document.getElementById('btn-toggle-undercut');
-const btnToggleUndercutDpad = document.getElementById('btn-toggle-undercut-dpad');
 
 export function initMarginModule(cbs = {}) {
   callbacks = { ...callbacks, ...cbs };
@@ -134,26 +109,11 @@ function computeMeshMmScale(mesh) {
   return maxDim / 65.0;
 }
 
-function clearAxisAndUndercutVisuals() {
-  while (axisAnalysisRoot.children.length > 0) {
-    const child = axisAnalysisRoot.children[0];
-    axisAnalysisRoot.remove(child);
-    if (child.geometry) child.geometry.dispose();
-  }
-}
-
-/**
- * Generates a butter-smooth, non-stair-stepped margin curve directly hugged
- * onto the 3D scan surface via Float64MeshBVH projection + tangential smoothing.
- * Also returns a uniformly spaced polyline (~0.42 mm step) so geometric
- * self-intersection validation never false-triggers on micro-triangles.
- */
 function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, mm) {
   const curve = new THREE.CatmullRomCurve3(controlPts, isClosed, 'centripetal', 0.5);
   const approxLenWorld = Math.max(0.5 * mm, curve.getLength());
   const approxLenMm = approxLenWorld / (mm || 1.0);
 
-  // High-res smooth curve for visual rendering
   const renderCount = Math.min(180, Math.max(40, controlPts.length * 10));
   const rawPts = isClosed ? curve.getSpacedPoints(renderCount).slice(0, renderCount) : curve.getSpacedPoints(renderCount);
   const bvh = roi?.bvh || null;
@@ -165,7 +125,6 @@ function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, 
   });
 
   if (bvh) {
-    // 2 lightweight smooth + exact BVH surface projection passes
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < smoothPts.length; i++) {
         const cp = bvh.closestPointOnMesh(smoothPts[i].x, smoothPts[i].y, smoothPts[i].z);
@@ -191,9 +150,8 @@ function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, 
     }
   }
 
-  // Uniform ~0.42mm resampled surface polyline for clean validation & Prep Die extraction
   const smoothCurve = new THREE.CatmullRomCurve3(smoothPts, isClosed, 'centripetal', 0.5);
-  const valCount = Math.max(12, Math.min(64, Math.round(approxLenMm / 0.42)));
+  const valCount = Math.max(16, Math.min(80, Math.round(approxLenMm / 0.38)));
   const valPts = isClosed
     ? smoothCurve.getSpacedPoints(valCount).slice(0, valCount)
     : smoothCurve.getSpacedPoints(valCount);
@@ -205,11 +163,7 @@ function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, 
     }
   }
 
-  return {
-    renderPoints: smoothPts,
-    renderNormals: smoothNorms,
-    validationPoints: valPts
-  };
+  return { renderPoints: smoothPts, renderNormals: smoothNorms, validationPoints: valPts };
 }
 
 export function saveCurrentMarginEntry() {
@@ -231,18 +185,25 @@ export function saveCurrentMarginEntry() {
 }
 
 function announceSeedPrompt(fdi) {
+  if (!fdi) return;
   if (MARGIN_STATE.mode === 'manual') {
-    showHintBanner(`✏️ <b>Tooth #${fdi} (Manual)</b> — Tap finish line for <b>Pt 1</b>, place points around tooth, then tap cyan <b>Pt 1</b> to close.`, true, 4200);
+    showHintBanner(`✏️ <b>Tooth #${fdi} (Manual)</b> — Tap finish line for <b>Pt 1</b>, trace around tooth, then tap cyan <b>Pt 1</b> to close.`, true, 4200);
   } else {
-    showHintBanner(`🤖 <b>Tooth #${fdi} (Auto κ₂ Ridge)</b> — Tap <b>1 seed point</b> on the tooth finish line to auto-trace ${MARGIN_STATE.desiredPointCount} anchors.`, true, 4200);
+    showHintBanner(`🤖 <b>Tooth #${fdi} (Auto κ₂ Ridge)</b> — Tap <b>1 seed point</b> on finish line to auto-trace ${MARGIN_STATE.desiredPointCount} anchors.`, true, 4200);
   }
 }
 
 export function armMarginIfEmpty() {
   const prep = getPrepMesh();
-  if (!prep) return;
-  const fdi = DESIGN_STATE.activeFdi || Object.keys(DESIGN_STATE.orderTeeth).map(Number)[0] || 16;
+  const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
+  if (!prep || fdis.length === 0) return;
+
+  const fdi = DESIGN_STATE.activeFdi && DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]
+    ? DESIGN_STATE.activeFdi
+    : fdis[0];
+  DESIGN_STATE.activeFdi = fdi;
   MARGIN_STATE.selectedFdi = fdi;
+
   const saved = MARGIN_STATE.savedMargins.get(fdi);
   if ((!saved || saved.controlPoints.length === 0) && MARGIN_STATE.controlPoints.length === 0) {
     MARGIN_STATE.awaitingSeedTap = true;
@@ -255,15 +216,12 @@ export function armMarginIfEmpty() {
 }
 
 export function selectUnitForMargin(fdi, autoStartPick = false) {
-  const numFdi = Number(fdi) || 16;
+  const numFdi = Number(fdi);
+  if (!numFdi) return;
   saveCurrentMarginEntry();
 
   DESIGN_STATE.activeFdi = numFdi;
   MARGIN_STATE.selectedFdi = numFdi;
-  clearAxisAndUndercutVisuals();
-  MARGIN_STATE.showUndercutOverlay = false;
-  btnToggleUndercut?.classList.remove('active');
-  btnToggleUndercutDpad?.classList.remove('active');
 
   const entry = MARGIN_STATE.savedMargins.get(numFdi);
   if (entry && entry.controlPoints.length > 0 && !autoStartPick) {
@@ -303,9 +261,7 @@ export function selectUnitForMargin(fdi, autoStartPick = false) {
   syncUnitChipsAndLabels();
   syncAimUI();
 
-  if (MARGIN_STATE.awaitingSeedTap) {
-    announceSeedPrompt(numFdi);
-  }
+  if (MARGIN_STATE.awaitingSeedTap) announceSeedPrompt(numFdi);
 }
 
 export function startMarginPickForActiveUnit() {
@@ -314,23 +270,75 @@ export function startMarginPickForActiveUnit() {
     showHintBanner('⚠️ Please load a 3D Prep Scan or Demo first!', true, 2400);
     return;
   }
-  const fdi = DESIGN_STATE.activeFdi || Object.keys(DESIGN_STATE.orderTeeth).map(Number)[0] || 16;
+  const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
+  if (fdis.length === 0) {
+    showHintBanner('⚠️ Please select a tooth on Page 1 (Order) first!', true, 2600);
+    return;
+  }
+  const fdi = DESIGN_STATE.activeFdi && DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]
+    ? DESIGN_STATE.activeFdi
+    : fdis[0];
   MARGIN_STATE.savedMargins.delete(fdi);
   selectUnitForMargin(fdi, true);
 }
 
+export function smoothCurrentMarginLoop() {
+  const N = MARGIN_STATE.controlPoints.length;
+  if (N < 4 || MARGIN_STATE.isLocked) {
+    showHintBanner('⚠️ Need at least 4 unlocked margin points to smooth.', true, 2000);
+    return;
+  }
+
+  const nextPts = MARGIN_STATE.controlPoints.map(p => p.clone());
+  for (let i = 0; i < N; i++) {
+    if (!MARGIN_STATE.isClosed && (i === 0 || i === N - 1)) continue;
+    const prev = MARGIN_STATE.controlPoints[(i - 1 + N) % N];
+    const curr = MARGIN_STATE.controlPoints[i];
+    const next = MARGIN_STATE.controlPoints[(i + 1) % N];
+    const avg = new THREE.Vector3(
+      curr.x * 0.50 + (prev.x + next.x) * 0.25,
+      curr.y * 0.50 + (prev.y + next.y) * 0.25,
+      curr.z * 0.50 + (prev.z + next.z) * 0.25
+    );
+    const snapped = snap3DPointToCachedRoi(avg, MARGIN_STATE.controlNormals[i], false);
+    nextPts[i].copy(snapped.point);
+    MARGIN_STATE.controlNormals[i].copy(snapped.normal);
+  }
+  MARGIN_STATE.controlPoints = nextPts;
+  rebuildMargin3DObjects(true);
+  saveCurrentMarginEntry();
+  syncUnitChipsAndLabels();
+  callbacks.onMarginUpdated();
+  showHintBanner('〰 Margin curve smoothed & projected onto scan', true, 2000);
+}
+
 export function syncUnitChipsAndLabels() {
   const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
-  if (fdis.length === 0) {
-    DESIGN_STATE.orderTeeth[16] = 'crown';
-    fdis.push(16);
+  const container = document.getElementById('unit-chips-container');
+
+  // Remove any stale saved margins for teeth the user deselected
+  for (const savedFdi of Array.from(MARGIN_STATE.savedMargins.keys())) {
+    if (!DESIGN_STATE.orderTeeth[savedFdi]) {
+      MARGIN_STATE.savedMargins.delete(savedFdi);
+    }
   }
-  if (!DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]) {
+
+  if (fdis.length === 0) {
+    DESIGN_STATE.activeFdi = null;
+    MARGIN_STATE.selectedFdi = null;
+    if (container) container.innerHTML = '';
+    const labelEl = document.getElementById('margin-unit-label');
+    if (labelEl) labelEl.textContent = 'No tooth selected';
+    const valEl = document.getElementById('margin-val-badge');
+    if (valEl) valEl.textContent = 'Select tooth in Order';
+    return;
+  }
+
+  if (!DESIGN_STATE.activeFdi || !DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]) {
     DESIGN_STATE.activeFdi = fdis[0];
   }
   MARGIN_STATE.selectedFdi = DESIGN_STATE.activeFdi;
 
-  const container = document.getElementById('unit-chips-container');
   if (container) {
     container.innerHTML = '';
     fdis.forEach(fdi => {
@@ -338,8 +346,8 @@ export function syncUnitChipsAndLabels() {
       const meta = RESTORATION_META[rtype] || RESTORATION_META.crown;
       const saved = MARGIN_STATE.savedMargins.get(fdi);
       let badge = '';
-      if (saved?.isLocked) badge = ' 👑';
-      else if (saved?.isClosed) badge = saved.marginValidation?.passed === false ? ' ⚠️' : ' ✅';
+      if (saved?.isLocked) badge = ' 🔒';
+      else if (saved?.isClosed) badge = ' ✅';
       else if (saved?.controlPoints?.length) badge = ` (${saved.controlPoints.length})`;
 
       const chip = document.createElement('button');
@@ -360,18 +368,14 @@ export function syncUnitChipsAndLabels() {
   if (valEl) {
     const cnt = MARGIN_STATE.controlPoints.length;
     if (cnt === 0) {
-      valEl.textContent = MARGIN_STATE.mode === 'auto'
-        ? 'Tap 1 seed point on tooth'
-        : 'Tap finish line for Pt 1';
+      valEl.textContent = MARGIN_STATE.mode === 'auto' ? 'Tap 1 seed point on tooth' : 'Tap finish line for Pt 1';
     } else if (MARGIN_STATE.isLocked) {
       valEl.textContent = `🔒 Locked (${cnt} Pts)`;
-    } else if (MARGIN_STATE.isClosed && MARGIN_STATE.marginValidation) {
-      const v = MARGIN_STATE.marginValidation;
-      valEl.textContent = v.passed
-        ? `✅ ${cnt} Pts • ${v.perimeterMm.toFixed(1)}mm`
-        : `⚠️ ${v.hardFailures.join(', ')}`;
+    } else if (MARGIN_STATE.isClosed) {
+      const perim = MARGIN_STATE.marginValidation?.perimeterMm;
+      valEl.textContent = perim ? `✅ Closed (${cnt} Pts • ${perim.toFixed(1)}mm)` : `✅ Closed (${cnt} Pts)`;
     } else {
-      valEl.textContent = `${cnt} Pts (${MARGIN_STATE.isClosed ? 'Closed' : 'Tap Pt 1 to Close'})`;
+      valEl.textContent = `${cnt} Pts (Tap Pt 1 to Close)`;
     }
   }
 }
@@ -409,83 +413,9 @@ export function toggleMobileAimMode(forceState) {
   const sculptAim = callbacks.getSculptAimStatus();
   if (MARGIN_STATE.mobileAimEnabled && !sculptAim.active && MARGIN_STATE.controlPoints.length === 0) {
     MARGIN_STATE.awaitingSeedTap = true;
-    showHintBanner(`📱 <b>Aim Active (#${MARGIN_STATE.selectedFdi})</b> — Align (+) on finish line & tap <b>🎯</b>`, true);
+    showHintBanner(`📱 <b>Aim Active (#${MARGIN_STATE.selectedFdi || ''})</b> — Align (+) on finish line & tap <b>🎯</b>`, true);
   }
   syncAimUI();
-}
-
-export function runFibonacciInsertionAxisAndDieExtraction(showVisuals = true) {
-  if (MARGIN_STATE.controlPoints.length < 3) {
-    showHintBanner('⚠️ Place at least 3 margin points before computing Insertion Axis.', true, 2400);
-    return null;
-  }
-
-  const roi = MARGIN_STATE.roiCache;
-  if (!roi?.submesh) return null;
-
-  const polyline = MARGIN_STATE.denseMarginPolyline.length >= 6
-    ? MARGIN_STATE.denseMarginPolyline
-    : MARGIN_STATE.controlPoints;
-
-  const camUpHint = camera.position.clone().sub(polyline[0]).normalize();
-  const axisResult = suggestInsertionAxis(roi.submesh, roi.bvh, polyline, camUpHint, DESIGN_STATE.params.draftAngleDeg || 2.0);
-
-  MARGIN_STATE.insertionAxis = axisResult.axis.clone();
-  const ucResult = runUndercutScanAndBlockout(roi.submesh, roi.bvh, polyline, axisResult.axis, DESIGN_STATE.params.draftAngleDeg || 2.0);
-  MARGIN_STATE.undercutAreaMm2 = ucResult.undercutAreaMm2;
-  MARGIN_STATE.undercutMaxDepthMm = ucResult.maxDepthMm;
-
-  const closedDie = extractCertifiedClosedPrepDie(roi.submesh, polyline, axisResult.axis);
-  if (closedDie) MARGIN_STATE.prepDie = closedDie;
-
-  if (showVisuals) {
-    MARGIN_STATE.showUndercutOverlay = true;
-    btnToggleUndercut?.classList.add('active');
-    btnToggleUndercutDpad?.classList.add('active');
-    renderAxisAndUndercutVisuals(axisResult, ucResult);
-    const dieTag = closedDie?.isCertifiedWatertight ? '✅ Closed Die' : 'Die Ready';
-    showHintBanner(
-      `📐 <b>Axis Tilt ${axisResult.tiltDeg.toFixed(1)}°</b> • Undercut: <b>${ucResult.undercutAreaMm2.toFixed(2)} mm²</b> (Depth ${ucResult.maxDepthMm.toFixed(2)}mm) • ${dieTag}`,
-      true,
-      4200
-    );
-  } else if (MARGIN_STATE.showUndercutOverlay) {
-    renderAxisAndUndercutVisuals(axisResult, ucResult);
-  }
-
-  saveCurrentMarginEntry();
-  syncUnitChipsAndLabels();
-  callbacks.onMarginUpdated();
-  return { axisResult, ucResult, closedDie };
-}
-
-function renderAxisAndUndercutVisuals(axisResult, ucResult) {
-  clearAxisAndUndercutVisuals();
-  if (!MARGIN_STATE.showUndercutOverlay || !axisResult) {
-    requestRender();
-    return;
-  }
-
-  const mm = MARGIN_STATE.mmScale || 1.0;
-  const origin = axisResult.center.clone().addScaledVector(axisResult.axis, 1.0 * mm);
-  const arrow = new THREE.ArrowHelper(axisResult.axis, origin, 7.2 * mm, 0x00e5ff, 1.5 * mm, 0.85 * mm);
-  axisAnalysisRoot.add(arrow);
-
-  if (ucResult && ucResult.undercutPositions.length >= 9) {
-    const uGeo = new THREE.BufferGeometry();
-    uGeo.setAttribute('position', new THREE.BufferAttribute(ucResult.undercutPositions, 3));
-    uGeo.computeVertexNormals();
-    axisAnalysisRoot.add(new THREE.Mesh(uGeo, matUndercutOverlay));
-  }
-
-  if (ucResult && ucResult.blockoutPositions.length >= 9) {
-    const bGeo = new THREE.BufferGeometry();
-    bGeo.setAttribute('position', new THREE.BufferAttribute(ucResult.blockoutPositions, 3));
-    bGeo.computeVertexNormals();
-    axisAnalysisRoot.add(new THREE.Mesh(bGeo, matBlockoutWax));
-  }
-
-  requestRender();
 }
 
 function buildFullFloat64RoiAroundPoint(mesh, hitPoint, radiusMm = 11.5) {
@@ -568,6 +498,13 @@ function isPointNearFirstPoint(candidate3D, clientX, clientY) {
 }
 
 function handleFirstToothPointHit(targetMesh, hitInfo) {
+  if (!MARGIN_STATE.selectedFdi) {
+    const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
+    if (fdis.length === 0) return;
+    MARGIN_STATE.selectedFdi = fdis[0];
+    DESIGN_STATE.activeFdi = fdis[0];
+  }
+
   MARGIN_STATE.awaitingSeedTap = false;
   MARGIN_STATE.targetMesh = targetMesh;
   MARGIN_STATE.mmScale = computeMeshMmScale(targetMesh);
@@ -607,14 +544,8 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     updateDpadHeaderUI();
     dpadPanelEl?.classList.add('visible');
 
-    runFibonacciInsertionAxisAndDieExtraction(false);
-
-    const val = MARGIN_STATE.marginValidation;
-    const valBadge = val?.passed
-      ? `✅ Valid (${val.perimeterMm.toFixed(1)}mm • Fit ${val.maxOffSurfaceUm.toFixed(0)}µm)`
-      : `⚠️ Check loop`;
     const confPct = Math.round((proposed.meanConfidence || 0.7) * 100);
-    showHintBanner(`🤖 <b>κ₂ Crest Walk (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> • ${valBadge}`, true, 4200);
+    showHintBanner(`🤖 <b>Auto κ₂ Margin (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> — Adjust with D-Pad or tap <b>✅ Lock</b>`, true, 4200);
   } else {
     const magnet = snap3DPointToCachedRoi(hitPoint, hitNormal, true);
     MARGIN_STATE.controlPoints = [magnet.point];
@@ -627,7 +558,7 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     updateDpadHeaderUI();
     dpadPanelEl?.classList.add('visible');
     showHintBanner(
-      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Snapped)' : ''}!</b> Tap next points around tooth, then tap cyan <b>Pt 1</b> to close.`,
+      `✅ <b>Pt 1 placed${magnet.snappedToRidge ? ' (κ₂ Snapped)' : ''}!</b> Tap around tooth, then tap cyan <b>Pt 1</b> to close.`,
       true,
       3800
     );
@@ -648,18 +579,11 @@ export function closeManualMarginLoop() {
   MARGIN_STATE.awaitingNextManualTap = false;
   rebuildMargin3DObjects(true);
   updateDpadHeaderUI();
-
-  runFibonacciInsertionAxisAndDieExtraction(false);
   saveCurrentMarginEntry();
   syncUnitChipsAndLabels();
   syncAimUI();
   callbacks.onMarginUpdated();
-
-  const val = MARGIN_STATE.marginValidation;
-  const valStr = val?.passed
-    ? `✅ Smooth & Valid (${val.perimeterMm.toFixed(1)}mm • ${val.maxOffSurfaceUm.toFixed(0)}µm)`
-    : `⚠️ Check loop (${(val?.hardFailures || []).join(', ')})`;
-  showHintBanner(`🔗 <b>Margin Closed</b> • ${valStr} • Tap <b>✅ Lock & Build</b>`, true, 3800);
+  showHintBanner('🔗 <b>Margin Closed</b> — Fine-tune points or tap <b>✅ Lock</b> to continue to Insertion Axis.', true, 3600);
 }
 
 export function deleteMarginByFdi(fdi) {
@@ -675,7 +599,6 @@ export function deleteMarginByFdi(fdi) {
     MARGIN_STATE.prepDie = null;
     MARGIN_STATE.awaitingSeedTap = Boolean(getPrepMesh());
     MARGIN_STATE.awaitingNextManualTap = false;
-    clearAxisAndUndercutVisuals();
     rebuildMargin3DObjects(false);
     dpadPanelEl?.classList.remove('visible');
   }
@@ -698,8 +621,6 @@ export function clearAllMargins() {
   MARGIN_STATE.isLocked = false;
   MARGIN_STATE.awaitingSeedTap = false;
   MARGIN_STATE.awaitingNextManualTap = false;
-  MARGIN_STATE.showUndercutOverlay = false;
-  clearAxisAndUndercutVisuals();
   rebuildMargin3DObjects(false);
   dpadPanelEl?.classList.remove('visible');
   syncUnitChipsAndLabels();
@@ -717,17 +638,16 @@ export function rebuildMargin3DObjects(runSurfaceSnapAndValidate = true) {
 
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
 
-  // Render other saved teeth margins (sleek thin cyan line)
   MARGIN_STATE.savedMargins.forEach((entry, fdi) => {
     if (fdi === MARGIN_STATE.selectedFdi) return;
     const ptsToDraw = entry.controlPoints?.length >= 2 ? entry.controlPoints : [];
     if (ptsToDraw.length >= 2) {
       const smooth = buildSmoothSurfaceMarginCurve(ptsToDraw, entry.controlNormals || [], entry.isClosed, entry.roiCache, mm);
       const elevated = smooth.renderPoints.map((p, i) =>
-        p.clone().addScaledVector(smooth.renderNormals[i] || new THREE.Vector3(0, 1, 0), 0.045 * mm)
+        p.clone().addScaledVector(smooth.renderNormals[i] || new THREE.Vector3(0, 1, 0), 0.042 * mm)
       );
       const curve = new THREE.CatmullRomCurve3(elevated, entry.isClosed, 'centripetal', 0.5);
-      const tubeGeo = new THREE.TubeGeometry(curve, Math.min(200, Math.max(48, elevated.length)), 0.044 * mm, 8, entry.isClosed);
+      const tubeGeo = new THREE.TubeGeometry(curve, Math.min(200, Math.max(48, elevated.length)), 0.042 * mm, 8, entry.isClosed);
       marginRoot.add(new THREE.Mesh(tubeGeo, matTubeLocked));
     }
   });
@@ -736,7 +656,6 @@ export function rebuildMargin3DObjects(runSurfaceSnapAndValidate = true) {
   const norms = MARGIN_STATE.controlNormals;
   if (pts.length === 0) { requestRender(); return; }
 
-  // Sleek control point handles
   pts.forEach((pt, idx) => {
     const isSelected = !MARGIN_STATE.isLocked && idx === MARGIN_STATE.activePointIdx;
     const isFirstTarget = !MARGIN_STATE.isClosed && idx === 0 && pts.length >= 3;
@@ -773,12 +692,12 @@ export function rebuildMargin3DObjects(runSurfaceSnapAndValidate = true) {
 
     const elevated = drawPts.map((p, i) => {
       const n = (drawNorms[i] || norms[0] || new THREE.Vector3(0, 1, 0)).clone().normalize();
-      return p.clone().addScaledVector(n, 0.045 * mm);
+      return p.clone().addScaledVector(n, 0.042 * mm);
     });
 
     const curve = new THREE.CatmullRomCurve3(elevated, MARGIN_STATE.isClosed, 'centripetal', 0.5);
     const tubeSegs = Math.min(220, Math.max(64, pts.length * 14));
-    const tubeGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.048 * mm, 10, MARGIN_STATE.isClosed);
+    const tubeGeo = new THREE.TubeGeometry(curve, tubeSegs, 0.046 * mm, 10, MARGIN_STATE.isClosed);
 
     let tubeMat = matTubeEditing;
     if (MARGIN_STATE.isLocked) tubeMat = matTubeLocked;
@@ -850,9 +769,7 @@ function updateDpadHeaderUI() {
   if (!dpadTitleEl) return;
   const fdiLabel = MARGIN_STATE.selectedFdi ? `#${MARGIN_STATE.selectedFdi}` : 'Tooth';
   const totalPts = MARGIN_STATE.controlPoints.length;
-  const valMark = MARGIN_STATE.marginValidation
-    ? (MARGIN_STATE.marginValidation.passed ? ' ✅' : ' ⚠️')
-    : '';
+  const valMark = MARGIN_STATE.isClosed ? ' ✅' : '';
   dpadTitleEl.textContent = `🦷 ${fdiLabel} • Pt ${MARGIN_STATE.activePointIdx + 1}/${totalPts}${valMark}`;
 
   if (btnCloseLoop) {
@@ -860,7 +777,7 @@ function updateDpadHeaderUI() {
     btnCloseLoop.textContent = MARGIN_STATE.isClosed ? '🔓 Open' : '🔗 Close';
   }
   if (btnLockMargin) {
-    btnLockMargin.textContent = MARGIN_STATE.isLocked ? '🔓 Unlock' : '✅ Lock & Build';
+    btnLockMargin.textContent = MARGIN_STATE.isLocked ? '🔓 Unlock' : '✅ Lock';
     btnLockMargin.classList.toggle('locked', MARGIN_STATE.isLocked);
   }
 }
@@ -1032,22 +949,12 @@ function setMarginPointCount(newCount) {
 
 export function lockOrUnlockCurrentMargin() {
   if (MARGIN_STATE.controlPoints.length < 3) {
-    showHintBanner('⚠️ Place at least 3 margin points before locking!', true, 2400);
+    showHintBanner('⚠️ Place at least 3 margin points before locking!', true, 2200);
     return;
   }
 
   MARGIN_STATE.isClosed = true;
-  rebuildMargin3DObjects(true);
-
   MARGIN_STATE.isLocked = !MARGIN_STATE.isLocked;
-  if (MARGIN_STATE.isLocked) {
-    runFibonacciInsertionAxisAndDieExtraction(false);
-    MARGIN_STATE.showUndercutOverlay = false;
-    btnToggleUndercut?.classList.remove('active');
-    btnToggleUndercutDpad?.classList.remove('active');
-    clearAxisAndUndercutVisuals();
-  }
-
   rebuildMargin3DObjects(true);
   updateDpadHeaderUI();
   saveCurrentMarginEntry();
@@ -1225,7 +1132,7 @@ function bindMarginAndDpadControls() {
     }
     syncUnitChipsAndLabels();
     syncAimUI();
-    announceSeedPrompt(MARGIN_STATE.selectedFdi || 16);
+    announceSeedPrompt(MARGIN_STATE.selectedFdi);
   };
 
   btnModeManual?.addEventListener('click', () => setMode('manual'));
@@ -1245,27 +1152,12 @@ function bindMarginAndDpadControls() {
     }
   });
 
-  const handleToggleUndercut = () => {
-    MARGIN_STATE.showUndercutOverlay = !MARGIN_STATE.showUndercutOverlay;
-    btnToggleUndercut?.classList.toggle('active', MARGIN_STATE.showUndercutOverlay);
-    btnToggleUndercutDpad?.classList.toggle('active', MARGIN_STATE.showUndercutOverlay);
-    if (MARGIN_STATE.showUndercutOverlay) {
-      runFibonacciInsertionAxisAndDieExtraction(true);
-    } else {
-      clearAxisAndUndercutVisuals();
-      requestRender();
-    }
-  };
-
-  document.getElementById('btn-auto-axis')?.addEventListener('click', () => runFibonacciInsertionAxisAndDieExtraction(true));
-  document.getElementById('btn-auto-axis-dpad')?.addEventListener('click', () => runFibonacciInsertionAxisAndDieExtraction(true));
-  btnToggleUndercut?.addEventListener('click', handleToggleUndercut);
-  btnToggleUndercutDpad?.addEventListener('click', handleToggleUndercut);
+  document.getElementById('btn-smooth-margin')?.addEventListener('click', smoothCurrentMarginLoop);
+  document.getElementById('btn-smooth-margin-dpad')?.addEventListener('click', smoothCurrentMarginLoop);
 
   document.getElementById('btn-add-pt')?.addEventListener('click', addControlPointAfterActive);
   document.getElementById('btn-del-pt')?.addEventListener('click', deleteActiveControlPoint);
   document.getElementById('btn-lock-margin')?.addEventListener('click', lockOrUnlockCurrentMargin);
-  document.getElementById('btn-lock-margin-tab')?.addEventListener('click', lockOrUnlockCurrentMargin);
 
   btnCloseLoop?.addEventListener('click', () => {
     if (MARGIN_STATE.isClosed) {
@@ -1279,6 +1171,7 @@ function bindMarginAndDpadControls() {
 
   document.getElementById('btn-collapse-dpad')?.addEventListener('click', () => dpadPanelEl?.classList.toggle('minimized'));
   document.getElementById('btn-close-dpad')?.addEventListener('click', () => dpadPanelEl?.classList.remove('visible'));
+  document.getElementById('btn-dpad-done')?.addEventListener('click', () => dpadPanelEl?.classList.remove('visible'));
   document.getElementById('btn-delete-whole-margin')?.addEventListener('click', () => deleteMarginByFdi(MARGIN_STATE.selectedFdi));
   document.getElementById('btn-repick-margin')?.addEventListener('click', startMarginPickForActiveUnit);
 
