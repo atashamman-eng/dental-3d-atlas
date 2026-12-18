@@ -6,7 +6,7 @@
   <title>3D Dental CAD Designer</title>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./css/design.css?v=60" />
+  <link rel="stylesheet" href="./css/design.css?v=61" />
 
   <script type="importmap">
     {
@@ -21,26 +21,26 @@
         "./js/scan/cad/margin_engine.js": "./js/scan/cad/margin_engine.js?v=47",
         "./js/scan/cad/sdf_mc.js": "./js/scan/cad/sdf_mc.js?v=48",
         "./js/scan/cad/crown_engine.js": "./js/scan/cad/crown_engine.js?v=48",
-        "./js/design/main.js": "./js/design/main.js?v=60",
-        "./js/design/core/state.js": "./js/design/core/state.js?v=60",
-        "./js/design/core/materials.js": "./js/design/core/materials.js?v=60",
-        "./js/design/core/params.js": "./js/design/core/params.js?v=60",
-        "./js/design/core/camera.js": "./js/design/core/camera.js?v=60",
-        "./js/design/core/library.js": "./js/design/core/library.js?v=60",
-        "./js/design/core/loader.js": "./js/design/core/loader.js?v=60",
-        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=60",
-        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=60",
-        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=60",
-        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=60",
-        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=60",
-        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=60",
-        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=60",
-        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=60",
-        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=60",
-        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=60",
-        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=60",
-        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=60",
-        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=60"
+        "./js/design/main.js": "./js/design/main.js?v=61",
+        "./js/design/core/state.js": "./js/design/core/state.js?v=61",
+        "./js/design/core/materials.js": "./js/design/core/materials.js?v=61",
+        "./js/design/core/params.js": "./js/design/core/params.js?v=61",
+        "./js/design/core/camera.js": "./js/design/core/camera.js?v=61",
+        "./js/design/core/library.js": "./js/design/core/library.js?v=61",
+        "./js/design/core/loader.js": "./js/design/core/loader.js?v=61",
+        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=61",
+        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=61",
+        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=61",
+        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=61",
+        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=61",
+        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=61",
+        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=61",
+        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=61",
+        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=61",
+        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=61",
+        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=61",
+        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=61",
+        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=61"
       }
     }
   </script>
@@ -52,36 +52,37 @@
   <input id="input-antag-file" type="file" style="display:none" />
 
   <!-- =========================================================================
-       PAGE 1: CASE ORDER, FDI 32-TOOTH CHART & SETTINGS
+       PAGE 1: CASE ORDER, FDI 32-TOOTH CHART & SETTINGS (ZERO DEFAULT TEETH)
        ========================================================================= -->
   <section class="screen active" id="screen-order">
     <div class="screen-scroll">
       <div class="hero-head">
         <h1 class="hero-title">Dental CAD</h1>
         <div class="hero-pill">
-          <span id="badge-units-count">1 Unit</span>
+          <span id="badge-units-count">0 Units</span>
           <span class="pill-accent" id="badge-lib-short">Danny 5</span>
         </div>
       </div>
 
       <div class="patient-bar">
         <span class="input-icon">👤</span>
-        <input type="text" id="db-case-name" value="Case_001_Crown" placeholder="Patient Name / Lab Case ID..." />
+        <input type="text" id="db-case-name" value="Case_001" placeholder="Patient Name / Lab Case ID..." />
       </div>
 
+      <!-- Restoration Type Selector (No hardcoded tooth numbers!) -->
       <div class="pill-row" id="quick-presets-row">
-        <button class="mode-pill active" data-preset="single" type="button">👑 Single #16</button>
-        <button class="mode-pill" data-preset="bridge" type="button">🌉 Bridge 14–16</button>
-        <button class="mode-pill" data-preset="inlay" type="button">🧩 Inlay #46</button>
-        <button class="mode-pill" data-preset="veneer" type="button">✨ Veneers 11–21</button>
-        <button class="mode-pill" data-preset="implant" type="button">🔩 Implant #36</button>
+        <button class="mode-pill active" data-preset="crown" type="button">👑 Crown</button>
+        <button class="mode-pill" data-preset="bridge" type="button">🌉 Bridge</button>
+        <button class="mode-pill" data-preset="inlay" type="button">🧩 Inlay / Onlay</button>
+        <button class="mode-pill" data-preset="veneer" type="button">✨ Veneer</button>
+        <button class="mode-pill" data-preset="implant" type="button">🔩 Implant</button>
       </div>
 
       <div class="fdi-banner">
         <div class="fdi-banner-head">
           <div class="fdi-banner-title">
             <strong>🦷 FDI 32-Tooth Chart</strong>
-            <span>Tap teeth to assign active restoration brush</span>
+            <span>Tap teeth below to assign active restoration brush</span>
           </div>
           <button class="fdi-brush-badge" id="btn-fdi-brush-badge" type="button">
             <span class="dot" id="fdi-brush-dot" style="background:var(--crown)"></span>
@@ -106,7 +107,7 @@
         </div>
 
         <div class="fdi-footer-bar">
-          <span id="fdi-selection-summary">Selected: <b>#16 (CRN)</b></span>
+          <span id="fdi-selection-summary">No teeth selected — tap teeth on FDI chart above</span>
           <button class="clear-link" id="btn-clear-all-teeth" type="button">Clear All</button>
         </div>
       </div>
@@ -165,7 +166,7 @@
   </section>
 
   <!-- =========================================================================
-       PAGE 2: 3D SCAN SELECTION
+       PAGE 2: 3D SCAN SELECTION (PREP + ANTAGONIST)
        ========================================================================= -->
   <section class="screen" id="screen-scans">
     <div class="screen-scroll">
@@ -177,7 +178,7 @@
       </div>
 
       <div class="order-summary-strip">
-        <div style="font-weight:800;font-size:13px;" id="scan-page-case-name">Case_001_Crown</div>
+        <div style="font-weight:800;font-size:13px;" id="scan-page-case-name">Case_001</div>
         <div class="summary-chips" id="scan-page-chips"></div>
       </div>
 
@@ -201,7 +202,7 @@
           <span class="scan-status" id="antag-scan-status">Optional</span>
         </div>
         <p class="scan-desc">
-          Enables live <b>Occlusal Contact Heatmap</b> and one-tap <b>Auto-Cut Occlusion</b> in the 3D CAD Wizard.
+          Load the opposing jaw for real-time <b>Occlusal Contact Heatmap</b>, <b>Auto-Cut</b>, and visual clearance check during Crown design.
         </p>
         <button class="btn" id="btn-pick-antag" type="button">🦷 Select Antagonist Scan</button>
       </div>
@@ -229,16 +230,17 @@
   <section class="screen" id="screen-cad">
     <div id="canvas-container"></div>
 
-    <!-- Top Bar -->
+    <!-- Top Bar (Order + Scans + Aim + Layers/Antagonist + Color + Fit) -->
     <div class="cad-topbar">
       <div class="top-actions">
         <button class="icon-btn" id="btn-cad-to-order" type="button">← Order</button>
-        <button class="icon-btn" id="btn-cad-to-scans" type="button">📂 Scans</button>
+        <button class="icon-btn" id="btn-cad-to-scans" type="button">📂</button>
       </div>
       <div class="top-actions">
         <button class="icon-btn" id="btn-mobile-aim" type="button" title="Toggle Center Crosshair Aim">📱 Aim</button>
+        <button class="icon-btn" id="btn-cad-layers" type="button" title="Show/Hide Layers & Antagonist">👁 Layers</button>
         <button class="icon-btn" id="btn-cad-color" type="button" title="Scan Colors">🎨 Color</button>
-        <button class="icon-btn" id="btn-fit-scene" type="button" title="Center Camera">🔄 Fit</button>
+        <button class="icon-btn" id="btn-fit-scene" type="button" title="Center Camera">🔄</button>
       </div>
     </div>
 
@@ -264,7 +266,7 @@
     <!-- Margin Point Micro-Editor D-Pad -->
     <aside id="margin-dpad-panel" class="dpad-panel" aria-label="Margin Point Micro-Editor">
       <div class="dpad-header">
-        <span id="dpad-title">🦷 #16 • Pt 1/1</span>
+        <span id="dpad-title">🦷 Margin • Pt 1/1</span>
         <div class="dpad-header-btns">
           <button id="btn-close-loop" class="close-loop-btn" type="button">🔗 Close</button>
           <button id="btn-lock-margin" class="dpad-lock-top-btn" type="button">✅ Lock</button>
@@ -321,7 +323,7 @@
         <!-- STEP 1: MARGIN LINE -->
         <div class="tab-pane active" id="step-pane-margin">
           <div class="status-line">
-            <span>Unit: <b id="margin-unit-label">#16 CRN</b></span>
+            <span>Unit: <b id="margin-unit-label">—</b></span>
             <span id="margin-val-badge">Tap finish line for Pt 1</span>
           </div>
 
@@ -387,29 +389,29 @@
           </div>
         </div>
 
-        <!-- STEP 3: CROWN BOTTOMS (Green Margin Seal + Yellow Cement Gap) -->
+        <!-- STEP 3: CROWN BOTTOMS (Exocad Green Margin Seal + Elevated Yellow Cement Gap) -->
         <div class="tab-pane" id="step-pane-bottoms">
           <div class="status-line">
-            <span style="color:#4ade80;font-weight:800;">🟩 Margin Seal (No Gap)</span>
-            <span style="color:#facc15;font-weight:800;">🟨 Cement Gap Space</span>
+            <span style="color:#4ade80;font-weight:800;">🟩 No Cement Gap (Margin)</span>
+            <span style="color:#facc15;font-weight:800;">🟨 Cement Gap Shell</span>
           </div>
 
           <div class="card">
-            <div class="section-title"><span>Cement Space &amp; Margin Seal</span></div>
+            <div class="section-title"><span>Cement Space &amp; Border Seal</span></div>
             <div class="slider-row">
               <span class="slider-label">Cement Gap</span>
               <input type="range" id="slider-cement-gap" min="0.00" max="0.20" step="0.01" value="0.05" />
               <span class="slider-val" id="val-cement-gap">0.05 mm</span>
             </div>
             <div class="slider-row">
+              <span class="slider-label">From Margin</span>
+              <input type="range" id="slider-border-width" min="0.20" max="1.80" step="0.05" value="1.00" />
+              <span class="slider-val" id="val-border-width">1.00 mm</span>
+            </div>
+            <div class="slider-row">
               <span class="slider-label">Extra Occ Gap</span>
               <input type="range" id="slider-extra-cement-gap" min="0.00" max="0.25" step="0.01" value="0.08" />
               <span class="slider-val" id="val-extra-cement-gap">0.08 mm</span>
-            </div>
-            <div class="slider-row">
-              <span class="slider-label">Seal Band (Green)</span>
-              <input type="range" id="slider-border-width" min="0.20" max="1.60" step="0.05" value="0.80" />
-              <span class="slider-val" id="val-border-width">0.80 mm</span>
             </div>
           </div>
 
@@ -452,9 +454,10 @@
             </div>
           </div>
 
-          <div class="grid-2" style="margin-bottom:8px;">
-            <button id="btn-adapt-margin" class="btn success" type="button">🧲 Adapt to Margin</button>
-            <button id="btn-crown-ghost" class="btn" type="button">👻 Fit X-Ray</button>
+          <div class="grid-3" style="margin-bottom:8px;">
+            <button id="btn-adapt-margin" class="btn sm success" type="button">🧲 Adapt</button>
+            <button id="btn-crown-ghost" class="btn sm" type="button">👻 X-Ray</button>
+            <button id="btn-toggle-antag-quick" class="btn sm" type="button">🦷 Antag</button>
           </div>
 
           <div class="card">
@@ -560,7 +563,7 @@
           <button id="btn-toggle-screw-channel" class="btn active" type="button">🕳️ Screw Channel: ON</button>
         </div>
 
-        <!-- STEP 5: FREE-FORM SCULPTING -->
+        <!-- STEP 5: FREE-FORM SCULPTING (Welded Mesh — Zero Tearing) -->
         <div class="tab-pane" id="step-pane-sculpt">
           <button id="btn-toggle-mass-brush" class="btn violet" type="button" style="margin-bottom:8px;">
             🖌️ Activate Free-Form Brush (Touch / 📱 Aim)
@@ -588,10 +591,17 @@
           </div>
         </div>
 
-        <!-- STEP 6: CONTACTS & OCCLUSION -->
+        <!-- STEP 6: CONTACTS & OCCLUSION (With Quick Antagonist Loader) -->
         <div class="tab-pane" id="step-pane-contacts">
           <div class="card">
-            <div class="section-title"><span>Antagonist Occlusal Contact Map</span></div>
+            <div class="section-title">
+              <span>Antagonist Jaw (Opposing)</span>
+              <span id="contacts-antag-badge" style="color:var(--accent);">Optional</span>
+            </div>
+            <div class="grid-2" style="margin-bottom:7px;">
+              <button id="btn-contacts-load-antag" class="btn sm primary" type="button">📂 Load Antagonist</button>
+              <button id="btn-contacts-toggle-antag" class="btn sm" type="button">👁 Show / Hide</button>
+            </div>
             <div class="grid-2" style="margin-bottom:7px;">
               <button id="btn-toggle-heatmap" class="btn warning" type="button">🔥 Contact Heatmap</button>
               <button id="btn-auto-cut-occl" class="btn" type="button">✂️ Auto-Cut Intersect</button>
@@ -627,12 +637,17 @@
           </div>
         </div>
 
-        <!-- STEP 7: MERGE & EXPORT -->
+        <!-- STEP 7: MERGE HOLLOW INTAGLIO, SOLO CROWN INSPECTOR & EXPORT -->
         <div class="tab-pane" id="step-pane-export">
+          <div class="grid-2" style="margin-bottom:8px;">
+            <button id="btn-merge-hollow" class="btn violet" type="button">✨ Merge Hollow Crown</button>
+            <button id="btn-solo-crown" class="btn primary" type="button">👑 Solo Crown Only</button>
+          </div>
+
           <div class="card">
-            <div class="section-title"><span>Final Restoration QC Check</span></div>
+            <div class="section-title"><span>Final Merged Restoration</span></div>
             <div id="export-qc-summary" style="font-size:11.5px;color:var(--text-secondary);line-height:1.5;">
-              Ready to merge and export watertight 3D mesh for milling or 3D printing.
+              Tap <b>Merge Hollow Crown</b> to fuse outer anatomy + intaglio cavity, then inspect in <b>Solo Crown</b> view.
             </div>
           </div>
 
@@ -644,10 +659,13 @@
         </div>
       </div>
 
-      <!-- Exocad Wizard <- Back / Next -> Footer Bar -->
+      <!-- Exocad Sleek Wizard Footer Bar -->
       <div class="wizard-footer" id="wizard-footer-nav">
         <button id="btn-wiz-back" class="wiz-btn" type="button">← Back</button>
-        <span id="wiz-step-indicator" class="wiz-step-label">1 / 7 • Margin</span>
+        <div class="wiz-center-pill">
+          <span id="wiz-step-indicator" class="wiz-step-label">1 / 7 • Margin</span>
+          <div class="wiz-progress-track"><div id="wiz-progress-fill" class="wiz-progress-fill" style="width:14%"></div></div>
+        </div>
         <button id="btn-wiz-next" class="wiz-btn primary" type="button">Next →</button>
       </div>
     </div>
@@ -697,8 +715,8 @@
             </div>
             <div class="slider-row">
               <span class="slider-label">Seal Band</span>
-              <input type="range" id="sheet-border-width" min="0.20" max="1.60" step="0.05" value="0.80" />
-              <span class="slider-val" id="val-sheet-border-width">0.80 mm</span>
+              <input type="range" id="sheet-border-width" min="0.20" max="1.80" step="0.05" value="1.00" />
+              <span class="slider-val" id="val-sheet-border-width">1.00 mm</span>
             </div>
             <div class="slider-row">
               <span class="slider-label">Wall Min Thick</span>
@@ -744,6 +762,35 @@
             🎨 Restore Original Scan Color (.PLY)
           </button>
         </div>
+
+        <!-- Exocad Show/Hide Layers Sheet (Prep + Antagonist + Restoration + Solo) -->
+        <div class="sheet-view" id="sheet-layers">
+          <div class="card">
+            <div class="section-title"><span>👁 Show / Hide 3D Objects</span></div>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <button id="layer-toggle-prep" class="btn sm active" type="button">🦷 Prep Scan: ON</button>
+              <button id="layer-toggle-antag" class="btn sm active" type="button">🔗 Antagonist: ON</button>
+            </div>
+            <div class="grid-2" style="margin-bottom:8px;">
+              <button id="layer-toggle-margin" class="btn sm active" type="button">🟢 Margin Line: ON</button>
+              <button id="layer-toggle-crown" class="btn sm active" type="button">👑 Restoration: ON</button>
+            </div>
+            <button id="layer-solo-crown" class="btn violet" type="button">👑 Solo Restoration (Hide All Scans)</button>
+          </div>
+
+          <div class="card">
+            <div class="section-title">
+              <span>🔗 Antagonist Jaw (Opposing)</span>
+              <span id="layer-antag-status" style="color:var(--accent);">Not Loaded</span>
+            </div>
+            <div class="slider-row" style="margin-bottom:8px;">
+              <span class="slider-label">Antagonist Opacity</span>
+              <input type="range" id="layer-op-antag" min="0" max="100" value="55" />
+              <span class="slider-val" id="val-layer-op-antag">55%</span>
+            </div>
+            <button id="layer-btn-load-antag" class="btn primary" type="button">📂 Load / Replace Antagonist Scan</button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -765,7 +812,7 @@
       if (String(e.message || '').includes('OrbitControls')) return;
       showBootErr(e.message + ' @ ' + e.filename);
     });
-    import('./js/design/main.js?v=60').catch(showBootErr);
+    import('./js/design/main.js?v=61').catch(showBootErr);
   </script>
 </body>
 </html>
