@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Step 4: Tooth Anatomy Library Placement, 3D Transform Gizmo (Move/Rotate/Scale),
-   Proportions (MD/BL/Height) & Smooth Cervical Margin Adaptation
+   Step 4 & Step 7 Core: Welded Library Tooth Placement, 3D Transform Gizmo,
+   Margin Adaptation & Hollow Crown Merging (Outer Shell + Intaglio Cavity)
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -24,6 +24,7 @@ import {
   requestRender
 } from '../core/camera.js';
 import { MARGIN_STATE, saveCurrentMarginEntry } from './margin.js';
+import { buildCrownBottomsSurfaceData } from './crown_bottoms.js';
 
 const gltfLoader = new GLTFLoader();
 const FDI_TARGET_MM = { 1: 8.6, 2: 6.8, 3: 7.8, 4: 7.2, 5: 7.0, 6: 10.6, 7: 9.8, 8: 8.8 };
@@ -38,6 +39,28 @@ scene.add(gizmo);
 
 let currentGizmoMode = 'translate';
 const unitCrownMeshes = new Map(); // fdi -> THREE.Mesh
+
+/**
+ * Builds a topological vertex-neighbor adjacency list for welded indexed meshes
+ * so Free-Form Smooth & Add/Cut sculpting deform like continuous clay with ZERO cracks.
+ */
+export function buildVertexAdjacency(geometry) {
+  const pos = geometry.attributes?.position;
+  const idx = geometry.index;
+  if (!pos || !idx) return null;
+
+  const nV = pos.count;
+  const sets = Array.from({ length: nV }, () => new Set());
+  const arr = idx.array;
+
+  for (let i = 0; i < arr.length; i += 3) {
+    const a = arr[i], b = arr[i + 1], c = arr[i + 2];
+    sets[a].add(b); sets[a].add(c);
+    sets[b].add(a); sets[b].add(c);
+    sets[c].add(a); sets[c].add(b);
+  }
+  return sets.map(s => Uint32Array.from(s));
+}
 
 export function detachCrownGizmo() {
   gizmo.detach();
@@ -78,7 +101,11 @@ export function clearAllCrownMeshes() {
   requestRender();
 }
 
-function fetchCleanGlbGeometry(url) {
+/**
+ * Loads GLB and WELDS all duplicate seam vertices (`mergeVertices`) after
+ * stripping UV/normal seams so sculpting never splits triangles apart!
+ */
+function fetchWeldedGlbGeometry(url) {
   return new Promise((resolve, reject) => {
     gltfLoader.load(
       url,
@@ -89,8 +116,12 @@ function fetchCleanGlbGeometry(url) {
           if (c.isMesh && c.geometry?.attributes?.position) {
             const g = c.geometry.clone();
             g.applyMatrix4(c.matrixWorld);
-            if (g.attributes.uv) g.deleteAttribute('uv');
-            geos.push(g.index ? g.toNonIndexed() : g);
+            const clean = g.index ? g.toNonIndexed() : g;
+            // Strip UV & Normal before welding so seam duplicates fuse into 1 shared vertex
+            for (const key of Object.keys(clean.attributes)) {
+              if (key !== 'position') clean.deleteAttribute(key);
+            }
+            geos.push(clean);
           }
         });
         if (geos.length === 0) {
@@ -98,8 +129,10 @@ function fetchCleanGlbGeometry(url) {
           return;
         }
         const merged = geos.length === 1 ? geos[0] : BufferGeometryUtils.mergeGeometries(geos, false);
-        merged.computeVertexNormals();
-        resolve(merged);
+        const welded = BufferGeometryUtils.mergeVertices(merged, 1e-4);
+        merged.dispose();
+        welded.computeVertexNormals();
+        resolve(welded);
       },
       undefined,
       reject
@@ -110,7 +143,15 @@ function fetchCleanGlbGeometry(url) {
 function createProceduralFallbackCrown(fdi) {
   const digit = (Number(fdi) || 16) % 10;
   const width = FDI_TARGET_MM[digit] || 9.0;
-  const geo = new THREE.SphereGeometry(width * 0.5, 44, 34);
+  const raw = new THREE.SphereGeometry(width * 0.5, 44, 34);
+  const nonIdx = raw.toNonIndexed();
+  for (const key of Object.keys(nonIdx.attributes)) {
+    if (key !== 'position') nonIdx.deleteAttribute(key);
+  }
+  const geo = BufferGeometryUtils.mergeVertices(nonIdx, 1e-4);
+  raw.dispose();
+  nonIdx.dispose();
+
   const p = geo.attributes.position;
   for (let i = 0; i < p.count; i++) {
     let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
@@ -155,11 +196,11 @@ export async function placeLibraryToothForActiveUnit() {
   let geo = null;
 
   try {
-    geo = await fetchCleanGlbGeometry(url);
+    geo = await fetchWeldedGlbGeometry(url);
     if (statusEl) statusEl.textContent = `${lib.name.split('(')[0].trim()}${note}`;
   } catch (e1) {
     try {
-      geo = await fetchCleanGlbGeometry(`./teeth/tooth-${fdi}.glb`);
+      geo = await fetchWeldedGlbGeometry(`./teeth/tooth-${fdi}.glb`);
       if (statusEl) statusEl.textContent = 'Legacy GLB';
     } catch (e2) {
       geo = createProceduralFallbackCrown(fdi);
@@ -210,8 +251,10 @@ export async function placeLibraryToothForActiveUnit() {
     center: mCenter.clone(),
     upAxis: axis.clone(),
     basePositions: new Float32Array(geo.attributes.position.array),
+    neighbors: buildVertexAdjacency(geo),
     undoStack: [],
-    adapted: false
+    adapted: false,
+    hollowMerged: false
   };
 
   restorationsRoot.add(mesh);
@@ -222,7 +265,7 @@ export async function placeLibraryToothForActiveUnit() {
   resetProportionSlidersUI();
   attachCrownGizmoToActiveUnit();
   requestRender();
-  showHintBanner(`🦷 <b>Placed #${fdi}</b> — Drag gizmo to adjust angle/size, then tap <b>🧲 Adapt to Margin</b>`, true, 3800);
+  showHintBanner(`🦷 <b>Placed #${fdi}</b> — Adjust angle/size, then tap <b>🧲 Adapt</b>`, true, 3600);
   return mesh;
 }
 
@@ -317,7 +360,133 @@ export function adaptActiveCrownToMargin() {
   mesh.userData.adapted = true;
 
   requestRender();
-  showHintBanner(`🧲 <b>Adapted #${fdi} to Margin</b> — Cervical seal locked, cusps preserved!`, true, 3200);
+  showHintBanner(`🧲 <b>Adapted #${fdi} to Margin</b> — Cervical seal locked, cusps preserved!`, true, 3000);
+}
+
+/**
+ * Step 7 ("Merge and Save Restorations" in Exocad):
+ * Opens the cervical cap of the adapted outer tooth mesh and fuses it with
+ * the true inverted Intaglio cavity from Crown Bottoms so the crown is hollow
+ * and ready for 360° Solo Inspection & STL Manufacturing.
+ */
+export function mergeHollowCrownWithIntaglio() {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+  if (!mesh) {
+    showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
+    return false;
+  }
+
+  if (!mesh.userData.adapted) {
+    adaptActiveCrownToMargin();
+  }
+
+  const intaglioData = buildCrownBottomsSurfaceData(false);
+  if (!intaglioData?.geometry) {
+    showHintBanner('⚠️ Could not extract prepared die intaglio — check margin loop.', true, 2600);
+    return false;
+  }
+
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld.clone();
+  const axis = intaglioData.axis;
+  const mCenter = intaglioData.center;
+  const mm = intaglioData.mm;
+
+  // 1. Extract outer crown shell in world coordinates, removing only the flat cervical bottom cap
+  const outerGeoWorld = mesh.geometry.clone();
+  outerGeoWorld.applyMatrix4(worldMat);
+  outerGeoWorld.computeVertexNormals();
+
+  const oPos = outerGeoWorld.attributes.position;
+  const oIdx = outerGeoWorld.index;
+  const triCount = oIdx ? Math.floor(oIdx.count / 3) : Math.floor(oPos.count / 3);
+
+  let minH = Infinity;
+  const vH = new Float32Array(oPos.count);
+  const vTmp = new THREE.Vector3();
+  for (let i = 0; i < oPos.count; i++) {
+    vTmp.fromBufferAttribute(oPos, i);
+    const h = vTmp.clone().sub(mCenter).dot(axis);
+    vH[i] = h;
+    if (h < minH) minH = h;
+  }
+
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fNorm = new THREE.Vector3();
+  const keptOuterPositions = [];
+  const capCutoffH = minH + 0.65 * mm;
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = oIdx ? oIdx.getX(t * 3) : t * 3;
+    const i1 = oIdx ? oIdx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = oIdx ? oIdx.getX(t * 3 + 2) : t * 3 + 2;
+
+    vA.fromBufferAttribute(oPos, i0);
+    vB.fromBufferAttribute(oPos, i1);
+    vC.fromBufferAttribute(oPos, i2);
+
+    e1.subVectors(vB, vA);
+    e2.subVectors(vC, vA);
+    fNorm.crossVectors(e1, e2).normalize();
+
+    const avgH = (vH[i0] + vH[i1] + vH[i2]) / 3;
+    // Discard bottom-facing cap triangles at the cervical opening
+    const isBottomCap = (fNorm.dot(axis) < -0.32) && (avgH < capCutoffH);
+    if (isBottomCap) continue;
+
+    keptOuterPositions.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+  }
+
+  // 2. Extract Intaglio (inner cavity) triangles with INVERTED winding so cavity normals face inward
+  const inGeo = intaglioData.geometry;
+  const inPos = inGeo.attributes.position;
+  const inIdx = inGeo.index;
+  const inTriCount = inIdx ? Math.floor(inIdx.count / 3) : Math.floor(inPos.count / 3);
+  const keptInnerPositions = [];
+
+  for (let t = 0; t < inTriCount; t++) {
+    const i0 = inIdx ? inIdx.getX(t * 3) : t * 3;
+    const i1 = inIdx ? inIdx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = inIdx ? inIdx.getX(t * 3 + 2) : t * 3 + 2;
+    // Swap i1 and i2 to invert face orientation into the hollow cavity
+    keptInnerPositions.push(
+      inPos.getX(i0), inPos.getY(i0), inPos.getZ(i0),
+      inPos.getX(i2), inPos.getY(i2), inPos.getZ(i2),
+      inPos.getX(i1), inPos.getY(i1), inPos.getZ(i1)
+    );
+  }
+
+  const combined = new Float32Array(keptOuterPositions.length + keptInnerPositions.length);
+  combined.set(keptOuterPositions, 0);
+  combined.set(keptInnerPositions, keptOuterPositions.length);
+
+  const rawMerged = new THREE.BufferGeometry();
+  rawMerged.setAttribute('position', new THREE.BufferAttribute(combined, 3));
+  const weldedMerged = BufferGeometryUtils.mergeVertices(rawMerged, 1e-4);
+  rawMerged.dispose();
+  outerGeoWorld.dispose();
+  inGeo.dispose();
+  weldedMerged.computeVertexNormals();
+
+  // Replace mesh geometry in clean world identity transform
+  detachCrownGizmo();
+  mesh.geometry?.dispose();
+  mesh.geometry = weldedMerged;
+  mesh.position.set(0, 0, 0);
+  mesh.quaternion.identity();
+  mesh.scale.set(1, 1, 1);
+  mesh.userData.neighbors = buildVertexAdjacency(weldedMerged);
+  mesh.userData.hollowMerged = true;
+  mesh.userData.adapted = true;
+
+  // Give merged restoration the clean Exocad emerald-sage finish or clinical material
+  mesh.material?.dispose();
+  mesh.material = buildCrownShaderMaterial(DESIGN_STATE, false);
+
+  requestRender();
+  showHintBanner('✨ <b>Hollow Crown Merged!</b> Outer anatomy + inner intaglio fused. Tap <b>👑 Solo Crown</b> to inspect!', true, 3800);
+  return true;
 }
 
 export function refreshAllCrownMaterials() {
