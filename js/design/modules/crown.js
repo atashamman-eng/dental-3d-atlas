@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v65): Neighbour-Guided Smart Library Tooth Placement,
-   Welded Mesh, Taubin-Smoothed Margin Adapt, Clinical Min-Thickness Engine &
-   Watertight Polar-Zipper Hollow Crown Merging
+   Step 4 & Step 7 Core (v65.1): Neighbour-Guided Placement (Lowest-Margin
+   Anchor), Winding-Safe Mirror, Pre-Merge Outer Shell Snapshot (Safe Re-Merge
+   & Re-Thicken), Taubin Margin Adapt & Largest-Loop Polar-Zipper Hollow Merge
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -63,10 +63,6 @@ export function buildVertexAdjacency(geometry) {
   return sets.map(s => Uint32Array.from(s));
 }
 
-/**
- * DentCraft Taubin Smoothing (lambda = +0.15, mu = -0.17):
- * Smooths cervical transition wrinkles without shrinking crown volume.
- */
 function taubinSmoothMasked(posAttr, neighbors, weights, passes = 3) {
   if (!neighbors || !posAttr) return;
   const nV = posAttr.count;
@@ -110,6 +106,29 @@ function smoothstep(e0, e1, x) {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Restores the clean outer shell if the crown was previously hollow-merged.
+ * Prevents double-intaglio stacking or corrupting the inner cavity when the user
+ * goes back to Adapt, Sculpt, Enforce Min Thickness, or Re-Merge.
+ */
+export function ensureUnmergedOuterShell(mesh) {
+  if (!mesh || !mesh.userData?.hollowMerged || !mesh.userData?.preMergeOuterGeo) return false;
+
+  mesh.geometry?.dispose();
+  mesh.geometry = mesh.userData.preMergeOuterGeo.clone();
+  const tr = mesh.userData.preMergeTransform;
+  if (tr) {
+    mesh.position.copy(tr.pos);
+    mesh.quaternion.copy(tr.quat);
+    mesh.scale.copy(tr.scale);
+  }
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingBox();
+  mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
+  mesh.userData.hollowMerged = false;
+  return true;
+}
+
 export function detachCrownGizmo() {
   gizmo.detach();
   requestRender();
@@ -140,6 +159,7 @@ export function clearAllCrownMeshes() {
   detachCrownGizmo();
   unitCrownMeshes.forEach((mesh) => {
     restorationsRoot.remove(mesh);
+    mesh.userData?.preMergeOuterGeo?.dispose();
     mesh.geometry?.dispose();
     mesh.material?.dispose();
   });
@@ -215,12 +235,47 @@ function createProceduralFallbackCrown(fdi) {
 }
 
 /**
- * Neighbour-Guided Smart Library Tooth Placement:
- * 1. Detects Mesial & Distal neighbour teeth (`extractMesialDistalNeighbours`)
- * 2. Computes right-handed arch basis (MD = X, Axis = Y, Buccal = Z)
- * 3. Scales MD/BL/Occlusal Height to match the interproximal gap & neighbours
- *    (baking scale into geometry so mesh.scale starts at uniform 1,1,1 for sculpting)
+ * Mirrors geometry vertices along local X and flips triangle winding so
+ * scale remains strictly (+1, +1, +1) and normals/STL export never invert.
  */
+function mirrorMeshGeometrySafe(mesh) {
+  if (!mesh?.geometry?.attributes?.position) return;
+  const wasMerged = ensureUnmergedOuterShell(mesh);
+  const geo = mesh.geometry;
+  const pos = geo.attributes.position;
+
+  if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
+  mesh.userData.undoStack.push(new Float32Array(pos.array));
+
+  for (let i = 0; i < pos.count; i++) {
+    pos.setX(i, -pos.getX(i));
+  }
+  pos.needsUpdate = true;
+
+  if (geo.index) {
+    const idx = geo.index.array;
+    for (let i = 0; i < idx.length; i += 3) {
+      const tmp = idx[i + 1];
+      idx[i + 1] = idx[i + 2];
+      idx[i + 2] = tmp;
+    }
+    geo.index.needsUpdate = true;
+  } else {
+    for (let i = 0; i < pos.count; i += 3) {
+      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+      pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
+      pos.setXYZ(i + 2, x1, y1, z1);
+    }
+    pos.needsUpdate = true;
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  mesh.userData.basePositions = new Float32Array(pos.array);
+  if (wasMerged) mergeHollowCrownWithIntaglio();
+  requestRender();
+}
+
 export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) {
   saveCurrentMarginEntry();
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
@@ -262,7 +317,6 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const rawCenter = geo.boundingBox.getCenter(new THREE.Vector3());
   geo.translate(-rawCenter.x, -rawCenter.y, -rawCenter.z);
 
-  // DannyDesigner 5 teeth are Z-up -> rotate so occlusal cusps face +Y
   if (lib.id === 'dannydesigner_5') {
     geo.rotateX(-Math.PI / 2);
   }
@@ -271,7 +325,6 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const curSize = geo.boundingBox.getSize(new THREE.Vector3());
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
 
-  // Detect adjacent teeth to guide exact orientation, interproximal width & occlusal height
   const nbr = extractMesialDistalNeighbours(fdi);
   if (nbr && showNeighbourFlash) flashNeighbourPreview(nbr, 2200);
 
@@ -284,7 +337,6 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const yAxis = (nbr?.axis || DESIGN_STATE.customInsertionAxis || entry?.insertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
   let xAxis = nbr?.mdDir ? nbr.mdDir.clone().normalize() : new THREE.Vector3(1, 0, 0);
   if (Math.abs(xAxis.dot(yAxis)) > 0.92) xAxis.set(0, 0, 1);
-  // Strict right-handed orthonormal frame: z = x × y (det = +1 so normals never invert)
   let zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
   xAxis.crossVectors(yAxis, zAxis).normalize();
   if (nbr?.blDir && zAxis.dot(nbr.blDir) < 0) {
@@ -292,7 +344,13 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     zAxis.negate();
   }
 
-  // Compute clinical target dimensions guided by neighbours
+  // Anchor bottom at lowest scalloped margin point (crucial for anterior teeth like #11)
+  let minMarginH = 0;
+  for (let i = 0; i < marginPts.length; i++) {
+    const h = marginPts[i].clone().sub(mCenter).dot(yAxis);
+    if (h < minMarginH) minMarginH = h;
+  }
+
   const targetMD = nbr
     ? Math.max(4.5 * mm, (nbr.gapWidthMm + 0.06) * mm)
     : Math.max(mSize.x, mSize.z, 5.2 * mm) * 1.12;
@@ -300,20 +358,17 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     ? Math.max(4.2 * mm, nbr.blWidthMm * mm)
     : targetMD * (curSize.z / Math.max(0.01, curSize.x));
   const targetH = nbr
-    ? Math.max(4.8 * mm, (nbr.occlusalTopMm + 0.35) * mm)
+    ? Math.max(4.8 * mm, (nbr.occlusalTopMm * mm - minMarginH) + 0.20 * mm)
     : targetMD * (curSize.y / Math.max(0.01, curSize.x));
 
-  // Keep proportions organic (prevent extreme distortion)
   const sX = targetMD / Math.max(0.01, curSize.x);
   const sZ = Math.max(sX * 0.72, Math.min(sX * 1.35, targetBL / Math.max(0.01, curSize.z)));
-  const sY = Math.max(sX * 0.72, Math.min(sX * 1.42, targetH / Math.max(0.01, curSize.y)));
+  const sY = Math.max(sX * 0.72, Math.min(sX * 1.48, targetH / Math.max(0.01, curSize.y)));
 
-  // Bake initial scale into geometry so mesh.scale starts at uniform (1,1,1) for clean sculpting
   geo.scale(sX, sY, sZ);
   geo.computeBoundingBox();
-  // Shift geometry so cervical bottom sits at y = 0 in local space
-  const bottomOffset = -geo.boundingBox.min.y;
-  geo.translate(0, bottomOffset, 0);
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
   geo.computeVertexNormals();
 
   const basisMat = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
@@ -323,6 +378,7 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   if (oldMesh) {
     if (gizmo.object === oldMesh) gizmo.detach();
     restorationsRoot.remove(oldMesh);
+    oldMesh.userData?.preMergeOuterGeo?.dispose();
     oldMesh.geometry?.dispose();
     oldMesh.material?.dispose();
   }
@@ -330,8 +386,7 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const mat = buildCrownShaderMaterial(DESIGN_STATE, false);
   const mesh = new THREE.Mesh(geo, mat);
 
-  // Position cervical base slightly below margin centroid, shifted cleanly between neighbours
-  const placePos = mCenter.clone().addScaledVector(yAxis, -0.15 * mm);
+  const placePos = mCenter.clone().addScaledVector(yAxis, minMarginH - 0.05 * mm);
   if (nbr && Math.abs(nbr.centerOffsetMD) > 0.01) {
     placePos.addScaledVector(nbr.mdDir, nbr.centerOffsetMD);
   }
@@ -349,7 +404,9 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     undoStack: [],
     adapted: false,
     thicknessChecked: false,
-    hollowMerged: false
+    hollowMerged: false,
+    preMergeOuterGeo: null,
+    preMergeTransform: null
   };
 
   restorationsRoot.add(mesh);
@@ -362,18 +419,12 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   requestRender();
 
   const nbrTxt = nbr && nbr.neighbourCount > 0
-    ? ` (${nbr.neighbourCount} neighbour${nbr.neighbourCount > 1 ? 's' : ''} matched • ${nbr.gapWidthMm.toFixed(1)}mm)`
+    ? ` (${nbr.neighbourCount} neighbour${nbr.neighbourCount > 1 ? 's' : ''} • ${nbr.gapWidthMm.toFixed(1)}mm)`
     : '';
   showHintBanner(`🦷 <b>Auto-Placed #${fdi}${nbrTxt}</b> — Fine-tune or tap <b>🧲 Adapt</b>`, true, 3600);
   return mesh;
 }
 
-/**
- * DentCraft Cervical Margin Adaptation + Taubin Smooth:
- * Smoothly pulls the cervical skirt onto the closed margin loop with a
- * clinical 0.08mm outward margin lip, then runs volume-preserving Taubin
- * smoothing across the cervical blend zone while keeping cusps 100% intact.
- */
 export function adaptActiveCrownToMargin() {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
@@ -381,6 +432,8 @@ export function adaptActiveCrownToMargin() {
     showHintBanner('⚠️ Place a library tooth first!', true, 2200);
     return false;
   }
+
+  ensureUnmergedOuterShell(mesh);
 
   const entry = MARGIN_STATE.savedMargins.get(fdi);
   const marginPts = entry?.denseMarginPolyline?.length >= 6
@@ -425,8 +478,6 @@ export function adaptActiveCrownToMargin() {
   const crownHeight = Math.max(2.0 * mm, maxH - minH);
   const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.44);
   const rtype = DESIGN_STATE.orderTeeth[fdi] || 'crown';
-
-  // DentCraft clinical margin lip: 0.08mm outward finish thickness
   const marginLipOut = (rtype === 'coping' ? 0.05 : Math.max(0.08, (DESIGN_STATE.params.marginThickness || 0.16) * 0.5)) * mm;
   const taubinWeights = new Float32Array(posAttr.count);
 
@@ -454,11 +505,11 @@ export function adaptActiveCrownToMargin() {
       if (t > 0.76) {
         const snapT = (t - 0.76) / 0.24;
         w.pos.lerp(targetPt, Math.min(1, weight * 0.88 + snapT * 0.12));
-        taubinWeights[i] = (1 - snapT) * 0.35; // Lock exact margin edge
+        taubinWeights[i] = (1 - snapT) * 0.35;
       } else {
         const blendedTarget = targetPt.clone().addScaledVector(axis, w.h - closest.clone().sub(marginCenter).dot(axis));
         w.pos.lerp(blendedTarget, weight * 0.82);
-        taubinWeights[i] = Math.sin(t * Math.PI) * 0.90; // Smooth transition mid-band
+        taubinWeights[i] = Math.sin(t * Math.PI) * 0.90;
       }
 
       w.pos.applyMatrix4(invWorldMat);
@@ -466,7 +517,6 @@ export function adaptActiveCrownToMargin() {
     }
   }
 
-  // Volume-preserving Taubin smooth across cervical collar (prevents wrinkles)
   if (!mesh.userData.neighbors && mesh.geometry.index) {
     mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
   }
@@ -474,6 +524,7 @@ export function adaptActiveCrownToMargin() {
 
   posAttr.needsUpdate = true;
   mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingBox();
   mesh.userData.adapted = true;
 
   requestRender();
@@ -481,12 +532,6 @@ export function adaptActiveCrownToMargin() {
   return true;
 }
 
-/**
- * DentCraft Clinical Minimum Thickness Enforcement (`crown.rs -> thicken`):
- * Measures clearance from every outer crown vertex to the Intaglio cavity,
- * ramps required thickness smoothly from 0.08mm (margin) -> minThickness (wall)
- * -> occlusalMinThickness (occlusal), pushes thin regions outward, and smooths.
- */
 export function enforceMinimumCrownThickness(showBanner = true) {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
@@ -495,13 +540,15 @@ export function enforceMinimumCrownThickness(showBanner = true) {
     return { fixedCount: 0, minFoundMm: 0 };
   }
 
+  // Safely unwrap if already hollow-merged so we ONLY thicken the outer wall
+  const wasMerged = ensureUnmergedOuterShell(mesh);
+
   const intaglio = buildCrownBottomsSurfaceData(false);
   if (!intaglio?.geometry) {
     if (showBanner) showHintBanner('⚠️ No prepared die intaglio found.', true, 2200);
     return { fixedCount: 0, minFoundMm: 0 };
   }
 
-  // Build lightweight spatial hash of Intaglio vertices in world space
   const inPos = intaglio.geometry.attributes.position;
   const cellSize = 1.2 * intaglio.mm;
   const grid = new Map();
@@ -542,7 +589,7 @@ export function enforceMinimumCrownThickness(showBanner = true) {
   for (let i = 0; i < posAttr.count; i++) {
     vW.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
     const relH = vW.clone().sub(mCenter).dot(axis);
-    if (relH < intaglio.minDieH + 0.35 * mm) continue; // Keep margin lip untouched
+    if (relH < intaglio.minDieH + 0.35 * mm) continue;
 
     const gx = Math.floor(vW.x / cellSize);
     const gy = Math.floor(vW.y / cellSize);
@@ -572,13 +619,11 @@ export function enforceMinimumCrownThickness(showBanner = true) {
     const distMm = Math.sqrt(bestSq) / mm;
     if (distMm < minObservedMm) minObservedMm = distMm;
 
-    // Height-ramped clinical target thickness (0.08mm -> wallMin -> occMin)
     const hFromMarginMm = Math.max(0, (relH - intaglio.minDieH) / mm);
     const marginRamp = smoothstep(0.25, 1.35, hFromMarginMm);
     const occRamp = smoothstep(0.60, 0.90, (relH - intaglio.minDieH) / dieSpanH);
     const requiredMm = 0.08 + marginRamp * ((wallMin + occRamp * (occMin - wallMin)) - 0.08);
 
-    // Also check if vertex actually penetrated inside the die
     nW.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
     pushDir.subVectors(vW, nearPt);
     const isInsideDie = pushDir.dot(nW) < 0;
@@ -603,10 +648,16 @@ export function enforceMinimumCrownThickness(showBanner = true) {
     taubinSmoothMasked(posAttr, mesh.userData.neighbors, smoothWeights, 2);
     posAttr.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingBox();
   }
 
   intaglio.geometry.dispose();
   mesh.userData.thicknessChecked = true;
+
+  // If it was already merged, cleanly re-merge the thickened outer shell
+  if (wasMerged) {
+    mergeHollowCrownWithIntaglio(false);
+  }
   requestRender();
 
   if (showBanner) {
@@ -622,9 +673,10 @@ export function enforceMinimumCrownThickness(showBanner = true) {
 }
 
 /**
- * Extracts angularly ordered boundary vertices (rim) around `center` on the (t1, t2) plane.
+ * Extracts angularly ordered vertices of the LARGEST boundary loop around `center`.
  */
-function extractOrderedBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2, maxHeightCut = Infinity) {
+function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
+  if (!indicesArr || indicesArr.length < 3) return [];
   const edgeMap = new Map();
   const add = (u, v) => {
     const key = u < v ? `${u}_${v}` : `${v}_${u}`;
@@ -636,37 +688,54 @@ function extractOrderedBoundaryRim(positionsArr, indicesArr, center, axis, t1, t
     add(indicesArr[i + 2], indicesArr[i]);
   }
 
-  const bVerts = new Set();
+  const bAdj = new Map();
   edgeMap.forEach((cnt, key) => {
     if (cnt === 1) {
       const [u, v] = key.split('_').map(Number);
-      bVerts.add(u);
-      bVerts.add(v);
+      if (!bAdj.has(u)) bAdj.set(u, []);
+      if (!bAdj.has(v)) bAdj.set(v, []);
+      bAdj.get(u).push(v);
+      bAdj.get(v).push(u);
     }
   });
 
+  const visited = new Set();
+  let bestComp = [];
+  for (const start of bAdj.keys()) {
+    if (visited.has(start)) continue;
+    const comp = [];
+    const queue = [start];
+    visited.add(start);
+    while (queue.length > 0) {
+      const cur = queue.pop();
+      comp.push(cur);
+      const nbrs = bAdj.get(cur) || [];
+      for (let k = 0; k < nbrs.length; k++) {
+        if (!visited.has(nbrs[k])) {
+          visited.add(nbrs[k]);
+          queue.push(nbrs[k]);
+        }
+      }
+    }
+    if (comp.length > bestComp.length) bestComp = comp;
+  }
+
   const rim = [];
-  bVerts.forEach(vi => {
+  for (let k = 0; k < bestComp.length; k++) {
+    const vi = bestComp[k];
     const x = positionsArr[vi * 3];
     const y = positionsArr[vi * 3 + 1];
     const z = positionsArr[vi * 3 + 2];
     const rx = x - center.x, ry = y - center.y, rz = z - center.z;
-    const h = rx * axis.x + ry * axis.y + rz * axis.z;
-    if (h > maxHeightCut) return;
     const u = rx * t1.x + ry * t1.y + rz * t1.z;
     const v = rx * t2.x + ry * t2.y + rz * t2.z;
     rim.push({ pt: new THREE.Vector3(x, y, z), angle: Math.atan2(v, u) });
-  });
+  }
 
   rim.sort((a, b) => a.angle - b.angle);
   return rim;
 }
 
-/**
- * DentCraft Polar-Zipper Stitcher (`crown.rs -> stitch`):
- * Connects the outer cervical rim and inner intaglio rim cleanly around 360°
- * even when vertex counts differ, forming a sealed watertight hollow collar.
- */
 function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
   const outTris = [];
   const nO = outerRim.length;
@@ -677,7 +746,6 @@ function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
     const e1 = new THREE.Vector3().subVectors(b, a);
     const e2 = new THREE.Vector3().subVectors(c, a);
     const fn = new THREE.Vector3().crossVectors(e1, e2);
-    // Margin collar faces downward (-axis)
     if (fn.dot(axis) > 0) {
       outTris.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z);
     } else {
@@ -707,21 +775,16 @@ function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
   return outTris;
 }
 
-/**
- * Step 7 ("Merge and Save Restorations"):
- * 1. Ensures margin adaptation & minimum clinical thickness
- * 2. Opens cervical bottom cap of the outer shell
- * 3. Inverts Intaglio cavity normals
- * 4. Polar-zipper stitches outer cervical rim to inner intaglio rim
- * 5. Welds everything into a clean hollow Exocad restoration mesh
- */
-export function mergeHollowCrownWithIntaglio() {
+export function mergeHollowCrownWithIntaglio(showBanner = true) {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
   if (!mesh) {
-    showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
+    if (showBanner) showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
     return false;
   }
+
+  // If already merged, cleanly restore outer shell first so re-merging never duplicates intaglio
+  ensureUnmergedOuterShell(mesh);
 
   if (!mesh.userData.adapted) {
     adaptActiveCrownToMargin();
@@ -732,17 +795,34 @@ export function mergeHollowCrownWithIntaglio() {
 
   const intaglioData = buildCrownBottomsSurfaceData(false);
   if (!intaglioData?.geometry) {
-    showHintBanner('⚠️ Could not extract prepared die intaglio — check margin loop.', true, 2600);
+    if (showBanner) showHintBanner('⚠️ Could not extract prepared die intaglio — check margin loop.', true, 2600);
     return false;
   }
 
+  // Save outer shell snapshot before replacing geometry with hollow merged shell
+  mesh.userData.preMergeOuterGeo?.dispose();
+  mesh.userData.preMergeOuterGeo = mesh.geometry.clone();
+  mesh.userData.preMergeTransform = {
+    pos: mesh.position.clone(),
+    quat: mesh.quaternion.clone(),
+    scale: mesh.scale.clone()
+  };
+
   mesh.updateMatrixWorld(true);
   const worldMat = mesh.matrixWorld.clone();
+  const detNeg = worldMat.determinant() < 0;
   const { axis, center: mCenter, t1, t2, mm } = intaglioData;
 
-  // 1. Extract outer crown shell in world coordinates, removing bottom-facing cervical cap
   const outerGeoWorld = mesh.geometry.clone();
   outerGeoWorld.applyMatrix4(worldMat);
+
+  // Guard winding if any negative scale ever occurred
+  if (detNeg && outerGeoWorld.index) {
+    const arr = outerGeoWorld.index.array;
+    for (let k = 0; k < arr.length; k += 3) {
+      const tmp = arr[k + 1]; arr[k + 1] = arr[k + 2]; arr[k + 2] = tmp;
+    }
+  }
   outerGeoWorld.computeVertexNormals();
 
   const oPos = outerGeoWorld.attributes.position;
@@ -783,21 +863,22 @@ export function mergeHollowCrownWithIntaglio() {
     keptOuterPositions.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
   }
 
-  // Re-weld open outer shell to find exact cervical boundary rim
-  const openOuterRaw = new THREE.BufferGeometry();
-  openOuterRaw.setAttribute('position', new THREE.Float32BufferAttribute(keptOuterPositions, 3));
-  const openOuterWelded = BufferGeometryUtils.mergeVertices(openOuterRaw, 1e-4);
-  openOuterRaw.dispose();
+  let outerRim = [];
+  if (keptOuterPositions.length >= 9) {
+    const openOuterRaw = new THREE.BufferGeometry();
+    openOuterRaw.setAttribute('position', new THREE.Float32BufferAttribute(keptOuterPositions, 3));
+    const openOuterWelded = BufferGeometryUtils.mergeVertices(openOuterRaw, 1e-4);
+    openOuterRaw.dispose();
+    if (openOuterWelded.index) {
+      outerRim = extractOrderedLargestBoundaryRim(
+        openOuterWelded.attributes.position.array,
+        openOuterWelded.index.array,
+        mCenter, axis, t1, t2
+      );
+    }
+    openOuterWelded.dispose();
+  }
 
-  const outerRim = extractOrderedBoundaryRim(
-    openOuterWelded.attributes.position.array,
-    openOuterWelded.index.array,
-    mCenter, axis, t1, t2,
-    minH + 2.5 * mm
-  );
-  openOuterWelded.dispose();
-
-  // 2. Extract Intaglio (inner cavity) with INVERTED winding + its boundary rim
   const inGeo = intaglioData.geometry;
   const inPos = inGeo.attributes.position;
   const inIdx = inGeo.index;
@@ -815,14 +896,10 @@ export function mergeHollowCrownWithIntaglio() {
     );
   }
 
-  const innerRim = extractOrderedBoundaryRim(
-    inPos.array,
-    inIdx.array,
-    mCenter, axis, t1, t2,
-    Infinity
-  );
+  const innerRim = inIdx
+    ? extractOrderedLargestBoundaryRim(inPos.array, inIdx.array, mCenter, axis, t1, t2)
+    : [];
 
-  // 3. Polar-zipper stitch outer cervical rim <-> inner intaglio rim
   const stitchPositions = stitchTwoRimsPolarZipper(outerRim, innerRim, axis);
 
   const combined = new Float32Array(keptOuterPositions.length + keptInnerPositions.length + stitchPositions.length);
@@ -837,6 +914,7 @@ export function mergeHollowCrownWithIntaglio() {
   outerGeoWorld.dispose();
   inGeo.dispose();
   weldedMerged.computeVertexNormals();
+  weldedMerged.computeBoundingBox();
 
   detachCrownGizmo();
   mesh.geometry?.dispose();
@@ -852,11 +930,13 @@ export function mergeHollowCrownWithIntaglio() {
   mesh.material = buildCrownShaderMaterial(DESIGN_STATE, false);
 
   requestRender();
-  showHintBanner(
-    `✨ <b>Watertight Hollow Crown Merged!</b> (${Math.round(stitchPositions.length / 9)} margin seal collar tris)`,
-    true,
-    3600
-  );
+  if (showBanner) {
+    showHintBanner(
+      `✨ <b>Watertight Hollow Crown Merged!</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
+      true,
+      3600
+    );
+  }
   return true;
 }
 
@@ -925,7 +1005,7 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
 
   document.getElementById('btn-mirror-tooth')?.addEventListener('click', () => {
     const m = getActiveCrownMesh();
-    if (m) { m.scale.x *= -1; requestRender(); showToast('⇄ Mirrored Mesial / Distal'); }
+    if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal (Winding Safe)'); }
   });
 
   document.getElementById('btn-adapt-margin')?.addEventListener('click', () => {
@@ -947,7 +1027,7 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
       if (vEl) vEl.textContent = `${val.toFixed(2)}×`;
       const m = getActiveCrownMesh();
       if (m) {
-        m.scale[axisKey] = val * (m.scale[axisKey] < 0 ? -1 : 1);
+        m.scale[axisKey] = val;
         requestRender();
       }
     });
