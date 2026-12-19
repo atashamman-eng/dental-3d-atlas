@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Step 1: Margin Line Module — Zero Default Teeth, Smooth BVH-Projected Line,
-   κ₂ Auto Ridge Walk, Laplacian Smooth, Mobile Aim & Micro D-Pad
+   Step 1: Margin Line Module (v65) — DentCraft Fourier Scallop-Preserving
+   Smooth, Margin Axial Shift (±0.05mm), κ₂ Auto Ridge, Aim & Micro D-Pad
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -49,8 +49,8 @@ const NUDGE_STEPS = [
 ];
 
 export const MARGIN_STATE = {
-  mode: 'manual',            // 'manual' | 'auto'
-  selectedFdi: null,         // Strictly null until user selects a tooth on FDI chart!
+  mode: 'manual',
+  selectedFdi: null,
   desiredPointCount: 8,
   awaitingSeedTap: false,
   awaitingNextManualTap: false,
@@ -107,6 +107,107 @@ function computeMeshMmScale(mesh) {
   const maxDim = Math.max(size.x, size.y, size.z) || 60;
   if (maxDim >= 18 && maxDim <= 180) return 1.0;
   return maxDim / 65.0;
+}
+
+function estimateLocalUpAxis(pts, norms) {
+  if (MARGIN_STATE.insertionAxis) return MARGIN_STATE.insertionAxis.clone().normalize();
+  if (DESIGN_STATE.customInsertionAxis) return DESIGN_STATE.customInsertionAxis.clone().normalize();
+  const sum = new THREE.Vector3();
+  if (norms && norms.length > 0) {
+    norms.forEach(n => sum.add(n));
+  }
+  if (sum.lengthSq() > 1e-4) return sum.normalize();
+  return new THREE.Vector3(0, 1, 0);
+}
+
+/**
+ * DentCraft-inspired Fourier Low-Pass Smoothing with Scallop Peak Preservation:
+ * Separates horizontal (u,v) loop from axial height (h). Smooths scan jitter
+ * (< 1.5mm wavelength) horizontally while keeping anterior proximal height
+ * scallops (> 0.30mm above neighbours) sharp and natural.
+ */
+function fourierSmoothClosedPoints(pts, axis, mm) {
+  const N = pts.length;
+  if (N < 5) return pts.map(p => p.clone());
+
+  const center = new THREE.Vector3();
+  pts.forEach(p => center.add(p));
+  center.divideScalar(N);
+
+  const ref = Math.abs(axis.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const t1 = new THREE.Vector3().crossVectors(ref, axis).normalize();
+  const t2 = new THREE.Vector3().crossVectors(axis, t1).normalize();
+
+  let perimMm = 0;
+  const u = new Float64Array(N);
+  const v = new Float64Array(N);
+  const h = new Float64Array(N);
+
+  for (let i = 0; i < N; i++) {
+    const rel = pts[i].clone().sub(center);
+    u[i] = rel.dot(t1);
+    v[i] = rel.dot(t2);
+    h[i] = rel.dot(axis);
+    perimMm += pts[i].distanceTo(pts[(i + 1) % N]) / (mm || 1.0);
+  }
+
+  // Cutoff wavelength ~1.5mm -> raised-cosine harmonic weights
+  const maxHarmonic = Math.max(3, Math.min(Math.floor(N / 2) - 1, Math.round(perimMm / 1.5)));
+
+  function filterSignal(sig, kMax) {
+    const out = new Float64Array(N);
+    let dc = 0;
+    for (let i = 0; i < N; i++) dc += sig[i];
+    dc /= N;
+    out.fill(dc);
+
+    for (let k = 1; k <= kMax; k++) {
+      let re = 0, im = 0;
+      const freq = (2 * Math.PI * k) / N;
+      for (let i = 0; i < N; i++) {
+        const ang = freq * i;
+        re += sig[i] * Math.cos(ang);
+        im += sig[i] * Math.sin(ang);
+      }
+      re = (2 * re) / N;
+      im = (2 * im) / N;
+      // Raised-cosine taper on top 35% of harmonics to prevent ringing
+      const ratio = k / Math.max(1, kMax);
+      const w = ratio > 0.65 ? 0.5 * (1 + Math.cos(Math.PI * ((ratio - 0.65) / 0.35))) : 1.0;
+      for (let i = 0; i < N; i++) {
+        const ang = freq * i;
+        out[i] += w * (re * Math.cos(ang) + im * Math.sin(ang));
+      }
+    }
+    return out;
+  }
+
+  const uSmooth = filterSignal(u, maxHarmonic);
+  const vSmooth = filterSignal(v, maxHarmonic);
+  const hBase = filterSignal(h, Math.min(maxHarmonic + 1, Math.floor(N / 2)));
+
+  // Preserve sharp proximal height peaks (> 0.30 mm above smooth baseline)
+  const hOut = new Float64Array(N);
+  const peakThresh = 0.30 * (mm || 1.0);
+  for (let i = 0; i < N; i++) {
+    const diff = h[i] - hBase[i];
+    if (Math.abs(diff) > peakThresh) {
+      hOut[i] = hBase[i] + diff * 0.78;
+    } else {
+      hOut[i] = hBase[i] * 0.72 + h[i] * 0.28;
+    }
+  }
+
+  const outPts = [];
+  for (let i = 0; i < N; i++) {
+    outPts.push(
+      center.clone()
+        .addScaledVector(t1, uSmooth[i])
+        .addScaledVector(t2, vSmooth[i])
+        .addScaledVector(axis, hOut[i])
+    );
+  }
+  return outPts;
 }
 
 function buildSmoothSurfaceMarginCurve(controlPts, controlNorms, isClosed, roi, mm) {
@@ -289,34 +390,73 @@ export function smoothCurrentMarginLoop() {
     return;
   }
 
-  const nextPts = MARGIN_STATE.controlPoints.map(p => p.clone());
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+  let nextPts;
+
+  if (MARGIN_STATE.isClosed && N >= 5) {
+    const axis = estimateLocalUpAxis(MARGIN_STATE.controlPoints, MARGIN_STATE.controlNormals);
+    nextPts = fourierSmoothClosedPoints(MARGIN_STATE.controlPoints, axis, mm);
+  } else {
+    nextPts = MARGIN_STATE.controlPoints.map(p => p.clone());
+    for (let i = 1; i < N - 1; i++) {
+      const prev = MARGIN_STATE.controlPoints[i - 1];
+      const curr = MARGIN_STATE.controlPoints[i];
+      const next = MARGIN_STATE.controlPoints[i + 1];
+      nextPts[i].set(
+        curr.x * 0.50 + (prev.x + next.x) * 0.25,
+        curr.y * 0.50 + (prev.y + next.y) * 0.25,
+        curr.z * 0.50 + (prev.z + next.z) * 0.25
+      );
+    }
+  }
+
   for (let i = 0; i < N; i++) {
-    if (!MARGIN_STATE.isClosed && (i === 0 || i === N - 1)) continue;
-    const prev = MARGIN_STATE.controlPoints[(i - 1 + N) % N];
-    const curr = MARGIN_STATE.controlPoints[i];
-    const next = MARGIN_STATE.controlPoints[(i + 1) % N];
-    const avg = new THREE.Vector3(
-      curr.x * 0.50 + (prev.x + next.x) * 0.25,
-      curr.y * 0.50 + (prev.y + next.y) * 0.25,
-      curr.z * 0.50 + (prev.z + next.z) * 0.25
-    );
-    const snapped = snap3DPointToCachedRoi(avg, MARGIN_STATE.controlNormals[i], false);
+    const snapped = snap3DPointToCachedRoi(nextPts[i], MARGIN_STATE.controlNormals[i], false);
     nextPts[i].copy(snapped.point);
     MARGIN_STATE.controlNormals[i].copy(snapped.normal);
   }
+
   MARGIN_STATE.controlPoints = nextPts;
   rebuildMargin3DObjects(true);
   saveCurrentMarginEntry();
   syncUnitChipsAndLabels();
   callbacks.onMarginUpdated();
-  showHintBanner('〰 Margin curve smoothed & projected onto scan', true, 2000);
+  showHintBanner('〰 Fourier Smooth applied (scallops preserved & snapped to scan)', true, 2400);
+}
+
+/**
+ * DentCraft-inspired Margin Line Shift: shifts entire margin loop ±deltaMm
+ * along the insertion/occlusal axis and re-projects onto the prepared die surface.
+ */
+export function shiftMarginLineAlongAxis(deltaMm) {
+  if (MARGIN_STATE.controlPoints.length < 3 || MARGIN_STATE.isLocked) {
+    showHintBanner('⚠️ Unlock and trace margin points before shifting.', true, 2200);
+    return;
+  }
+
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+  const axis = estimateLocalUpAxis(MARGIN_STATE.controlPoints, MARGIN_STATE.controlNormals);
+  const shiftVec = axis.clone().multiplyScalar(deltaMm * mm);
+
+  for (let i = 0; i < MARGIN_STATE.controlPoints.length; i++) {
+    const candidate = MARGIN_STATE.controlPoints[i].clone().add(shiftVec);
+    const snapped = snap3DPointToCachedRoi(candidate, MARGIN_STATE.controlNormals[i], false);
+    MARGIN_STATE.controlPoints[i].copy(snapped.point);
+    MARGIN_STATE.controlNormals[i].copy(snapped.normal);
+  }
+
+  rebuildMargin3DObjects(true);
+  saveCurrentMarginEntry();
+  syncUnitChipsAndLabels();
+  callbacks.onMarginUpdated();
+  const sign = deltaMm > 0 ? '+' : '';
+  showHintBanner(`↕ Margin shifted <b>${sign}${deltaMm.toFixed(2)} mm</b> along axis`, true, 1800);
 }
 
 export function syncUnitChipsAndLabels() {
   const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
   const container = document.getElementById('unit-chips-container');
 
-  // Remove any stale saved margins for teeth the user deselected
   for (const savedFdi of Array.from(MARGIN_STATE.savedMargins.keys())) {
     if (!DESIGN_STATE.orderTeeth[savedFdi]) {
       MARGIN_STATE.savedMargins.delete(savedFdi);
@@ -497,6 +637,32 @@ function isPointNearFirstPoint(candidate3D, clientX, clientY) {
   return false;
 }
 
+/**
+ * DentCraft `proposal_axis` rule: derive seed up-axis from local scan normals
+ * around the clicked area rather than camera direction (which fails in buccal view).
+ */
+function estimateProposalUpAxis(submesh, hitPoint, fallbackNorm) {
+  const nSum = new THREE.Vector3();
+  let count = 0;
+  const rSq = 36.0; // 6mm neighborhood
+  for (let i = 0; i < submesh.nV; i++) {
+    const i3 = i * 3;
+    const dx = submesh.positions[i3] - hitPoint.x;
+    const dy = submesh.positions[i3 + 1] - hitPoint.y;
+    const dz = submesh.positions[i3 + 2] - hitPoint.z;
+    if (dx * dx + dy * dy + dz * dz <= rSq) {
+      nSum.x += submesh.normals[i3];
+      nSum.y += submesh.normals[i3 + 1];
+      nSum.z += submesh.normals[i3 + 2];
+      count++;
+    }
+  }
+  if (count > 10 && nSum.lengthSq() > 1e-4) {
+    return nSum.normalize();
+  }
+  return fallbackNorm.clone().normalize();
+}
+
 function handleFirstToothPointHit(targetMesh, hitInfo) {
   if (!MARGIN_STATE.selectedFdi) {
     const fdis = Object.keys(DESIGN_STATE.orderTeeth).map(Number);
@@ -522,8 +688,7 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
   const roiCache = buildFullFloat64RoiAroundPoint(targetMesh, hitPoint, nominalRadiusMm * 2.75);
 
   if (MARGIN_STATE.mode === 'auto' && roiCache?.submesh && roiCache?.curvatures) {
-    const camDirFromTap = camera.position.clone().sub(hitPoint).normalize();
-    const upHint = hitNormal.clone().multiplyScalar(0.55).addScaledVector(camDirFromTap, 0.45).normalize();
+    const upHint = estimateProposalUpAxis(roiCache.submesh, hitPoint, hitNormal);
 
     const proposed = proposeMarginLoop(
       roiCache.submesh,
@@ -545,7 +710,7 @@ function handleFirstToothPointHit(targetMesh, hitInfo) {
     dpadPanelEl?.classList.add('visible');
 
     const confPct = Math.round((proposed.meanConfidence || 0.7) * 100);
-    showHintBanner(`🤖 <b>Auto κ₂ Margin (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> — Adjust with D-Pad or tap <b>✅ Lock</b>`, true, 4200);
+    showHintBanner(`🤖 <b>Auto κ₂ Margin (${proposed.controlPoints.length} Pts, ${confPct}% conf)</b> — Tap <b>✅ Lock</b> or <b>⚡ Auto Crown</b>`, true, 4200);
   } else {
     const magnet = snap3DPointToCachedRoi(hitPoint, hitNormal, true);
     MARGIN_STATE.controlPoints = [magnet.point];
@@ -583,7 +748,7 @@ export function closeManualMarginLoop() {
   syncUnitChipsAndLabels();
   syncAimUI();
   callbacks.onMarginUpdated();
-  showHintBanner('🔗 <b>Margin Closed</b> — Fine-tune points or tap <b>✅ Lock</b> to continue to Insertion Axis.', true, 3600);
+  showHintBanner('🔗 <b>Margin Closed</b> — Tap <b>✅ Lock</b>, <b>Next →</b>, or <b>⚡ Auto Crown</b>.', true, 3600);
 }
 
 export function deleteMarginByFdi(fdi) {
@@ -1056,7 +1221,7 @@ function bindCanvasPointerInteractions() {
     }
 
     if (!e.isPrimary || DESIGN_STATE.currentScreen !== 'cad') return;
-    if (DESIGN_STATE.massBrushActive) return;
+    if (DESIGN_STATE.massBrushActive || DESIGN_STATE.wallProbeActive) return;
     if (Math.hypot(e.clientX - downX, e.clientY - downY) > 8 || performance.now() - downTime > 360) return;
     if (e.target && e.target !== domEl) return;
 
@@ -1154,6 +1319,8 @@ function bindMarginAndDpadControls() {
 
   document.getElementById('btn-smooth-margin')?.addEventListener('click', smoothCurrentMarginLoop);
   document.getElementById('btn-smooth-margin-dpad')?.addEventListener('click', smoothCurrentMarginLoop);
+  document.getElementById('btn-shift-margin-up')?.addEventListener('click', () => shiftMarginLineAlongAxis(0.05));
+  document.getElementById('btn-shift-margin-down')?.addEventListener('click', () => shiftMarginLineAlongAxis(-0.05));
 
   document.getElementById('btn-add-pt')?.addEventListener('click', addControlPointAfterActive);
   document.getElementById('btn-del-pt')?.addEventListener('click', deleteActiveControlPoint);
