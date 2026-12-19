@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Step 3: Exocad "Crown Bottoms" Module (v65) — 3D Surface Geodesic Dijkstra
-   Distance from Margin, Z-Fight-Free Green Seal + Yellow Cement Gap &
-   Real Welded Intaglio Cavity Geometry with Boundary Ring Extraction
+   Step 3: Exocad "Crown Bottoms" Module (v65.1) — Largest-Loop Outer Margin
+   Filter (Ignores Scan Pinholes), 3D Surface Geodesic Dijkstra Distance,
+   Z-Fight-Free Green Seal + Yellow Cement Gap & Welded Intaglio Cavity
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -40,9 +40,6 @@ function smoothstep(e0, e1, x) {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Lightweight binary min-heap for fast 3D surface Dijkstra on mobile CPUs.
- */
 class MinHeap {
   constructor() { this.items = []; }
   push(node, dist) {
@@ -80,10 +77,6 @@ class MinHeap {
   get size() { return this.items.length; }
 }
 
-/**
- * Computes true 3D geodesic surface distance (in mm) from boundary vertices
- * across the prepared die mesh (DentCraft `inner.rs` approach).
- */
 function computeGeodesicMarginDistancesMm(positions, indices, boundaryVerts, mm) {
   const nV = positions.length / 3;
   const adj = Array.from({ length: nV }, () => []);
@@ -131,9 +124,10 @@ function computeGeodesicMarginDistancesMm(positions, indices, boundaryVerts, mm)
 }
 
 /**
- * Extracts boundary vertices (edges belonging to only 1 triangle) of an indexed mesh.
+ * Finds ONLY the longest connected boundary loop (the outer margin perimeter),
+ * completely ignoring any small pinhole scan defects inside the prepared die.
  */
-function findBoundaryVertexIndices(indices) {
+function findLargestBoundaryLoopVertices(indices) {
   const edgeCounts = new Map();
   const add = (u, v) => {
     const key = u < v ? `${u}_${v}` : `${v}_${u}`;
@@ -144,23 +138,45 @@ function findBoundaryVertexIndices(indices) {
     add(indices[i + 1], indices[i + 2]);
     add(indices[i + 2], indices[i]);
   }
-  const bSet = new Set();
+
+  const bAdj = new Map();
   edgeCounts.forEach((cnt, key) => {
     if (cnt === 1) {
       const [u, v] = key.split('_').map(Number);
-      bSet.add(u);
-      bSet.add(v);
+      if (!bAdj.has(u)) bAdj.set(u, []);
+      if (!bAdj.has(v)) bAdj.set(v, []);
+      bAdj.get(u).push(v);
+      bAdj.get(v).push(u);
     }
   });
-  return Array.from(bSet);
+
+  const visited = new Set();
+  let bestComp = [];
+
+  for (const start of bAdj.keys()) {
+    if (visited.has(start)) continue;
+    const comp = [];
+    const queue = [start];
+    visited.add(start);
+    while (queue.length > 0) {
+      const cur = queue.pop();
+      comp.push(cur);
+      const nbrs = bAdj.get(cur) || [];
+      for (let k = 0; k < nbrs.length; k++) {
+        if (!visited.has(nbrs[k])) {
+          visited.add(nbrs[k]);
+          queue.push(nbrs[k]);
+        }
+      }
+    }
+    if (comp.length > bestComp.length) {
+      bestComp = comp;
+    }
+  }
+
+  return bestComp;
 }
 
-/**
- * Builds both the visual Exocad "Crown Bottoms" surface and the clinical
- * Intaglio (inner seating surface) geometry for the active tooth unit.
- * - Green Zone (`<= borderWidth` mm geodesic from margin): No cement gap
- * - Transition (`0.50 mm` smooth ramp) -> Yellow Zone: Cement gap + occlusal gap
- */
 export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
   const { pts, poly, roi } = getActiveUnitMarginContext();
   if (!pts || pts.length < 3 || !roi?.submesh) return null;
@@ -207,7 +223,6 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
   }
   const dieSpanH = Math.max(1.0 * mm, maxDieH - minDieH);
 
-  // Pass 1: Extract raw die patch inside the margin polygon
   const vertRemap = new Int32Array(sub.nV).fill(-1);
   const rawPositions = [];
   const rawNormals = [];
@@ -255,14 +270,13 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
 
   if (indices.length < 9) return null;
 
-  // Pass 2: True 3D Geodesic surface distance from margin boundary
-  const boundaryIndices = findBoundaryVertexIndices(indices);
+  // Largest loop ONLY -> prevents scan pinholes from corrupting seal band or zipper stitch
+  const boundaryIndices = findLargestBoundaryLoopVertices(indices);
   const geoDistMm = computeGeodesicMarginDistancesMm(rawPositions, indices, boundaryIndices, mm);
 
-  // Pass 3: Apply two-zone offset (Green Seal Band -> Smooth 0.5mm Ramp -> Yellow Cement Space)
   const p = DESIGN_STATE.params;
   const sealBandMm = Math.max(0.15, p.borderWidth || 1.00);
-  const rampMm = 0.50; // DentCraft smooth cement transition width
+  const rampMm = 0.50;
   const cementGapMm = Math.max(0.0, p.cementGap || 0.05);
   const extraOccMm = Math.max(0.0, p.extraCementGap || 0.08);
 
@@ -282,7 +296,6 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
     const rx = vx - center.x, ry = vy - center.y, rz = vz - center.z;
     const hNorm = Math.max(0, Math.min(1, ((rx * axis.x + ry * axis.y + rz * axis.z) - minDieH) / dieSpanH));
 
-    // Fallback to Euclidean distance if vertex is in an isolated disconnected patch
     let dMm = geoDistMm[i];
     if (!Number.isFinite(dMm)) {
       let minD2 = Infinity;
@@ -298,7 +311,6 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
     const occWeight = smoothstep(0.62, 0.90, hNorm);
     const clinicalGapMm = gapWeight * (cementGapMm + occWeight * extraOccMm);
 
-    // Visual preview gets a crisp micro-lift to eliminate Z-fighting against prep scan
     const liftMm = forVisualPreview
       ? (0.065 + gapWeight * Math.max(0.06, clinicalGapMm * 1.15))
       : clinicalGapMm;
@@ -333,9 +345,6 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
   };
 }
 
-/**
- * Renders the Exocad Crown Bottoms visual shell + green insertion pin on top of the die.
- */
 export function renderCrownBottomsPreview() {
   clearAxisAndBottomsVisuals();
 
@@ -383,7 +392,7 @@ export function bindCrownBottomsControls({ onParamsChanged } = {}) {
   });
   bindParamSlider('sheet-min-thick', 'val-sheet-min-thick', DESIGN_STATE.params, 'minThickness', 'mm', () => {
     const el = document.getElementById('slider-min-thick');
-    const vEl = document.getElementById('val-sheet-min-thick');
+    const vEl = document.getElementById('val-min-thick');
     if (el) el.value = String(DESIGN_STATE.params.minThickness);
     if (vEl) vEl.textContent = `${DESIGN_STATE.params.minThickness.toFixed(2)} mm`;
     onChange();
