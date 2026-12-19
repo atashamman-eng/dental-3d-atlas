@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Step 7: Final QC Summary & Manufacturing Exporter (Binary STL, GLB & JSON)
+   Step 7: Final QC Summary & Winding-Safe Manufacturing Exporter (v65.1)
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -35,6 +35,8 @@ export function refreshExportQcSummary() {
   let tris = 0;
   let meshCount = 0;
   let adaptedCount = 0;
+  let thickCount = 0;
+  let hollowCount = 0;
 
   restorationsRoot.traverse(obj => {
     if (obj.isMesh && obj.geometry?.attributes?.position) {
@@ -42,6 +44,8 @@ export function refreshExportQcSummary() {
       const g = obj.geometry;
       tris += g.index ? Math.floor(g.index.count / 3) : Math.floor(g.attributes.position.count / 3);
       if (obj.userData?.adapted) adaptedCount++;
+      if (obj.userData?.thicknessChecked) thickCount++;
+      if (obj.userData?.hollowMerged) hollowCount++;
     }
   });
 
@@ -52,12 +56,16 @@ export function refreshExportQcSummary() {
 
   const mat = getMaterialPreset(DESIGN_STATE.materialId);
   const lib = getActiveLibrary();
-  const adaptBadge = adaptedCount > 0 ? '✅ Adapted to Margin' : '⚠️ Not yet adapted to margin';
+  const badges = [
+    adaptedCount > 0 ? '✅ Margin' : '⚠️ Margin',
+    thickCount > 0 ? '🛡️ Min Thick' : '○ Thick',
+    hollowCount > 0 ? '✨ Hollow Merged' : '○ Solid Shell'
+  ].join(' • ');
 
   el.innerHTML =
     `<b>Units Ready:</b> ${meshCount} mesh(es) • <b>${tris.toLocaleString()} Triangles</b><br/>` +
-    `<b>Material:</b> ${mat.name} (Gap ${Math.round(DESIGN_STATE.params.cementGap * 1000)}µm • Seal ${DESIGN_STATE.params.borderWidth.toFixed(2)}mm)<br/>` +
-    `<b>Library:</b> ${lib.name} • <b>Status:</b> ${adaptBadge}`;
+    `<b>QC Checks:</b> ${badges}<br/>` +
+    `<b>Material:</b> ${mat.name} (Gap ${Math.round(DESIGN_STATE.params.cementGap * 1000)}µm • Seal ${DESIGN_STATE.params.borderWidth.toFixed(2)}mm • ${lib.name.split('(')[0].trim()})`;
 }
 
 export function exportRestorationSTL() {
@@ -93,12 +101,13 @@ export function exportRestorationSTL() {
     const pos = g.attributes.position;
     const idx = g.index;
     const matWorld = mesh.matrixWorld;
+    const flipWinding = matWorld.determinant() < 0;
     const count = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
 
     for (let t = 0; t < count; t++) {
       const i0 = idx ? idx.getX(t * 3) : t * 3;
-      const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
-      const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+      const i1 = idx ? idx.getX(t * 3 + (flipWinding ? 2 : 1)) : t * 3 + (flipWinding ? 2 : 1);
+      const i2 = idx ? idx.getX(t * 3 + (flipWinding ? 1 : 2)) : t * 3 + (flipWinding ? 1 : 2);
 
       vA.fromBufferAttribute(pos, i0).applyMatrix4(matWorld);
       vB.fromBufferAttribute(pos, i1).applyMatrix4(matWorld);
@@ -145,6 +154,12 @@ export function exportRestorationGLB() {
     if (obj.isMesh && obj.geometry) {
       const clonedGeo = obj.geometry.clone();
       clonedGeo.applyMatrix4(obj.matrixWorld);
+      if (obj.matrixWorld.determinant() < 0 && clonedGeo.index) {
+        const arr = clonedGeo.index.array;
+        for (let i = 0; i < arr.length; i += 3) {
+          const tmp = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = tmp;
+        }
+      }
       expGroup.add(new THREE.Mesh(clonedGeo, new THREE.MeshStandardMaterial()));
     }
   });
