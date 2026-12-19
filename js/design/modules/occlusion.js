@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Step 6: Occlusal & Proximal Contacts Engine (v65)
-   Inspired by OccluView `occluview-contact` + DentCraft `contacts.rs`:
-   - Perceptual Oklab Clinical & Articulating-Paper (Carbon) Heatmaps
-   - Contact Cluster Counter & Penetration Stats
-   - Smooth C¹ Proximal Contact Adaptation (-0.02mm against Neighbours)
-   - Occlusal Auto-Cut Relief + Interactive Touch Wall-Thickness Probe
+   Step 6: Occlusal & Proximal Contacts Engine (v65.1)
+   - Fixed Cut Clearance sign (+0.05mm = clearance gap, -0.02mm = light touch)
+   - True 3D Occlusal Vector Auto-Cut & World-Space Contact Cluster Counter
+   - Auto-Unwraps Hollow Merge before modifying outer vertices (keeps read-only
+     Heatmap & Wall Probe intact)
+   - Perceptual Oklab Clinical + Carbon Paper Maps & Touch Wall Probe
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -19,7 +19,10 @@ import {
   requestRender
 } from '../core/camera.js';
 import { getAntagonistMeshes, updateScanClipping } from '../core/loader.js';
-import { getActiveCrownMesh } from './crown.js';
+import {
+  getActiveCrownMesh,
+  ensureUnmergedOuterShell
+} from './crown.js';
 import {
   getDetectedNeighbours,
   extractMesialDistalNeighbours
@@ -65,22 +68,20 @@ function oklabToRgb(L, a, b) {
   ];
 }
 
-// Clinical ramp stops (mm -> sRGB) matching OccluView CLINICAL standard
 const CLINICAL_STOPS = [
-  { d: -0.35, lab: rgbToOklab(0.55, 0.04, 0.16) }, // Deep Crimson heavy interference
-  { d: -0.06, lab: rgbToOklab(0.94, 0.16, 0.16) }, // Vivid Red penetration
-  { d:  0.00, lab: rgbToOklab(0.98, 0.80, 0.12) }, // Yellow zero contact
-  { d:  0.03, lab: rgbToOklab(0.18, 0.80, 0.42) }, // Clinical Green ideal contact
-  { d:  0.20, lab: rgbToOklab(0.32, 0.66, 0.96) }, // Cool Blue light clearance
-  { d:  0.65, lab: rgbToOklab(0.95, 0.85, 0.42) }  // Exocad Yellow no contact
+  { d: -0.35, lab: rgbToOklab(0.55, 0.04, 0.16) },
+  { d: -0.06, lab: rgbToOklab(0.94, 0.16, 0.16) },
+  { d:  0.00, lab: rgbToOklab(0.98, 0.80, 0.12) },
+  { d:  0.03, lab: rgbToOklab(0.18, 0.80, 0.42) },
+  { d:  0.20, lab: rgbToOklab(0.32, 0.66, 0.96) },
+  { d:  0.65, lab: rgbToOklab(0.95, 0.85, 0.42) }
 ];
 
-// Articulating Paper (Carbon Paper) stops matching OccluView TIGHTNESS mode
 const PAPER_STOPS = [
-  { d: -0.25, lab: rgbToOklab(0.12, 0.18, 0.72) }, // Deep Blue heavy carbon mark
-  { d: -0.04, lab: rgbToOklab(0.18, 0.44, 0.96) }, // Bright Blue contact mark
-  { d:  0.015, lab: rgbToOklab(0.55, 0.76, 0.98) }, // Faint ink halo
-  { d:  0.05, lab: rgbToOklab(0.95, 0.85, 0.42) }  // Clean Exocad Yellow enamel
+  { d: -0.25, lab: rgbToOklab(0.12, 0.18, 0.72) },
+  { d: -0.04, lab: rgbToOklab(0.18, 0.44, 0.96) },
+  { d:  0.015, lab: rgbToOklab(0.55, 0.76, 0.98) },
+  { d:  0.05, lab: rgbToOklab(0.95, 0.85, 0.42) }
 ];
 
 function sampleOklabRamp(signedDistMm, law) {
@@ -107,7 +108,7 @@ function sampleOklabRamp(signedDistMm, law) {
 }
 
 // =========================================================================
-// Spatial Hash Builders (Antagonist & Neighbours)
+// Spatial Hash Builders
 // =========================================================================
 function buildSpatialHashFromPoints(points, cellSize = 1.6) {
   const grid = new Map();
@@ -171,9 +172,6 @@ function queryNearestInGrid(spatial, pt) {
   return { dist: Math.sqrt(bestSq), point: bestPt };
 }
 
-/**
- * Counts distinct 3D occlusal contact islands (OccluView `cluster_radius = 2.8mm`).
- */
 function countContactClusters(contactPoints, clusterRadius = 2.8) {
   const rSq = clusterRadius * clusterRadius;
   const centers = [];
@@ -193,7 +191,11 @@ function countContactClusters(contactPoints, clusterRadius = 2.8) {
 
 /**
  * Computes Oklab Occlusal Contact Map (Clinical or Carbon Paper) and optionally
- * performs smooth Auto-Cut relief of penetrating occlusal contacts.
+ * relieves penetrating occlusal contacts along the true occlusal vector.
+ * Sign convention for `Cut Clearance`:
+ *  - +0.05 mm -> leaves 0.05 mm open clearance
+ *  -  0.00 mm -> cuts flush to zero contact
+ *  - -0.02 mm -> keeps 0.02 mm light clinical contact
  */
 export function runOcclusalContactMap(autoCut = false, lawOverride = null, silent = false) {
   const mesh = getActiveCrownMesh();
@@ -210,7 +212,6 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
 
   const nextLaw = lawOverride || activeHeatmapLaw;
 
-  // Toggle OFF if user taps the same heatmap button again
   if (!autoCut && DESIGN_STATE.heatmapEnabled && nextLaw === activeHeatmapLaw && !silent) {
     DESIGN_STATE.heatmapEnabled = false;
     document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
@@ -220,6 +221,11 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     requestRender();
     showHintBanner('🌡 Occlusal Contact Map OFF', true, 1500);
     return true;
+  }
+
+  // Safely unwrap hollow merge ONLY when auto-cutting vertices
+  if (autoCut && mesh.userData?.hollowMerged) {
+    ensureUnmergedOuterShell(mesh);
   }
 
   activeHeatmapLaw = nextLaw;
@@ -236,37 +242,51 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
 
   const mm = DESIGN_STATE.mmScale || 1.0;
   const unitCenter = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
-  const antagDir = spatial.center.clone().sub(unitCenter);
-  const antagAbove = antagDir.y >= 0;
-  const cutClearance = Math.max(0.0, -(DESIGN_STATE.params.booleanCutOffset || 0.0)) * mm;
+
+  // True 3D occlusal direction pointing from Crown -> Antagonist
+  let occlDir = (mesh.userData?.upAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
+  const toAntag = spatial.center.clone().sub(unitCenter);
+  if (toAntag.lengthSq() > 1e-4 && occlDir.dot(toAntag) < 0) {
+    occlDir.negate();
+  }
+
+  // Positive = open clearance gap, negative = light contact overlap
+  const targetGapMm = DESIGN_STATE.params.booleanCutOffset || 0.0;
 
   const colors = new Float32Array(pos.count * 3);
-  const v = new THREE.Vector3();
+  const vW = new THREE.Vector3();
+  const vLocal = new THREE.Vector3();
   const contactPts = [];
   let heavyPenetrations = 0;
   let maxPenetrationMm = 0;
 
   for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
-    const { dist, point } = queryNearestInGrid(spatial, v);
+    vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+    const { dist, point } = queryNearestInGrid(spatial, vW);
     let signedDistMm = dist / mm;
 
     if (point) {
-      const penetrating = antagAbove ? (v.y > point.y) : (v.y < point.y);
-      if (penetrating && dist < 2.2 * mm) {
+      const projCrown = vW.dot(occlDir);
+      const projAntag = point.dot(occlDir);
+      const axialDiffMm = (projAntag - projCrown) / mm; // < 0 means crown penetrated past antagonist
+
+      if (axialDiffMm < 0 && dist < 2.4 * mm) {
         signedDistMm = -(dist / mm);
         heavyPenetrations++;
         if (-signedDistMm > maxPenetrationMm) maxPenetrationMm = -signedDistMm;
 
-        if (autoCut) {
-          v.y = antagAbove ? (point.y - cutClearance) : (point.y + cutClearance);
-          v.applyMatrix4(invMat);
-          pos.setXYZ(i, v.x, v.y, v.z);
-          signedDistMm = cutClearance / mm;
+        if (autoCut && signedDistMm < targetGapMm) {
+          const retractMm = targetGapMm - axialDiffMm;
+          if (retractMm > 0) {
+            vW.addScaledVector(occlDir, -Math.min(3.5, retractMm) * mm);
+            vLocal.copy(vW).applyMatrix4(invMat);
+            pos.setXYZ(i, vLocal.x, vLocal.y, vLocal.z);
+            signedDistMm = targetGapMm;
+          }
         }
       }
       if (signedDistMm <= 0.04) {
-        contactPts.push(v.clone());
+        contactPts.push(vW.clone());
       }
     }
 
@@ -279,6 +299,8 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   if (autoCut) {
     pos.needsUpdate = true;
     geo.computeVertexNormals();
+    geo.computeBoundingBox();
+    mesh.userData.thicknessChecked = false;
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -301,7 +323,7 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   if (!silent) {
     showHintBanner(
       autoCut
-        ? `✂️ <b>Auto-Cut Relieved ${heavyPenetrations} points</b> (${clusters} occlusal contacts)`
+        ? `✂️ <b>Auto-Cut Relieved ${heavyPenetrations} points</b> (Target ${targetGapMm.toFixed(2)}mm)`
         : (activeHeatmapLaw === 'paper'
           ? `🧻 <b>Carbon Paper Active</b> — ${clusters} contact mark(s)`
           : `🔥 <b>Clinical Oklab Map</b> — ${clusters} contact(s), Max ${maxPenetrationMm.toFixed(2)}mm`),
@@ -312,17 +334,15 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   return true;
 }
 
-/**
- * DentCraft-inspired Proximal Contact Adaptation (`contacts.rs -> adapt_to_neighbours`):
- * Uses smooth C¹ radial kernels (`radius = 1.6mm`, `maxShift = 0.85mm`) to gently
- * push or relieve the mesial & distal crown walls to a clinical -0.02mm light
- * contact against detected neighbour teeth while locking the cervical margin.
- */
 export function adaptProximalContactsToNeighbours(silent = false) {
   const mesh = getActiveCrownMesh();
   if (!mesh) {
     if (!silent) showHintBanner('⚠️ Place a crown in Step 4 first!', true, 2200);
     return false;
+  }
+
+  if (mesh.userData?.hollowMerged) {
+    ensureUnmergedOuterShell(mesh);
   }
 
   let nbr = getDetectedNeighbours();
@@ -346,7 +366,7 @@ export function adaptProximalContactsToNeighbours(silent = false) {
   if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
   mesh.userData.undoStack.push(new Float32Array(posAttr.array));
 
-  const targetTightnessMm = -0.02; // Clinical floss-snap contact
+  const targetTightnessMm = -0.02;
   const maxGrowMm = 0.75;
   const maxCutMm = 0.85;
   const kernelRadiusMm = 1.65;
@@ -354,25 +374,21 @@ export function adaptProximalContactsToNeighbours(silent = false) {
   const vW = new THREE.Vector3();
   const nW = new THREE.Vector3();
   const toNbr = new THREE.Vector3();
-  const kernels = []; // { center: Vector3, delta: Vector3 }
+  const kernels = [];
 
-  // Pass 1: Sample proximal wall vertices facing Mesial or Distal neighbours
   for (let i = 0; i < posAttr.count; i++) {
     vW.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
     const hMm = vW.clone().sub(nbr.marginCenter).dot(nbr.axis) / mm;
-    if (hMm < 1.35) continue; // Keep cervical margin collar locked
+    if (hMm < 1.35) continue;
 
     nW.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
-    const mdAlign = Math.abs(nW.dot(nbr.mdDir));
-    if (mdAlign < 0.42) continue; // Only proximal contact surfaces
+    if (Math.abs(nW.dot(nbr.mdDir)) < 0.42) continue;
 
     const { dist, point } = queryNearestInGrid(spatial, vW);
     if (!point) continue;
 
     toNbr.subVectors(point, vW);
     const signedGapMm = (toNbr.dot(nW) >= 0 ? dist : -dist) / mm;
-
-    // Only adapt within proximity band [-1.2mm interference .. +1.2mm small open gap]
     if (signedGapMm < -1.2 || signedGapMm > 1.2) continue;
 
     let shiftMm = signedGapMm - targetTightnessMm;
@@ -390,7 +406,6 @@ export function adaptProximalContactsToNeighbours(silent = false) {
     return true;
   }
 
-  // Subsample kernels for fast smooth C¹ blending on mobile
   const stride = Math.max(1, Math.floor(kernels.length / 90));
   const sampled = [];
   for (let k = 0; k < kernels.length; k += stride) sampled.push(kernels[k]);
@@ -399,7 +414,6 @@ export function adaptProximalContactsToNeighbours(silent = false) {
   const rWorldSq = rWorld * rWorld;
   const accDelta = new THREE.Vector3();
 
-  // Pass 2: Apply C¹ cubic kernel displacement across proximal wall
   for (let i = 0; i < posAttr.count; i++) {
     vW.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
     const hMm = vW.clone().sub(nbr.marginCenter).dot(nbr.axis) / mm;
@@ -420,7 +434,6 @@ export function adaptProximalContactsToNeighbours(silent = false) {
     }
 
     if (wSum > 1e-4) {
-      // Normalized weighted average prevents kernel stacking overshoot
       accDelta.divideScalar(Math.max(1.0, wSum));
       const len = accDelta.length();
       const maxLim = maxCutMm * mm;
@@ -434,6 +447,8 @@ export function adaptProximalContactsToNeighbours(silent = false) {
 
   posAttr.needsUpdate = true;
   mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingBox();
+  mesh.userData.thicknessChecked = false;
   requestRender();
 
   const statsEl = document.getElementById('contacts-stats-line');
@@ -488,13 +503,13 @@ function runWallProbeAtClientPos(clientX, clientY) {
   const inDir = outNorm.clone().negate();
   const mm = DESIGN_STATE.mmScale || 1.0;
 
-  probeRaycaster.set(entry.clone().addScaledVector(inDir, 0.04 * mm), inDir);
-  probeRaycaster.near = 0.02 * mm;
+  probeRaycaster.set(entry.clone().addScaledVector(inDir, 0.06 * mm), inDir);
+  probeRaycaster.near = 0.05 * mm;
   probeRaycaster.far = 14.0 * mm;
 
-  // Check distance to inner crown wall (if hollow merged) or prep die underneath
+  // Probe inner cavity (if hollow merged) AND prepared die underneath (even if hidden)
   const targets = [mesh];
-  if (DESIGN_STATE.prepMesh && DESIGN_STATE.prepMesh.visible) targets.push(DESIGN_STATE.prepMesh);
+  if (DESIGN_STATE.prepMesh) targets.push(DESIGN_STATE.prepMesh);
   const backHits = probeRaycaster.intersectObjects(targets, false);
 
   clearWallProbeVisuals();
@@ -525,7 +540,7 @@ function runWallProbeAtClientPos(clientX, clientY) {
     m1.position.copy(entry);
     probeVisualGroup.add(m1);
     requestRender();
-    showHintBanner('📏 No inner wall hit here — run <b>Merge Hollow</b> or enable Prep scan.', true, 2600);
+    showHintBanner('📏 No inner wall hit here — run <b>Merge Hollow</b> or check Prep scan.', true, 2600);
   }
 }
 
@@ -557,7 +572,6 @@ export function bindOcclusionAndSlicerControls() {
 
   bindParamSlider('slider-boolean-offset', 'val-boolean-offset', DESIGN_STATE.params, 'booleanCutOffset', 'mm');
 
-  // Tap-to-probe listener on 3D canvas
   const domEl = renderer.domElement;
   let px = 0, py = 0, pt = 0;
   domEl.addEventListener('pointerdown', (e) => {
