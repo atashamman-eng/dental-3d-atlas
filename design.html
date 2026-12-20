@@ -6,7 +6,7 @@
   <title>3D Dental CAD Designer</title>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./css/design.css?v=65" />
+  <link rel="stylesheet" href="./css/design.css?v=66" />
 
   <script type="importmap">
     {
@@ -21,27 +21,27 @@
         "./js/scan/cad/margin_engine.js": "./js/scan/cad/margin_engine.js?v=47",
         "./js/scan/cad/sdf_mc.js": "./js/scan/cad/sdf_mc.js?v=48",
         "./js/scan/cad/crown_engine.js": "./js/scan/cad/crown_engine.js?v=48",
-        "./js/design/main.js": "./js/design/main.js?v=65",
-        "./js/design/core/state.js": "./js/design/core/state.js?v=65",
-        "./js/design/core/materials.js": "./js/design/core/materials.js?v=65",
-        "./js/design/core/params.js": "./js/design/core/params.js?v=65",
-        "./js/design/core/camera.js": "./js/design/core/camera.js?v=65",
-        "./js/design/core/library.js": "./js/design/core/library.js?v=65",
-        "./js/design/core/loader.js": "./js/design/core/loader.js?v=65",
-        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=65",
-        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=65",
-        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=65",
-        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=65",
-        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=65",
-        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=65",
-        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=65",
-        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=65",
-        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=65",
-        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=65",
-        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=65",
-        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=65",
-        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=65",
-        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=65"
+        "./js/design/main.js": "./js/design/main.js?v=66",
+        "./js/design/core/state.js": "./js/design/core/state.js?v=66",
+        "./js/design/core/materials.js": "./js/design/core/materials.js?v=66",
+        "./js/design/core/params.js": "./js/design/core/params.js?v=66",
+        "./js/design/core/camera.js": "./js/design/core/camera.js?v=66",
+        "./js/design/core/library.js": "./js/design/core/library.js?v=66",
+        "./js/design/core/loader.js": "./js/design/core/loader.js?v=66",
+        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=66",
+        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=66",
+        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=66",
+        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=66",
+        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=66",
+        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=66",
+        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=66",
+        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=66",
+        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=66",
+        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=66",
+        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=66",
+        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=66",
+        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=66",
+        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=66"
       }
     }
   </script>
@@ -394,7 +394,7 @@
           </div>
         </div>
 
-        <!-- STEP 3: CROWN BOTTOMS (Green Margin Seal + Yellow Cement Gap) -->
+        <!-- STEP 3: CROWN BOTTOMS (Scallop-Flush Green Margin Seal + Yellow Cement Gap) -->
         <div class="tab-pane" id="step-pane-bottoms">
           <div class="status-line">
             <span style="color:#4ade80;font-weight:800;">🟩 No Cement Gap (Margin)</span>
@@ -435,21 +435,21 @@
           </div>
         </div>
 
-        <!-- STEP 4: SMART NEIGHBOUR-GUIDED ANATOMY, GIZMO & ADAPT -->
+        <!-- STEP 4: 1:1 REAL LIBRARY ANATOMY, MILLIMETER SIZE PANEL & DIRECTION -->
         <div class="tab-pane" id="step-pane-anatomy">
           <div class="status-line">
-            <span>Neighbours: <b id="neighbours-status-badge">Auto-Detecting...</b></span>
-            <button id="btn-detect-neighbours" class="btn sm primary" type="button" style="width:auto;padding:4px 9px;">🧭 Auto Fit</button>
+            <span>Neighbours: <b id="neighbours-status-badge">Ready</b></span>
+            <button id="btn-fit-gap" class="btn sm primary" type="button" style="width:auto;padding:4px 9px;">🧭 Fit Gap</button>
           </div>
 
           <div class="card">
             <div class="section-title">
-              <span>Library Tooth Anatomy</span>
+              <span>Library Tooth (1:1 Real Size)</span>
               <span id="lib-tooth-status" style="color:var(--accent);">Ready</span>
             </div>
             <div class="grid-2" style="margin-bottom:7px;">
               <select id="select-library"></select>
-              <button id="btn-place-tooth" class="btn violet" type="button">🦷 Auto Place</button>
+              <button id="btn-place-tooth" class="btn violet" type="button">🦷 Reset 1:1</button>
             </div>
             <div class="grid-4" style="margin-bottom:6px;">
               <button class="btn sm active" data-gizmo="translate" type="button">Move</button>
@@ -458,35 +458,53 @@
               <button class="btn sm" data-gizmo="off" type="button">Off</button>
             </div>
             <div class="grid-3">
-              <button class="btn sm" id="btn-rot-x90" type="button">↻ X 90°</button>
-              <button class="btn sm" id="btn-rot-z180" type="button">⇅ Flip 180°</button>
+              <button class="btn sm" id="btn-flip-updown" type="button">↕ Up/Down</button>
+              <button class="btn sm" id="btn-flip-frontback" type="button">🔄 Front/Back</button>
               <button class="btn sm" id="btn-mirror-tooth" type="button">⇄ Mirror</button>
             </div>
           </div>
 
-          <div class="grid-3" style="margin-bottom:8px;">
+          <!-- Dedicated Millimeter Tooth Sizing Panel -->
+          <div class="card">
+            <div class="section-title">
+              <span>📐 Tooth Size Panel (mm)</span>
+              <button id="btn-lock-ratio" class="btn sm active" type="button" style="width:auto;padding:3px 8px;">🔗 Locked</button>
+            </div>
+            <div class="grid-3" style="margin-bottom:8px;">
+              <button id="btn-size-minus10" class="btn sm" type="button">Smaller</button>
+              <button id="btn-size-real" class="btn sm primary" type="button">1:1 Real</button>
+              <button id="btn-size-plus10" class="btn sm" type="button">Larger</button>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Width (MD)</span>
+              <input type="range" id="size-md-slider" min="3.5" max="15.0" step="0.1" value="8.5" />
+              <div class="mm-input-wrap">
+                <input type="number" id="size-md-mm" class="mm-input" min="3.0" max="18.0" step="0.1" value="8.5" />
+                <span>mm</span>
+              </div>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Thick (BL)</span>
+              <input type="range" id="size-bl-slider" min="3.5" max="15.0" step="0.1" value="7.5" />
+              <div class="mm-input-wrap">
+                <input type="number" id="size-bl-mm" class="mm-input" min="3.0" max="18.0" step="0.1" value="7.5" />
+                <span>mm</span>
+              </div>
+            </div>
+            <div class="slider-row">
+              <span class="slider-label">Height (OC)</span>
+              <input type="range" id="size-oc-slider" min="3.5" max="15.0" step="0.1" value="9.0" />
+              <div class="mm-input-wrap">
+                <input type="number" id="size-oc-mm" class="mm-input" min="3.0" max="18.0" step="0.1" value="9.0" />
+                <span>mm</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid-3">
             <button id="btn-adapt-margin" class="btn sm success" type="button">🧲 Adapt</button>
             <button id="btn-crown-ghost" class="btn sm" type="button">👻 X-Ray</button>
             <button id="btn-toggle-antag-quick" class="btn sm" type="button">🦷 Antag</button>
-          </div>
-
-          <div class="card">
-            <div class="section-title"><span>Size &amp; Proportions</span></div>
-            <div class="slider-row">
-              <span class="slider-label">Mesio-Distal</span>
-              <input type="range" id="scale-md" min="0.60" max="1.60" step="0.02" value="1.00" />
-              <span class="slider-val" id="val-scale-md">1.00×</span>
-            </div>
-            <div class="slider-row">
-              <span class="slider-label">Bucco-Lingual</span>
-              <input type="range" id="scale-bl" min="0.60" max="1.60" step="0.02" value="1.00" />
-              <span class="slider-val" id="val-scale-bl">1.00×</span>
-            </div>
-            <div class="slider-row">
-              <span class="slider-label">Occlusal Height</span>
-              <input type="range" id="scale-oc" min="0.60" max="1.60" step="0.02" value="1.00" />
-              <span class="slider-val" id="val-scale-oc">1.00×</span>
-            </div>
           </div>
         </div>
 
@@ -573,7 +591,7 @@
           <button id="btn-toggle-screw-channel" class="btn active" type="button">🕳️ Screw Channel: ON</button>
         </div>
 
-        <!-- STEP 5: FREE-FORM SCULPTING (Ball/Knife/Flat + Relax + Wall Guard) -->
+        <!-- STEP 5: FREE-FORM SCULPTING -->
         <div class="tab-pane" id="step-pane-sculpt">
           <button id="btn-toggle-mass-brush" class="btn violet" type="button" style="margin-bottom:7px;">
             🖌️ Activate Free-Form Brush (Touch / 📱 Aim)
@@ -612,7 +630,7 @@
           </div>
         </div>
 
-        <!-- STEP 6: CONTACTS, OKLAB HEATMAP, PROXIMAL ADAPT & WALL PROBE -->
+        <!-- STEP 6: CONTACTS & OCCLUSION -->
         <div class="tab-pane" id="step-pane-contacts">
           <div class="status-line">
             <span id="contacts-stats-line">Contacts: Tap Heatmap or Adapt</span>
@@ -841,7 +859,7 @@
       if (String(e.message || '').includes('OrbitControls')) return;
       showBootErr(e.message + ' @ ' + e.filename);
     });
-    import('./js/design/main.js?v=65').catch(showBootErr);
+    import('./js/design/main.js?v=66').catch(showBootErr);
   </script>
 </body>
 </html>
