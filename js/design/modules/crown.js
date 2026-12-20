@@ -1,7 +1,8 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v65.1): Neighbour-Guided Placement (Lowest-Margin
-   Anchor), Winding-Safe Mirror, Pre-Merge Outer Shell Snapshot (Safe Re-Merge
-   & Re-Thicken), Taubin Margin Adapt & Largest-Loop Polar-Zipper Hollow Merge
+   Step 4 & Step 7 Core (v66): 1:1 Real-Size Library Placement, Auto Cervix->
+   Occlusal Orientation, Millimeter Sizing Panel (Lock Ratio + Optional Fit
+   to Gap), In-Place Up/Down & Front/Back Flips, Taubin Margin Adapt &
+   Watertight Polar-Zipper Hollow Merge
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -28,21 +29,27 @@ import { MARGIN_STATE, saveCurrentMarginEntry } from './margin.js';
 import { buildCrownBottomsSurfaceData } from './crown_bottoms.js';
 import {
   extractMesialDistalNeighbours,
+  getDetectedNeighbours,
   flashNeighbourPreview
 } from './neighbours.js';
 
 const gltfLoader = new GLTFLoader();
-const FDI_TARGET_MM = { 1: 8.6, 2: 6.8, 3: 7.8, 4: 7.2, 5: 7.0, 6: 10.6, 7: 9.8, 8: 8.8 };
+// Wheeler anatomical average MD widths (mm) used only if a third-party GLB has non-mm units
+const FDI_TARGET_MM = { 1: 8.6, 2: 6.7, 3: 7.7, 4: 7.1, 5: 6.9, 6: 10.6, 7: 9.6, 8: 8.7 };
 
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.setSize(0.78);
 gizmo.addEventListener('dragging-changed', (e) => {
   controls.enabled = !e.value;
 });
-gizmo.addEventListener('change', () => requestRender());
+gizmo.addEventListener('change', () => {
+  syncSizePanelFromMesh();
+  requestRender();
+});
 scene.add(gizmo);
 
 let currentGizmoMode = 'translate';
+let lockAspectRatio = true;
 const unitCrownMeshes = new Map(); // fdi -> THREE.Mesh
 
 export function buildVertexAdjacency(geometry) {
@@ -107,10 +114,98 @@ function smoothstep(e0, e1, x) {
 }
 
 /**
- * Restores the clean outer shell if the crown was previously hollow-merged.
- * Prevents double-intaglio stacking or corrupting the inner cavity when the user
- * goes back to Adapt, Sculpt, Enforce Min Thickness, or Re-Merge.
+ * DentCraft `setup.rs` cervical-to-occlusal orientation detector:
+ * Finds the open cervical boundary rim (edges belonging to 1 triangle) of a
+ * library tooth GLB. The vector from cervix rim centroid -> full crown centroid
+ * reliably points toward the occlusal/incisal edge for BOTH upper & lower teeth!
  */
+function alignLibraryToothOcclusalUp(geo, libId, fdi) {
+  geo.computeBoundingBox();
+  const c0 = geo.boundingBox.getCenter(new THREE.Vector3());
+  geo.translate(-c0.x, -c0.y, -c0.z);
+
+  const pos = geo.attributes.position;
+  const idx = geo.index;
+  let alignedByCervix = false;
+
+  if (pos && idx && idx.count >= 9) {
+    const edgeCount = new Map();
+    const arr = idx.array;
+    const addE = (u, v) => {
+      const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+      edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+    };
+    for (let i = 0; i < arr.length; i += 3) {
+      addE(arr[i], arr[i + 1]);
+      addE(arr[i + 1], arr[i + 2]);
+      addE(arr[i + 2], arr[i]);
+    }
+
+    const bVerts = new Set();
+    edgeCount.forEach((cnt, key) => {
+      if (cnt === 1) {
+        const [u, v] = key.split('_').map(Number);
+        bVerts.add(u);
+        bVerts.add(v);
+      }
+    });
+
+    if (bVerts.size >= 6) {
+      const cervixCenter = new THREE.Vector3();
+      bVerts.forEach(vi => {
+        cervixCenter.x += pos.getX(vi);
+        cervixCenter.y += pos.getY(vi);
+        cervixCenter.z += pos.getZ(vi);
+      });
+      cervixCenter.divideScalar(bVerts.size);
+
+      const meshCenter = new THREE.Vector3();
+      for (let i = 0; i < pos.count; i++) {
+        meshCenter.x += pos.getX(i);
+        meshCenter.y += pos.getY(i);
+        meshCenter.z += pos.getZ(i);
+      }
+      meshCenter.divideScalar(pos.count);
+
+      const upDir = meshCenter.sub(cervixCenter);
+      if (upDir.lengthSq() > 1e-4) {
+        upDir.normalize();
+        const q = new THREE.Quaternion().setFromUnitVectors(upDir, new THREE.Vector3(0, 1, 0));
+        geo.applyQuaternion(q);
+        alignedByCervix = true;
+      }
+    }
+  }
+
+  // Fallback for closed/solid library meshes without an open cervical boundary
+  if (!alignedByCervix && libId === 'dannydesigner_5') {
+    const isUpper = Number(fdi) < 30;
+    geo.rotateX(isUpper ? Math.PI / 2 : -Math.PI / 2);
+  }
+
+  // Align principal horizontal axis (MD width) cleanly along local X so MD/BL sliders match anatomy
+  if (pos && pos.count >= 12) {
+    let cxx = 0, cxz = 0, czz = 0;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      cxx += x * x;
+      cxz += x * z;
+      czz += z * z;
+    }
+    const pcaAngle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
+    // Only apply gentle yaw alignment if clearly rotated in the library setup
+    if (Math.abs(pcaAngle) > 0.08 && Math.abs(pcaAngle) < Math.PI * 0.48) {
+      geo.rotateY(pcaAngle);
+    }
+  }
+
+  geo.computeBoundingBox();
+  const c1 = geo.boundingBox.getCenter(new THREE.Vector3());
+  geo.translate(-c1.x, -geo.boundingBox.min.y, -c1.z);
+  geo.computeBoundingBox();
+  geo.computeVertexNormals();
+}
+
 export function ensureUnmergedOuterShell(mesh) {
   if (!mesh || !mesh.userData?.hollowMerged || !mesh.userData?.preMergeOuterGeo) return false;
 
@@ -126,6 +221,7 @@ export function ensureUnmergedOuterShell(mesh) {
   mesh.geometry.computeBoundingBox();
   mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
   mesh.userData.hollowMerged = false;
+  syncSizePanelFromMesh();
   return true;
 }
 
@@ -143,6 +239,7 @@ export function attachCrownGizmoToActiveUnit() {
     gizmo.setMode(currentGizmoMode);
     gizmo.attach(mesh);
   }
+  syncSizePanelFromMesh();
   requestRender();
 }
 
@@ -230,14 +327,44 @@ function createProceduralFallbackCrown(fdi) {
     }
     p.setXYZ(i, x, y, z * 0.92);
   }
+  geo.computeBoundingBox();
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
   geo.computeVertexNormals();
   return geo;
 }
 
 /**
- * Mirrors geometry vertices along local X and flips triangle winding so
- * scale remains strictly (+1, +1, +1) and normals/STL export never invert.
+ * In-Place Up/Down Flip (rotates geometry 180° around local X while keeping
+ * cervical base pinned at y=0 so the crown stays seated on the prep die!).
  */
+function flipCrownUpDownInPlace(mesh) {
+  if (!mesh?.geometry) return;
+  const wasMerged = ensureUnmergedOuterShell(mesh);
+  const geo = mesh.geometry;
+  geo.computeBoundingBox();
+  const c = geo.boundingBox.getCenter(new THREE.Vector3());
+  geo.translate(-c.x, -c.y, -c.z);
+  geo.rotateX(Math.PI);
+  geo.computeBoundingBox();
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
+  geo.computeVertexNormals();
+  mesh.userData.basePositions = new Float32Array(geo.attributes.position.array);
+  if (wasMerged) mergeHollowCrownWithIntaglio(false);
+  syncSizePanelFromMesh();
+  requestRender();
+}
+
+/**
+ * In-Place Front/Back Rotation (180° yaw around local insertion axis Y).
+ */
+function flipCrownFrontBackInPlace(mesh) {
+  if (!mesh) return;
+  mesh.rotateY(Math.PI);
+  requestRender();
+}
+
 function mirrorMeshGeometrySafe(mesh) {
   if (!mesh?.geometry?.attributes?.position) return;
   const wasMerged = ensureUnmergedOuterShell(mesh);
@@ -272,10 +399,141 @@ function mirrorMeshGeometrySafe(mesh) {
   geo.computeVertexNormals();
   geo.computeBoundingBox();
   mesh.userData.basePositions = new Float32Array(pos.array);
-  if (wasMerged) mergeHollowCrownWithIntaglio();
+  if (wasMerged) mergeHollowCrownWithIntaglio(false);
+  syncSizePanelFromMesh();
   requestRender();
 }
 
+// =========================================================================
+// Millimeter Sizing Panel Helpers (Width MD, Thickness BL, Height OC in mm)
+// =========================================================================
+export function syncSizePanelFromMesh() {
+  const mesh = getActiveCrownMesh();
+  if (!mesh?.userData?.realSizeMm) return;
+
+  const base = mesh.userData.realSizeMm;
+  const curMD = base.x * Math.abs(mesh.scale.x);
+  const curOC = base.y * Math.abs(mesh.scale.y);
+  const curBL = base.z * Math.abs(mesh.scale.z);
+
+  const setPair = (sliderId, numId, valMm) => {
+    const sl = document.getElementById(sliderId);
+    const num = document.getElementById(numId);
+    const clamped = Math.max(3.0, Math.min(18.0, valMm));
+    if (sl) sl.value = clamped.toFixed(1);
+    if (num && document.activeElement !== num) num.value = clamped.toFixed(1);
+  };
+
+  setPair('size-md-slider', 'size-md-mm', curMD);
+  setPair('size-bl-slider', 'size-bl-mm', curBL);
+  setPair('size-oc-slider', 'size-oc-mm', curOC);
+}
+
+function applyAxisSizeMm(axisKey, targetMm) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh?.userData?.realSizeMm) return;
+
+  const val = Math.max(3.0, Math.min(18.0, Number(targetMm) || 8.0));
+  const base = mesh.userData.realSizeMm;
+  const baseAxisVal = Math.max(0.5, base[axisKey]);
+  const newScale = val / baseAxisVal;
+
+  if (lockAspectRatio) {
+    const prevAxisScale = Math.max(0.05, Math.abs(mesh.scale[axisKey]));
+    const ratio = newScale / prevAxisScale;
+    mesh.scale.x = Math.max(0.45, Math.min(2.2, mesh.scale.x * ratio));
+    mesh.scale.y = Math.max(0.45, Math.min(2.2, mesh.scale.y * ratio));
+    mesh.scale.z = Math.max(0.45, Math.min(2.2, mesh.scale.z * ratio));
+  } else {
+    mesh.scale[axisKey] = Math.max(0.45, Math.min(2.2, newScale));
+  }
+
+  syncSizePanelFromMesh();
+  requestRender();
+}
+
+function applyUniformPercentStep(multiplier) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh) return;
+  mesh.scale.x = Math.max(0.45, Math.min(2.2, mesh.scale.x * multiplier));
+  mesh.scale.y = Math.max(0.45, Math.min(2.2, mesh.scale.y * multiplier));
+  mesh.scale.z = Math.max(0.45, Math.min(2.2, mesh.scale.z * multiplier));
+  syncSizePanelFromMesh();
+  requestRender();
+}
+
+function resetCrownToReal1to1Size() {
+  const mesh = getActiveCrownMesh();
+  if (!mesh) return;
+  mesh.scale.set(1, 1, 1);
+  syncSizePanelFromMesh();
+  requestRender();
+  showToast('📐 Reset to 1:1 Real Library Size');
+}
+
+/**
+ * Optional "🧭 Fit Gap" action: gently scales crown MD/BL/Height to match
+ * detected Mesial & Distal neighbour teeth (safely clamped 0.78x..1.28x).
+ */
+export function fitActiveCrownToNeighbourGap(showFlash = true) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh?.userData?.realSizeMm) {
+    showHintBanner('⚠️ Place a library tooth first!', true, 2200);
+    return false;
+  }
+
+  const fdi = mesh.userData.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  let nbr = getDetectedNeighbours(fdi);
+  if (!nbr) nbr = extractMesialDistalNeighbours(fdi);
+  if (!nbr) {
+    showHintBanner('ℹ️ No neighbours detected — keeping 1:1 Real Library Size.', true, 2400);
+    return false;
+  }
+
+  if (showFlash) flashNeighbourPreview(nbr, 2000);
+
+  const base = mesh.userData.realSizeMm;
+  const clamp = (s) => Math.max(0.76, Math.min(1.28, s));
+
+  const targetMD = nbr.gapWidthMm + 0.06;
+  const targetBL = nbr.blWidthMm;
+  const targetH = Math.max(4.5, (nbr.occlusalTopMm - (nbr.minMarginH / nbr.mm)) + 0.15);
+
+  const sX = clamp(targetMD / Math.max(1.0, base.x));
+  const sZ = clamp(targetBL / Math.max(1.0, base.z));
+  const sY = clamp(targetH / Math.max(1.0, base.y));
+
+  if (lockAspectRatio) {
+    mesh.scale.set(sX, sX, sX);
+  } else {
+    mesh.scale.set(sX, sY, sZ);
+  }
+
+  // Center between neighbours along MD
+  if (Math.abs(nbr.centerOffsetMD) > 0.01) {
+    const placePos = nbr.marginCenter.clone()
+      .addScaledVector(nbr.axis, nbr.minMarginH - 0.05 * nbr.mm)
+      .addScaledVector(nbr.mdDir, nbr.centerOffsetMD);
+    mesh.position.copy(placePos);
+  }
+
+  syncSizePanelFromMesh();
+  requestRender();
+  showHintBanner(
+    `🧭 <b>Fitted to Neighbour Gap</b> (MD ${(base.x * mesh.scale.x).toFixed(1)}mm • H ${(base.y * mesh.scale.y).toFixed(1)}mm)`,
+    true,
+    2800
+  );
+  return true;
+}
+
+/**
+ * Step 4 Placement (DentCraft `original_size_placement` philosophy):
+ * 1. Auto-orients library GLB (+Y occlusal via open cervix rim -> centroid)
+ * 2. Keeps 1:1 REAL millimeter library dimensions (never distorts proportions!)
+ * 3. Aligns onto DentCraft whole-arch FDI frame (arch_front + quadrant rule)
+ * 4. Anchors cervical base to lowest scalloped margin point
+ */
 export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) {
   saveCurrentMarginEntry();
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
@@ -313,63 +571,54 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     }
   }
 
-  geo.computeBoundingBox();
-  const rawCenter = geo.boundingBox.getCenter(new THREE.Vector3());
-  geo.translate(-rawCenter.x, -rawCenter.y, -rawCenter.z);
+  // 1. Orient library GLB so +Y is occlusal/incisal (from open cervical rim)
+  alignLibraryToothOcclusalUp(geo, lib.id, fdi);
 
-  if (lib.id === 'dannydesigner_5') {
-    geo.rotateX(-Math.PI / 2);
+  geo.computeBoundingBox();
+  const rawSize = geo.boundingBox.getSize(new THREE.Vector3());
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+
+  // 2. Preserve 1:1 Real Millimeter Library Size (only normalize if GLB was exported in meters/cm)
+  const maxSpan = Math.max(rawSize.x, rawSize.y, rawSize.z, 1e-4);
+  if (maxSpan < 2.5 || maxSpan > 28.0) {
+    const wheelerMD = FDI_TARGET_MM[Number(fdi) % 10] || 8.5;
+    const unitFix = (wheelerMD * mm) / Math.max(0.001, rawSize.x);
+    geo.scale(unitFix, unitFix, unitFix);
+  } else if (Math.abs(mm - 1.0) > 0.02) {
+    geo.scale(mm, mm, mm);
   }
 
   geo.computeBoundingBox();
-  const curSize = geo.boundingBox.getSize(new THREE.Vector3());
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+  geo.translate(0, -geo.boundingBox.min.y, 0);
+  geo.computeBoundingBox();
+  geo.computeVertexNormals();
 
+  const realSizeWorld = geo.boundingBox.getSize(new THREE.Vector3());
+  const realSizeMm = new THREE.Vector3(
+    realSizeWorld.x / mm,
+    realSizeWorld.y / mm,
+    realSizeWorld.z / mm
+  );
+
+  // 3. Get Whole-Arch FDI Orientation (arch_front + quadrant rules)
   const nbr = extractMesialDistalNeighbours(fdi);
-  if (nbr && showNeighbourFlash) flashNeighbourPreview(nbr, 2200);
+  if (nbr && showNeighbourFlash) flashNeighbourPreview(nbr, 1800);
 
-  const mBox = new THREE.Box3().setFromPoints(marginPts);
-  const mSize = mBox.getSize(new THREE.Vector3());
   const mCenter = new THREE.Vector3();
   marginPts.forEach(p => mCenter.add(p));
   mCenter.divideScalar(marginPts.length);
 
   const yAxis = (nbr?.axis || DESIGN_STATE.customInsertionAxis || entry?.insertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
-  let xAxis = nbr?.mdDir ? nbr.mdDir.clone().normalize() : new THREE.Vector3(1, 0, 0);
-  if (Math.abs(xAxis.dot(yAxis)) > 0.92) xAxis.set(0, 0, 1);
-  let zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
-  xAxis.crossVectors(yAxis, zAxis).normalize();
-  if (nbr?.blDir && zAxis.dot(nbr.blDir) < 0) {
-    xAxis.negate();
-    zAxis.negate();
-  }
+  let zAxis = nbr?.blDir ? nbr.blDir.clone().normalize() : new THREE.Vector3(0, 0, 1);
+  if (Math.abs(zAxis.dot(yAxis)) > 0.92) zAxis.set(1, 0, 0);
+  let xAxis = new THREE.Vector3().crossVectors(yAxis, zAxis).normalize();
+  zAxis.crossVectors(xAxis, yAxis).normalize();
 
-  // Anchor bottom at lowest scalloped margin point (crucial for anterior teeth like #11)
   let minMarginH = 0;
   for (let i = 0; i < marginPts.length; i++) {
     const h = marginPts[i].clone().sub(mCenter).dot(yAxis);
     if (h < minMarginH) minMarginH = h;
   }
-
-  const targetMD = nbr
-    ? Math.max(4.5 * mm, (nbr.gapWidthMm + 0.06) * mm)
-    : Math.max(mSize.x, mSize.z, 5.2 * mm) * 1.12;
-  const targetBL = nbr
-    ? Math.max(4.2 * mm, nbr.blWidthMm * mm)
-    : targetMD * (curSize.z / Math.max(0.01, curSize.x));
-  const targetH = nbr
-    ? Math.max(4.8 * mm, (nbr.occlusalTopMm * mm - minMarginH) + 0.20 * mm)
-    : targetMD * (curSize.y / Math.max(0.01, curSize.x));
-
-  const sX = targetMD / Math.max(0.01, curSize.x);
-  const sZ = Math.max(sX * 0.72, Math.min(sX * 1.35, targetBL / Math.max(0.01, curSize.z)));
-  const sY = Math.max(sX * 0.72, Math.min(sX * 1.48, targetH / Math.max(0.01, curSize.y)));
-
-  geo.scale(sX, sY, sZ);
-  geo.computeBoundingBox();
-  geo.translate(0, -geo.boundingBox.min.y, 0);
-  geo.computeBoundingBox();
-  geo.computeVertexNormals();
 
   const basisMat = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
   const quat = new THREE.Quaternion().setFromRotationMatrix(basisMat);
@@ -386,12 +635,11 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const mat = buildCrownShaderMaterial(DESIGN_STATE, false);
   const mesh = new THREE.Mesh(geo, mat);
 
+  // Anchor at lowest margin point (keeps anterior labial margin completely covered)
   const placePos = mCenter.clone().addScaledVector(yAxis, minMarginH - 0.05 * mm);
-  if (nbr && Math.abs(nbr.centerOffsetMD) > 0.01) {
-    placePos.addScaledVector(nbr.mdDir, nbr.centerOffsetMD);
-  }
   mesh.position.copy(placePos);
   mesh.quaternion.copy(quat);
+  mesh.scale.set(1, 1, 1);
 
   mesh.name = `Restoration_${fdi}_${rtype}`;
   mesh.userData = {
@@ -399,6 +647,7 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     fdi,
     center: mCenter.clone(),
     upAxis: yAxis.clone(),
+    realSizeMm,
     basePositions: new Float32Array(geo.attributes.position.array),
     neighbors: buildVertexAdjacency(geo),
     undoStack: [],
@@ -414,14 +663,15 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   DESIGN_STATE.crownMeshes = Array.from(unitCrownMeshes.values());
   DESIGN_STATE.isGenerated = true;
 
-  resetProportionSlidersUI();
   attachCrownGizmoToActiveUnit();
+  syncSizePanelFromMesh();
   requestRender();
 
-  const nbrTxt = nbr && nbr.neighbourCount > 0
-    ? ` (${nbr.neighbourCount} neighbour${nbr.neighbourCount > 1 ? 's' : ''} • ${nbr.gapWidthMm.toFixed(1)}mm)`
-    : '';
-  showHintBanner(`🦷 <b>Auto-Placed #${fdi}${nbrTxt}</b> — Fine-tune or tap <b>🧲 Adapt</b>`, true, 3600);
+  showHintBanner(
+    `🦷 <b>Placed #${fdi} (1:1 Real: ${realSizeMm.x.toFixed(1)}×${realSizeMm.y.toFixed(1)}mm)</b> — Use Size Panel or <b>🧭 Fit Gap</b>`,
+    true,
+    3600
+  );
   return mesh;
 }
 
@@ -540,7 +790,6 @@ export function enforceMinimumCrownThickness(showBanner = true) {
     return { fixedCount: 0, minFoundMm: 0 };
   }
 
-  // Safely unwrap if already hollow-merged so we ONLY thicken the outer wall
   const wasMerged = ensureUnmergedOuterShell(mesh);
 
   const intaglio = buildCrownBottomsSurfaceData(false);
@@ -654,7 +903,6 @@ export function enforceMinimumCrownThickness(showBanner = true) {
   intaglio.geometry.dispose();
   mesh.userData.thicknessChecked = true;
 
-  // If it was already merged, cleanly re-merge the thickened outer shell
   if (wasMerged) {
     mergeHollowCrownWithIntaglio(false);
   }
@@ -672,9 +920,6 @@ export function enforceMinimumCrownThickness(showBanner = true) {
   return { fixedCount, minFoundMm: minObservedMm };
 }
 
-/**
- * Extracts angularly ordered vertices of the LARGEST boundary loop around `center`.
- */
 function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
   if (!indicesArr || indicesArr.length < 3) return [];
   const edgeMap = new Map();
@@ -783,7 +1028,6 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
     return false;
   }
 
-  // If already merged, cleanly restore outer shell first so re-merging never duplicates intaglio
   ensureUnmergedOuterShell(mesh);
 
   if (!mesh.userData.adapted) {
@@ -799,7 +1043,6 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
     return false;
   }
 
-  // Save outer shell snapshot before replacing geometry with hollow merged shell
   mesh.userData.preMergeOuterGeo?.dispose();
   mesh.userData.preMergeOuterGeo = mesh.geometry.clone();
   mesh.userData.preMergeTransform = {
@@ -816,7 +1059,6 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
   const outerGeoWorld = mesh.geometry.clone();
   outerGeoWorld.applyMatrix4(worldMat);
 
-  // Guard winding if any negative scale ever occurred
   if (detNeg && outerGeoWorld.index) {
     const arr = outerGeoWorld.index.array;
     for (let k = 0; k < arr.length; k += 3) {
@@ -896,9 +1138,20 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
     );
   }
 
-  const innerRim = inIdx
-    ? extractOrderedLargestBoundaryRim(inPos.array, inIdx.array, mCenter, axis, t1, t2)
-    : [];
+  // Use the exact 3D margin boundary indices from v66 Crown Bottoms for zero-gap zippering
+  let innerRim = [];
+  if (intaglioData.boundaryIndices?.length >= 3) {
+    innerRim = intaglioData.boundaryIndices.map(vi => {
+      const x = inPos.getX(vi), y = inPos.getY(vi), z = inPos.getZ(vi);
+      const rx = x - mCenter.x, ry = y - mCenter.y, rz = z - mCenter.z;
+      return {
+        pt: new THREE.Vector3(x, y, z),
+        angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z)
+      };
+    }).sort((a, b) => a.angle - b.angle);
+  } else if (inIdx) {
+    innerRim = extractOrderedLargestBoundaryRim(inPos.array, inIdx.array, mCenter, axis, t1, t2);
+  }
 
   const stitchPositions = stitchTwoRimsPolarZipper(outerRim, innerRim, axis);
 
@@ -950,20 +1203,6 @@ export function refreshAllCrownMaterials() {
   requestRender();
 }
 
-function resetProportionSlidersUI() {
-  const pairs = [
-    ['scale-md', 'val-scale-md'],
-    ['scale-bl', 'val-scale-bl'],
-    ['scale-oc', 'val-scale-oc']
-  ];
-  pairs.forEach(([sId, vId]) => {
-    const s = document.getElementById(sId);
-    const v = document.getElementById(vId);
-    if (s) s.value = '1.00';
-    if (v) v.textContent = '1.00×';
-  });
-}
-
 export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
   document.getElementById('select-library')?.addEventListener('change', (e) => {
     DESIGN_STATE.selectedLibId = e.target.value;
@@ -978,10 +1217,9 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     });
   });
 
-  document.getElementById('btn-detect-neighbours')?.addEventListener('click', () => {
-    placeLibraryToothForActiveUnit(true).then(() => {
-      if (typeof onCrownChanged === 'function') onCrownChanged();
-    });
+  document.getElementById('btn-fit-gap')?.addEventListener('click', () => {
+    fitActiveCrownToNeighbourGap(true);
+    if (typeof onCrownChanged === 'function') onCrownChanged();
   });
 
   document.querySelectorAll('#step-pane-anatomy [data-gizmo]').forEach(btn => {
@@ -993,19 +1231,20 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     });
   });
 
-  document.getElementById('btn-rot-x90')?.addEventListener('click', () => {
+  // 1-Tap Orientation Fixes (Up/Down, Front/Back, Winding-Safe Mirror)
+  document.getElementById('btn-flip-updown')?.addEventListener('click', () => {
     const m = getActiveCrownMesh();
-    if (m) { m.rotateX(Math.PI / 2); requestRender(); showToast('↻ Rotated X +90°'); }
+    if (m) { flipCrownUpDownInPlace(m); showToast('↕ Flipped Up / Down (In Place)'); }
   });
 
-  document.getElementById('btn-rot-z180')?.addEventListener('click', () => {
+  document.getElementById('btn-flip-frontback')?.addEventListener('click', () => {
     const m = getActiveCrownMesh();
-    if (m) { m.rotateZ(Math.PI); requestRender(); showToast('⇅ Flipped 180°'); }
+    if (m) { flipCrownFrontBackInPlace(m); showToast('🔄 Rotated Front / Back 180°'); }
   });
 
   document.getElementById('btn-mirror-tooth')?.addEventListener('click', () => {
     const m = getActiveCrownMesh();
-    if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal (Winding Safe)'); }
+    if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal'); }
   });
 
   document.getElementById('btn-adapt-margin')?.addEventListener('click', () => {
@@ -1020,19 +1259,28 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     refreshAllCrownMaterials();
   });
 
-  const bindScale = (sId, vId, axisKey) => {
-    document.getElementById(sId)?.addEventListener('input', (e) => {
-      const val = parseFloat(e.target.value);
-      const vEl = document.getElementById(vId);
-      if (vEl) vEl.textContent = `${val.toFixed(2)}×`;
-      const m = getActiveCrownMesh();
-      if (m) {
-        m.scale[axisKey] = val;
-        requestRender();
-      }
+  // Millimeter Tooth Sizing Panel Controls
+  const lockBtn = document.getElementById('btn-lock-ratio');
+  lockBtn?.addEventListener('click', () => {
+    lockAspectRatio = !lockAspectRatio;
+    lockBtn.classList.toggle('active', lockAspectRatio);
+    lockBtn.textContent = lockAspectRatio ? '🔗 Locked' : '🔓 Free';
+  });
+
+  document.getElementById('btn-size-minus10')?.addEventListener('click', () => applyUniformPercentStep(0.92));
+  document.getElementById('btn-size-real')?.addEventListener('click', resetCrownToReal1to1Size);
+  document.getElementById('btn-size-plus10')?.addEventListener('click', () => applyUniformPercentStep(1.08));
+
+  const bindMmControl = (sliderId, numId, axisKey) => {
+    document.getElementById(sliderId)?.addEventListener('input', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value));
+    });
+    document.getElementById(numId)?.addEventListener('change', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value));
     });
   };
-  bindScale('scale-md', 'val-scale-md', 'x');
-  bindScale('scale-oc', 'val-scale-oc', 'y');
-  bindScale('scale-bl', 'val-scale-bl', 'z');
+
+  bindMmControl('size-md-slider', 'size-md-mm', 'x');
+  bindMmControl('size-bl-slider', 'size-bl-mm', 'z');
+  bindMmControl('size-oc-slider', 'size-oc-mm', 'y');
 }
