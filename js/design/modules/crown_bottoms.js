@@ -1,7 +1,10 @@
 /* ==========================================================================
-   Step 3: Exocad "Crown Bottoms" Module (v65.1) — Largest-Loop Outer Margin
-   Filter (Ignores Scan Pinholes), 3D Surface Geodesic Dijkstra Distance,
-   Z-Fight-Free Green Seal + Yellow Cement Gap & Welded Intaglio Cavity
+   Step 3: Exocad "Crown Bottoms" Module (v66)
+   - Scallop-Aware Height Filtering (uses local 3D margin height, never a
+     flat horizontal cut — fills deep anterior buccal scallops 100%)
+   - Flush Margin-Edge Collar Stitching (bridges die patch directly onto
+     exact 3D margin polyline so ZERO gap remains between green seal & line)
+   - True 3D Geodesic Dijkstra Distance seeded strictly on exact margin loop
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -77,7 +80,7 @@ class MinHeap {
   get size() { return this.items.length; }
 }
 
-function computeGeodesicMarginDistancesMm(positions, indices, boundaryVerts, mm) {
+function computeGeodesicMarginDistancesMm(positions, indices, seedVerts, mm) {
   const nV = positions.length / 3;
   const adj = Array.from({ length: nV }, () => []);
 
@@ -101,10 +104,10 @@ function computeGeodesicMarginDistancesMm(positions, indices, boundaryVerts, mm)
 
   const dist = new Float32Array(nV).fill(Infinity);
   const heap = new MinHeap();
-  for (let i = 0; i < boundaryVerts.length; i++) {
-    const bv = boundaryVerts[i];
-    dist[bv] = 0;
-    heap.push(bv, 0);
+  for (let i = 0; i < seedVerts.length; i++) {
+    const sv = seedVerts[i];
+    dist[sv] = 0;
+    heap.push(sv, 0);
   }
 
   while (heap.size > 0) {
@@ -123,10 +126,6 @@ function computeGeodesicMarginDistancesMm(positions, indices, boundaryVerts, mm)
   return dist;
 }
 
-/**
- * Finds ONLY the longest connected boundary loop (the outer margin perimeter),
- * completely ignoring any small pinhole scan defects inside the prepared die.
- */
 function findLargestBoundaryLoopVertices(indices) {
   const edgeCounts = new Map();
   const add = (u, v) => {
@@ -152,7 +151,6 @@ function findLargestBoundaryLoopVertices(indices) {
 
   const visited = new Set();
   let bestComp = [];
-
   for (const start of bAdj.keys()) {
     if (visited.has(start)) continue;
     const comp = [];
@@ -169,14 +167,51 @@ function findLargestBoundaryLoopVertices(indices) {
         }
       }
     }
-    if (comp.length > bestComp.length) {
-      bestComp = comp;
-    }
+    if (comp.length > bestComp.length) bestComp = comp;
   }
-
   return bestComp;
 }
 
+/**
+ * Returns the interpolated 3D margin height (along `axis`) at the closest 2D
+ * projection on the margin polygon so scalloped buccal/lingual curves are
+ * preserved down to the exact finish line.
+ */
+function localMarginHeightAt2D(px, py, poly2D, polyH) {
+  const N = poly2D.length;
+  let bestD2 = Infinity;
+  let bestH = 0;
+
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    const ax = poly2D[i][0], ay = poly2D[i][1];
+    const bx = poly2D[j][0], by = poly2D[j][1];
+    const abx = bx - ax, aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    let t = 0;
+    if (lenSq > 1e-10) {
+      t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+    }
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    const d2 = (px - cx) ** 2 + (py - cy) ** 2;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestH = polyH[i] + (polyH[j] - polyH[i]) * t;
+    }
+  }
+  return { h: bestH, dist2D: Math.sqrt(bestD2) };
+}
+
+/**
+ * Builds the exact Crown Bottoms / Intaglio surface flush to the 3D margin loop:
+ * 1. Keeps all die triangles inside the margin polygon down to the LOCAL scalloped
+ *    margin height (never clips anterior scallops with a flat plane).
+ * 2. Adds exact 3D margin loop vertices and polar-zippers the die boundary directly
+ *    to the margin curve so there is ZERO unpainted gap near the finish line.
+ * 3. Runs 3D geodesic Dijkstra from the exact margin loop for the Green Seal Band
+ *    and Yellow Cement Space.
+ */
 export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
   const { pts, poly, roi } = getActiveUnitMarginContext();
   if (!pts || pts.length < 3 || !roi?.submesh) return null;
@@ -196,14 +231,21 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
     if (die) MARGIN_STATE.prepDie = die;
   }
 
-  const poly2D = poly.map(p => {
-    const rel = p.clone().sub(center);
-    return [rel.dot(t1), rel.dot(t2)];
-  });
+  // 2D margin polygon + exact per-vertex margin height along axis
+  const poly2D = [];
+  const polyH = [];
+  let minMarginH = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const rel = poly[i].clone().sub(center);
+    poly2D.push([rel.dot(t1), rel.dot(t2)]);
+    const h = rel.dot(axis);
+    polyH.push(h);
+    if (h < minMarginH) minMarginH = h;
+  }
 
   const sub = roi.submesh;
   const insideVerts = new Uint8Array(sub.nV);
-  let minDieH = Infinity;
+  let minDieH = minMarginH;
   let maxDieH = -Infinity;
 
   for (let i = 0; i < sub.nV; i++) {
@@ -212,10 +254,15 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
     const ry = sub.positions[i3 + 1] - center.y;
     const rz = sub.positions[i3 + 2] - center.z;
     const h = rx * axis.x + ry * axis.y + rz * axis.z;
-    if (h < -0.45 * mm) continue;
+    if (h < minMarginH - 1.2 * mm) continue;
+
     const px = rx * t1.x + ry * t1.y + rz * t1.z;
     const py = rx * t2.x + ry * t2.y + rz * t2.z;
-    if (pointInPolygon2D(px, py, poly2D)) {
+    if (!pointInPolygon2D(px, py, poly2D)) continue;
+
+    const localM = localMarginHeightAt2D(px, py, poly2D, polyH);
+    // Keep everything down to the exact scalloped finish line (with 0.35mm safety tolerance)
+    if (h >= localM.h - 0.35 * mm) {
       insideVerts[i] = 1;
       if (h < minDieH) minDieH = h;
       if (h > maxDieH) maxDieH = h;
@@ -259,24 +306,110 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
     const cx = (sub.positions[a * 3] + sub.positions[b * 3] + sub.positions[c * 3]) / 3 - center.x;
     const cy = (sub.positions[a * 3 + 1] + sub.positions[b * 3 + 1] + sub.positions[c * 3 + 1]) / 3 - center.y;
     const cz = (sub.positions[a * 3 + 2] + sub.positions[b * 3 + 2] + sub.positions[c * 3 + 2]) / 3 - center.z;
-    if (cx * axis.x + cy * axis.y + cz * axis.z < -0.35 * mm) continue;
-
+    const ch = cx * axis.x + cy * axis.y + cz * axis.z;
     const px = cx * t1.x + cy * t1.y + cz * t1.z;
     const py = cx * t2.x + cy * t2.y + cz * t2.z;
+
     if (!pointInPolygon2D(px, py, poly2D)) continue;
+    const localM = localMarginHeightAt2D(px, py, poly2D, polyH);
+    if (ch < localM.h - 0.35 * mm) continue;
 
     indices.push(mapRawVertex(a), mapRawVertex(b), mapRawVertex(c));
   }
 
   if (indices.length < 9) return null;
 
-  // Largest loop ONLY -> prevents scan pinholes from corrupting seal band or zipper stitch
-  const boundaryIndices = findLargestBoundaryLoopVertices(indices);
-  const geoDistMm = computeGeodesicMarginDistancesMm(rawPositions, indices, boundaryIndices, mm);
+  // Find jagged outer boundary of extracted die patch and bridge it FLUSH onto exact 3D margin loop
+  const dieBoundaryVerts = findLargestBoundaryLoopVertices(indices);
+  const marginVertIndices = [];
+
+  for (let i = 0; i < poly.length; i++) {
+    const mp = poly[i];
+    const outIdx = rawPositions.length / 3;
+    rawPositions.push(mp.x, mp.y, mp.z);
+
+    // Query exact surface normal on scan BVH (fallback to outward radial + up)
+    let nx = 0, ny = 0, nz = 0;
+    const cp = roi.bvh ? roi.bvh.closestPointOnMesh(mp.x, mp.y, mp.z) : null;
+    if (cp && cp.normal) {
+      nx = cp.normal.x; ny = cp.normal.y; nz = cp.normal.z;
+    } else {
+      const rad = mp.clone().sub(center);
+      rad.addScaledVector(axis, -rad.dot(axis));
+      rad.normalize().multiplyScalar(0.75).addScaledVector(axis, 0.65).normalize();
+      nx = rad.x; ny = rad.y; nz = rad.z;
+    }
+    const nLen = Math.hypot(nx, ny, nz) || 1.0;
+    rawNormals.push(nx / nLen, ny / nLen, nz / nLen);
+    marginVertIndices.push(outIdx);
+  }
+
+  // Polar-zipper collar from die patch outer rim -> exact 3D margin loop
+  if (dieBoundaryVerts.length >= 3 && marginVertIndices.length >= 3) {
+    const dieRim = dieBoundaryVerts.map(vi => {
+      const rx = rawPositions[vi * 3] - center.x;
+      const ry = rawPositions[vi * 3 + 1] - center.y;
+      const rz = rawPositions[vi * 3 + 2] - center.z;
+      return { vi, angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z) };
+    }).sort((a, b) => a.angle - b.angle);
+
+    const marginRim = marginVertIndices.map(vi => {
+      const rx = rawPositions[vi * 3] - center.x;
+      const ry = rawPositions[vi * 3 + 1] - center.y;
+      const rz = rawPositions[vi * 3 + 2] - center.z;
+      return { vi, angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z) };
+    }).sort((a, b) => a.angle - b.angle);
+
+    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3(), hint = new THREE.Vector3();
+
+    const pushOutwardTri = (ia, ib, ic) => {
+      if (ia === ib || ib === ic || ic === ia) return;
+      vA.set(rawPositions[ia * 3], rawPositions[ia * 3 + 1], rawPositions[ia * 3 + 2]);
+      vB.set(rawPositions[ib * 3], rawPositions[ib * 3 + 1], rawPositions[ib * 3 + 2]);
+      vC.set(rawPositions[ic * 3], rawPositions[ic * 3 + 1], rawPositions[ic * 3 + 2]);
+      e1.subVectors(vB, vA);
+      e2.subVectors(vC, vA);
+      fn.crossVectors(e1, e2);
+      if (fn.lengthSq() < 1e-10) return;
+
+      hint.set(
+        rawNormals[ia * 3] + rawNormals[ib * 3] + rawNormals[ic * 3],
+        rawNormals[ia * 3 + 1] + rawNormals[ib * 3 + 1] + rawNormals[ic * 3 + 1],
+        rawNormals[ia * 3 + 2] + rawNormals[ib * 3 + 2] + rawNormals[ic * 3 + 2]
+      );
+      if (fn.dot(hint) < 0) indices.push(ia, ic, ib);
+      else indices.push(ia, ib, ic);
+    };
+
+    const nD = dieRim.length;
+    const nM = marginRim.length;
+    let i = 0, j = 0;
+    for (let step = 0; step < nD + nM; step++) {
+      const dCur = dieRim[i % nD];
+      const dNext = dieRim[(i + 1) % nD];
+      const mCur = marginRim[j % nM];
+      const mNext = marginRim[(j + 1) % nM];
+
+      const angD = i + 1 < nD ? dNext.angle : dNext.angle + Math.PI * 2;
+      const angM = j + 1 < nM ? mNext.angle : mNext.angle + Math.PI * 2;
+
+      if (i < nD && (j >= nM || angD <= angM)) {
+        pushOutwardTri(dCur.vi, dNext.vi, mCur.vi);
+        i++;
+      } else if (j < nM) {
+        pushOutwardTri(dCur.vi, mNext.vi, mCur.vi);
+        j++;
+      }
+    }
+  }
+
+  // Seed 3D Geodesic Dijkstra strictly from the exact 3D margin vertices!
+  const geoDistMm = computeGeodesicMarginDistancesMm(rawPositions, indices, marginVertIndices, mm);
 
   const p = DESIGN_STATE.params;
   const sealBandMm = Math.max(0.15, p.borderWidth || 1.00);
-  const rampMm = 0.50;
+  const rampMm = 0.45;
   const cementGapMm = Math.max(0.0, p.cementGap || 0.05);
   const extraOccMm = Math.max(0.0, p.extraCementGap || 0.08);
 
@@ -307,12 +440,13 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
       dMm = Math.sqrt(minD2) / mm;
     }
 
-    const gapWeight = smoothstep(sealBandMm - rampMm * 0.35, sealBandMm + rampMm * 0.65, dMm);
+    const gapWeight = smoothstep(sealBandMm - rampMm * 0.30, sealBandMm + rampMm * 0.70, dMm);
     const occWeight = smoothstep(0.62, 0.90, hNorm);
     const clinicalGapMm = gapWeight * (cementGapMm + occWeight * extraOccMm);
 
+    // Exact margin vertices stay pinned tightly at 0 clinical gap (tiny visual lift only in preview)
     const liftMm = forVisualPreview
-      ? (0.065 + gapWeight * Math.max(0.06, clinicalGapMm * 1.15))
+      ? (0.045 + gapWeight * Math.max(0.06, clinicalGapMm * 1.15))
       : clinicalGapMm;
 
     positions[i3] = vx + nx * liftMm * mm;
@@ -333,7 +467,7 @@ export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
 
   return {
     geometry: geo,
-    boundaryIndices,
+    boundaryIndices: marginVertIndices,
     center,
     axis,
     t1,
@@ -385,7 +519,7 @@ export function bindCrownBottomsControls({ onParamsChanged } = {}) {
   });
   bindParamSlider('sheet-border-width', 'val-sheet-border-width', DESIGN_STATE.params, 'borderWidth', 'mm', () => {
     const el = document.getElementById('slider-border-width');
-    const vEl = document.getElementById('val-border-width');
+    const vEl = document.getElementById('val-sheet-border-width');
     if (el) el.value = String(DESIGN_STATE.params.borderWidth);
     if (vEl) vEl.textContent = `${DESIGN_STATE.params.borderWidth.toFixed(2)} mm`;
     onChange();
