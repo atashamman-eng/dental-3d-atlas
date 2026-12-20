@@ -1,4 +1,4 @@
-/* 3D Dental CAD Designer — Exocad Wizard & Sleek Dark Glass UI (v61) */
+/* 3D Dental CAD Designer — Exocad Wizard & Millimeter Sizing UI (v66) */
 :root {
   --bg-app: #08090f; --bg-surface: #121521; --bg-card: #171b2b; --bg-elevated: #1e2438;
   --border: rgba(148, 163, 184, 0.16); --text-primary: #f8fafc; --text-secondary: #94a3b8;
@@ -192,7 +192,7 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 .step-tab { padding: 5px 10px; border-radius: 8px; border: 1px solid transparent; background: transparent; color: var(--text-secondary); font-size: 11.5px; font-weight: 700; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
 .step-tab.active { background: rgba(139,92,246,0.26); border-color: rgba(167,139,250,0.60); color: #fff; }
 .collapse-btn { margin-left: 6px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); font-size: 12px; cursor: pointer; touch-action: manipulation; }
-.dock-body { max-height: 31vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 9px 12px 8px; }
+.dock-body { max-height: 33vh; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 9px 12px 8px; }
 .dock.collapsed .dock-body, .dock.collapsed .wizard-footer { display: none; }
 .tab-pane { display: none; }
 .tab-pane.active { display: block; }
@@ -261,9 +261,28 @@ canvas { display: block; width: 100%; height: 100%; touch-action: none; }
 
 .slider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
 .slider-row:last-child { margin-bottom: 0; }
-.slider-label { font-size: 11px; color: var(--text-secondary); min-width: 100px; }
-.slider-row input[type="range"] { flex: 1; accent-color: #8b5cf6; cursor: pointer; }
+.slider-label { font-size: 11px; color: var(--text-secondary); min-width: 82px; }
+.slider-row input[type="range"] { flex: 1; accent-color: #8b5cf6; cursor: pointer; min-width: 60px; }
 .slider-val { font-size: 11px; font-weight: 800; color: #c4b5fd; min-width: 52px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Millimeter Numeric Input Pill for Tooth Size Panel */
+.mm-input-wrap {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 2px 6px; border-radius: 8px;
+  background: rgba(10, 14, 24, 0.90);
+  border: 1px solid rgba(139, 92, 246, 0.42);
+}
+.mm-input {
+  width: 40px; border: none; background: transparent;
+  color: #e9d5ff; font-size: 11.5px; font-weight: 800;
+  text-align: right; outline: none; user-select: text;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+}
+.mm-input::-webkit-inner-spin-button,
+.mm-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.mm-input-wrap span { font-size: 9.5px; font-weight: 700; color: #94a3b8; }
+
 select { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--border); background: #0f1422; color: #fff; font-size: 12px; font-weight: 600; outline: none; }
 .status-line { font-size: 11px; color: var(--text-secondary); display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 9px; border-radius: 9px; background: rgba(15,23,42,0.75); border: 1px solid rgba(148,163,184,0.14); margin-bottom: 8px; }
 .status-line b { color: #fff; }
