@@ -1,6 +1,6 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v65)
-   One-Click Auto Crown • Neighbour-Guided Sizing • Auto Back-Hide Antagonist
+   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v65.1)
+   One-Click Auto Crown • Safe Auto-Unwrap on Back-Step • Synced Antag Sliders
    Exocad Yellow Sizing/Sculpt • Exocad Sage-Green Final / Solo Hollow View
    ========================================================================== */
 
@@ -57,9 +57,7 @@ import {
   renderAxisAndUndercutPreview,
   bindAxisStepControls
 } from './modules/axis.js';
-import {
-  clearNeighbourCache
-} from './modules/neighbours.js';
+import { clearNeighbourCache } from './modules/neighbours.js';
 import {
   renderCrownBottomsPreview,
   bindCrownBottomsControls
@@ -67,6 +65,7 @@ import {
 import {
   getActiveCrownMesh,
   clearAllCrownMeshes,
+  ensureUnmergedOuterShell,
   placeLibraryToothForActiveUnit,
   adaptActiveCrownToMargin,
   enforceMinimumCrownThickness,
@@ -112,9 +111,6 @@ DESIGN_STATE.currentWizardStep = 'margin';
 DESIGN_STATE.soloCrownActive = false;
 DESIGN_STATE.wallProbeActive = false;
 
-// =========================================================================
-// Dynamic Exocad Wizard Step Sequences (Filtered strictly by Page 1 Order)
-// =========================================================================
 const WIZARD_FLOWS = {
   single: [
     { id: 'margin',   label: '1. Margin' },
@@ -160,8 +156,7 @@ let lastPrepMeshRef = null;
 let antagUserEnabled = true;
 
 // =========================================================================
-// DentCraft `auto_hidden_arch`: Auto-hide Antagonist when viewing from
-// behind the opposing arch so occlusal view of the Prep die stays unobstructed
+// DentCraft `auto_hidden_arch`: Auto-hide Antagonist when looking from behind
 // =========================================================================
 const _tmpPrepBox = new THREE.Box3();
 const _tmpAntagBox = new THREE.Box3();
@@ -179,7 +174,6 @@ function updateSmartAntagonistBackHide() {
     return;
   }
 
-  // Only auto-hide during prep-focused steps (Margin / Axis / Bottoms) when camera looks through back of opposing jaw
   const stepId = DESIGN_STATE.currentWizardStep;
   if (stepId === 'margin' || stepId === 'axis' || stepId === 'bottoms') {
     _tmpPrepBox.setFromObject(prep).getCenter(_tmpPrepC);
@@ -188,8 +182,7 @@ function updateSmartAntagonistBackHide() {
     if (_tmpAxis.lengthSq() > 1.0) {
       _tmpAxis.normalize();
       _tmpCamDir.subVectors(camera.position, _tmpPrepC).normalize();
-      const lookingThroughAntag = _tmpCamDir.dot(_tmpAxis) > 0.52;
-      antag.visible = !lookingThroughAntag;
+      antag.visible = _tmpCamDir.dot(_tmpAxis) <= 0.52;
       return;
     }
   }
@@ -211,6 +204,8 @@ async function runOneClickAutoCrown() {
     return;
   }
 
+  if (soloCrownActive) setSoloCrownMode(false);
+
   if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
     MARGIN_STATE.isClosed = true;
     MARGIN_STATE.isLocked = true;
@@ -223,10 +218,8 @@ async function runOneClickAutoCrown() {
   await new Promise(r => setTimeout(r, 40));
 
   try {
-    // 1. Optimal Fibonacci Insertion Axis
     computeInsertionAxisForActiveUnit(false);
 
-    // 2. Neighbour-Guided Smart Library Placement
     setLoading(true, '⚡ Auto Crown: Placing Anatomy to Neighbours...');
     const mesh = await placeLibraryToothForActiveUnit(false);
     if (!mesh) {
@@ -234,27 +227,25 @@ async function runOneClickAutoCrown() {
       return;
     }
 
-    // 3. Margin Adaptation (0.08mm lip + Taubin smooth)
     setLoading(true, '⚡ Auto Crown: Adapting Cervical Margin...');
     await new Promise(r => setTimeout(r, 30));
     adaptActiveCrownToMargin();
 
-    // 4. Proximal Contact Adaptation (-0.02mm) + Occlusal Relief
     setLoading(true, '⚡ Auto Crown: Adjusting Contacts & Thickness...');
     await new Promise(r => setTimeout(r, 30));
     adaptProximalContactsToNeighbours(true);
     if (DESIGN_STATE.antagMesh) {
       runOcclusalContactMap(true, 'clinical', true);
       DESIGN_STATE.heatmapEnabled = false;
+      document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
+      document.getElementById('btn-heatmap-paper')?.classList.remove('active');
     }
 
-    // 5. Clinical Minimum Thickness Guard (0.60mm Wall / 1.00mm Occlusal)
     enforceMinimumCrownThickness(false);
 
-    // 6. Polar-Zipper Hollow Merge + Switch to Step 7 (Exocad Sage Green)
     setLoading(true, '⚡ Auto Crown: Merging Watertight Hollow Crown...');
     await new Promise(r => setTimeout(r, 30));
-    mergeHollowCrownWithIntaglio();
+    mergeHollowCrownWithIntaglio(false);
 
     const exportIdx = activeSteps.findIndex(s => s.id === 'export');
     if (exportIdx !== -1) {
@@ -318,8 +309,19 @@ function updateWizardFooterUI() {
 }
 
 // =========================================================================
-// Layers Visibility, Antagonist Quick Controls & Solo Crown Mode
+// Layers Visibility, Synced Antagonist Sliders & Solo Crown Mode
 // =========================================================================
+function syncAntagOpacityControls(pct) {
+  const s1 = document.getElementById('op-antag');
+  const v1 = document.getElementById('op-antag-val');
+  const s2 = document.getElementById('layer-op-antag');
+  const v2 = document.getElementById('val-layer-op-antag');
+  if (s1) s1.value = String(pct);
+  if (v1) v1.textContent = `${pct}%`;
+  if (s2) s2.value = String(pct);
+  if (v2) v2.textContent = `${pct}%`;
+}
+
 function syncLayersUI() {
   const prepVis = Boolean(DESIGN_STATE.prepMesh?.visible) && scansRoot.visible;
   const antagLoaded = Boolean(DESIGN_STATE.antagMesh);
@@ -402,17 +404,7 @@ function toggleAntagonistVisibility() {
   antagUserEnabled = !(antagUserEnabled && DESIGN_STATE.antagOpacity > 0.01);
   const nextOp = antagUserEnabled ? Math.max(0.55, DESIGN_STATE.antagOpacity || 0.55) : 0;
   setScanOpacity(true, nextOp);
-
-  const pct = Math.round(nextOp * 100);
-  const s1 = document.getElementById('op-antag');
-  const v1 = document.getElementById('op-antag-val');
-  const s2 = document.getElementById('layer-op-antag');
-  const v2 = document.getElementById('val-layer-op-antag');
-  if (s1) s1.value = String(pct);
-  if (v1) v1.textContent = `${pct}%`;
-  if (s2) s2.value = String(pct);
-  if (v2) v2.textContent = `${pct}%`;
-
+  syncAntagOpacityControls(Math.round(nextOp * 100));
   updateSmartAntagonistBackHide();
   syncLayersUI();
 }
@@ -485,12 +477,22 @@ async function activateWizardStepByIndex(idx) {
     renderCrownBottomsPreview();
     showHintBanner('🟩 <b>Green:</b> No Cement Gap (Margin Seal) • 🟨 <b>Yellow:</b> Cement Gap', true, 3200);
   } else if (step.id === 'anatomy') {
-    if (!getActiveCrownMesh()) {
+    const existing = getActiveCrownMesh();
+    if (!existing) {
       await placeLibraryToothForActiveUnit(true);
     } else {
+      if (existing.userData?.hollowMerged) {
+        ensureUnmergedOuterShell(existing);
+        showHintBanner('🔓 Unmerged outer shell for repositioning — re-merge in Step 7', true, 2600);
+      }
       attachCrownGizmoToActiveUnit();
     }
   } else if (step.id === 'sculpt') {
+    const existing = getActiveCrownMesh();
+    if (existing?.userData?.hollowMerged) {
+      ensureUnmergedOuterShell(existing);
+      showHintBanner('🔓 Unmerged outer shell for sculpting — re-merge in Step 7', true, 2600);
+    }
     setMassBrushActive(true);
   } else if (step.id === 'contacts') {
     syncLayersUI();
@@ -588,10 +590,17 @@ function bindNavigationAndWizardFooter() {
     }
   });
 
-  // Step 1 One-Click Auto Crown
   document.getElementById('btn-auto-crown-quick')?.addEventListener('click', runOneClickAutoCrown);
 
-  // Quick Antagonist Controls
+  // Sync Step 1 Antagonist opacity slider with Layers sheet & smart back-hide
+  document.getElementById('op-antag')?.addEventListener('input', (e) => {
+    const v = Number(e.target.value);
+    antagUserEnabled = v > 0;
+    syncAntagOpacityControls(v);
+    updateSmartAntagonistBackHide();
+    syncLayersUI();
+  });
+
   document.getElementById('btn-toggle-antag-quick')?.addEventListener('click', toggleAntagonistVisibility);
   document.getElementById('btn-contacts-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
   document.getElementById('btn-contacts-load-antag')?.addEventListener('click', () => {
@@ -625,10 +634,9 @@ function bindNavigationAndWizardFooter() {
   });
   document.getElementById('layer-op-antag')?.addEventListener('input', (e) => {
     const v = Number(e.target.value);
-    const valEl = document.getElementById('val-layer-op-antag');
-    if (valEl) valEl.textContent = `${v}%`;
     antagUserEnabled = v > 0;
     setScanOpacity(true, v / 100);
+    syncAntagOpacityControls(v);
     updateSmartAntagonistBackHide();
     syncLayersUI();
   });
@@ -644,7 +652,7 @@ function bindNavigationAndWizardFooter() {
     refreshExportQcSummary();
   });
   document.getElementById('btn-merge-hollow')?.addEventListener('click', () => {
-    const ok = mergeHollowCrownWithIntaglio();
+    const ok = mergeHollowCrownWithIntaglio(true);
     if (ok) {
       refreshExportQcSummary();
       setSoloCrownMode(true);
@@ -720,6 +728,7 @@ async function bootDesignApp() {
       }
       if (DESIGN_STATE.antagMesh) {
         antagUserEnabled = true;
+        syncAntagOpacityControls(Math.round((DESIGN_STATE.antagOpacity || 0.55) * 100));
       }
       updateSmartAntagonistBackHide();
       syncLayersUI();
