@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Step 6: Occlusal & Proximal Contacts Engine (v65.1)
-   - Fixed Cut Clearance sign (+0.05mm = clearance gap, -0.02mm = light touch)
-   - True 3D Occlusal Vector Auto-Cut & World-Space Contact Cluster Counter
-   - Auto-Unwraps Hollow Merge before modifying outer vertices (keeps read-only
-     Heatmap & Wall Probe intact)
-   - Perceptual Oklab Clinical + Carbon Paper Maps & Touch Wall Probe
+   Step 6: Occlusal & Proximal Contacts Engine (v68)
+   - Precision Axial-Cone Occlusal Auto-Cut (only relieves true opposing
+     occlusal contacts, never lateral walls; safe depth cap + 2-pass smooth
+     post-cut polish so occlusal surface stays silky and crease-free)
+   - Perceptual Oklab Clinical & Articulating-Paper (Carbon) Heatmaps
+   - Smooth C¹ Proximal Contact Adaptation (-0.02mm) + Touch Wall Probe
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -21,7 +21,8 @@ import {
 import { getAntagonistMeshes, updateScanClipping } from '../core/loader.js';
 import {
   getActiveCrownMesh,
-  ensureUnmergedOuterShell
+  ensureUnmergedOuterShell,
+  buildVertexAdjacency
 } from './crown.js';
 import {
   getDetectedNeighbours,
@@ -190,6 +191,53 @@ function countContactClusters(contactPoints, clusterRadius = 2.8) {
 }
 
 /**
+ * Smooths only the cut occlusal vertices + their 1-ring border so Auto-Cut
+ * produces a clean, flat-polished occlusal contact facet with zero spikes.
+ */
+function smoothCutRegion(posAttr, neighbors, cutWeights, passes = 2) {
+  if (!neighbors || !posAttr) return;
+  const nV = posAttr.count;
+
+  // Expand soft transition weights to 1-ring boundary around cut patch
+  const weights = new Float32Array(cutWeights);
+  for (let i = 0; i < nV; i++) {
+    if (cutWeights[i] <= 0.05) continue;
+    const nbrs = neighbors[i];
+    if (!nbrs) continue;
+    for (let k = 0; k < nbrs.length; k++) {
+      const nb = nbrs[k];
+      if (weights[nb] < 0.38) weights[nb] = 0.38;
+    }
+  }
+
+  for (let pass = 0; pass < passes; pass++) {
+    const snap = new Float32Array(posAttr.array);
+    for (let i = 0; i < nV; i++) {
+      const w = weights[i];
+      if (w <= 0.01) continue;
+      const nbrs = neighbors[i];
+      if (!nbrs || nbrs.length === 0) continue;
+
+      let ax = 0, ay = 0, az = 0;
+      for (let k = 0; k < nbrs.length; k++) {
+        const j3 = nbrs[k] * 3;
+        ax += snap[j3]; ay += snap[j3 + 1]; az += snap[j3 + 2];
+      }
+      ax /= nbrs.length; ay /= nbrs.length; az /= nbrs.length;
+
+      const i3 = i * 3;
+      const s = 0.42 * w;
+      posAttr.setXYZ(
+        i,
+        snap[i3] + (ax - snap[i3]) * s,
+        snap[i3 + 1] + (ay - snap[i3 + 1]) * s,
+        snap[i3 + 2] + (az - snap[i3 + 2]) * s
+      );
+    }
+  }
+}
+
+/**
  * Computes Oklab Occlusal Contact Map (Clinical or Carbon Paper) and optionally
  * relieves penetrating occlusal contacts along the true occlusal vector.
  * Sign convention for `Cut Clearance`:
@@ -223,7 +271,6 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     return true;
   }
 
-  // Safely unwrap hollow merge ONLY when auto-cutting vertices
   if (autoCut && mesh.userData?.hollowMerged) {
     ensureUnmergedOuterShell(mesh);
   }
@@ -232,8 +279,12 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   mesh.updateMatrixWorld(true);
   const worldMat = mesh.matrixWorld.clone();
   const invMat = worldMat.clone().invert();
+  const normMat = new THREE.Matrix3().getNormalMatrix(worldMat);
+
   const geo = mesh.geometry;
   const pos = geo.attributes.position;
+  if (!geo.attributes.normal) geo.computeVertexNormals();
+  const norm = geo.attributes.normal;
 
   if (autoCut) {
     if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
@@ -243,21 +294,82 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   const mm = DESIGN_STATE.mmScale || 1.0;
   const unitCenter = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
 
-  // True 3D occlusal direction pointing from Crown -> Antagonist
   let occlDir = (mesh.userData?.upAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
   const toAntag = spatial.center.clone().sub(unitCenter);
   if (toAntag.lengthSq() > 1e-4 && occlDir.dot(toAntag) < 0) {
     occlDir.negate();
   }
 
-  // Positive = open clearance gap, negative = light contact overlap
   const targetGapMm = DESIGN_STATE.params.booleanCutOffset || 0.0;
-
-  const colors = new Float32Array(pos.count * 3);
   const vW = new THREE.Vector3();
+  const nW = new THREE.Vector3();
   const vLocal = new THREE.Vector3();
-  const contactPts = [];
+  const diffVec = new THREE.Vector3();
+
+  // Compute crown height range along occlDir to protect cervical 35% from accidental cut
+  let minCrownProj = Infinity, maxCrownProj = -Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+    const pr = vW.dot(occlDir);
+    if (pr < minCrownProj) minCrownProj = pr;
+    if (pr > maxCrownProj) maxCrownProj = pr;
+  }
+  const occlZoneMin = minCrownProj + (maxCrownProj - minCrownProj) * 0.35;
+
   let heavyPenetrations = 0;
+  const cutWeights = autoCut ? new Float32Array(pos.count) : null;
+
+  // Pass 1 (if autoCut): Safe axial-cone occlusal relief + 2-pass edge polish
+  if (autoCut) {
+    const maxLateralMm = 1.15;
+    const maxRetractMm = 1.65;
+
+    for (let i = 0; i < pos.count; i++) {
+      vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+      if (vW.dot(occlDir) < occlZoneMin) continue;
+
+      // Only cut occlusal-facing surfaces (never lateral axial walls!)
+      nW.fromBufferAttribute(norm, i).applyMatrix3(normMat).normalize();
+      if (nW.dot(occlDir) < 0.18) continue;
+
+      const { dist, point } = queryNearestInGrid(spatial, vW);
+      if (!point || dist > 2.2 * mm) continue;
+
+      diffVec.subVectors(point, vW);
+      const axialDiffMm = diffVec.dot(occlDir) / mm; // < 0 means crown penetrated past antagonist
+      const latSq = Math.max(0, diffVec.lengthSq() - (axialDiffMm * mm) ** 2);
+      const latMm = Math.sqrt(latSq) / mm;
+
+      if (latMm > maxLateralMm) continue;
+
+      const signedDistMm = axialDiffMm < 0 ? -(dist / mm) : (dist / mm);
+      if (axialDiffMm < 0 && signedDistMm < targetGapMm) {
+        const retractMm = Math.min(maxRetractMm, targetGapMm - axialDiffMm);
+        if (retractMm > 0.005) {
+          vW.addScaledVector(occlDir, -retractMm * mm);
+          vLocal.copy(vW).applyMatrix4(invMat);
+          pos.setXYZ(i, vLocal.x, vLocal.y, vLocal.z);
+          cutWeights[i] = Math.min(1.0, retractMm / 0.35);
+          heavyPenetrations++;
+        }
+      }
+    }
+
+    if (heavyPenetrations > 0) {
+      if (!mesh.userData.neighbors && geo.index) {
+        mesh.userData.neighbors = buildVertexAdjacency(geo);
+      }
+      smoothCutRegion(pos, mesh.userData.neighbors, cutWeights, 2);
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+      geo.computeBoundingBox();
+      mesh.userData.thicknessChecked = false;
+    }
+  }
+
+  // Pass 2: Evaluate fresh Oklab heatmap & contact cluster counts on final surface
+  const colors = new Float32Array(pos.count * 3);
+  const contactPts = [];
   let maxPenetrationMm = 0;
 
   for (let i = 0; i < pos.count; i++) {
@@ -266,24 +378,14 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     let signedDistMm = dist / mm;
 
     if (point) {
-      const projCrown = vW.dot(occlDir);
-      const projAntag = point.dot(occlDir);
-      const axialDiffMm = (projAntag - projCrown) / mm; // < 0 means crown penetrated past antagonist
+      diffVec.subVectors(point, vW);
+      const axialDiffMm = diffVec.dot(occlDir) / mm;
+      const latSq = Math.max(0, diffVec.lengthSq() - (axialDiffMm * mm) ** 2);
+      const latMm = Math.sqrt(latSq) / mm;
 
-      if (axialDiffMm < 0 && dist < 2.4 * mm) {
+      if (axialDiffMm < 0 && latMm <= 1.35 && dist < 2.2 * mm) {
         signedDistMm = -(dist / mm);
-        heavyPenetrations++;
         if (-signedDistMm > maxPenetrationMm) maxPenetrationMm = -signedDistMm;
-
-        if (autoCut && signedDistMm < targetGapMm) {
-          const retractMm = targetGapMm - axialDiffMm;
-          if (retractMm > 0) {
-            vW.addScaledVector(occlDir, -Math.min(3.5, retractMm) * mm);
-            vLocal.copy(vW).applyMatrix4(invMat);
-            pos.setXYZ(i, vLocal.x, vLocal.y, vLocal.z);
-            signedDistMm = targetGapMm;
-          }
-        }
       }
       if (signedDistMm <= 0.04) {
         contactPts.push(vW.clone());
@@ -294,13 +396,6 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     colors[i * 3] = r;
     colors[i * 3 + 1] = g;
     colors[i * 3 + 2] = b;
-  }
-
-  if (autoCut) {
-    pos.needsUpdate = true;
-    geo.computeVertexNormals();
-    geo.computeBoundingBox();
-    mesh.userData.thicknessChecked = false;
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -323,7 +418,7 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   if (!silent) {
     showHintBanner(
       autoCut
-        ? `✂️ <b>Auto-Cut Relieved ${heavyPenetrations} points</b> (Target ${targetGapMm.toFixed(2)}mm)`
+        ? `✂️ <b>Smooth Auto-Cut Relieved ${heavyPenetrations} points</b> (Target ${targetGapMm.toFixed(2)}mm)`
         : (activeHeatmapLaw === 'paper'
           ? `🧻 <b>Carbon Paper Active</b> — ${clusters} contact mark(s)`
           : `🔥 <b>Clinical Oklab Map</b> — ${clusters} contact(s), Max ${maxPenetrationMm.toFixed(2)}mm`),
@@ -507,7 +602,6 @@ function runWallProbeAtClientPos(clientX, clientY) {
   probeRaycaster.near = 0.05 * mm;
   probeRaycaster.far = 14.0 * mm;
 
-  // Probe inner cavity (if hollow merged) AND prepared die underneath (even if hidden)
   const targets = [mesh];
   if (DESIGN_STATE.prepMesh) targets.push(DESIGN_STATE.prepMesh);
   const backHits = probeRaycaster.intersectObjects(targets, false);
