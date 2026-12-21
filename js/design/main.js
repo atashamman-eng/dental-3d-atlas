@@ -1,7 +1,6 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v65.1)
-   One-Click Auto Crown • Safe Auto-Unwrap on Back-Step • Synced Antag Sliders
-   Exocad Yellow Sizing/Sculpt • Exocad Sage-Green Final / Solo Hollow View
+   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v67)
+   Free-by-Default Placement + Live Margin Lock + Auto-Seal on Next -> Sculpt
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -73,6 +72,7 @@ import {
   detachCrownGizmo,
   mergeHollowCrownWithIntaglio,
   refreshAllCrownMaterials,
+  syncLiveMarginLockUI,
   bindCrownAnatomyControls
 } from './modules/crown.js';
 import {
@@ -106,7 +106,7 @@ if (tg) {
   if (tg.setBackgroundColor) tg.setBackgroundColor('#08090f');
 }
 
-DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.1;
+DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.2;
 DESIGN_STATE.currentWizardStep = 'margin';
 DESIGN_STATE.soloCrownActive = false;
 DESIGN_STATE.wallProbeActive = false;
@@ -194,7 +194,7 @@ controls.addEventListener('change', () => {
 });
 
 // =========================================================================
-// DentCraft `auto_design.rs` — One-Click Auto Crown Pipeline
+// One-Click Auto Crown Pipeline
 // =========================================================================
 async function runOneClickAutoCrown() {
   saveCurrentMarginEntry();
@@ -220,16 +220,16 @@ async function runOneClickAutoCrown() {
   try {
     computeInsertionAxisForActiveUnit(false);
 
-    setLoading(true, '⚡ Auto Crown: Placing Anatomy to Neighbours...');
+    setLoading(true, '⚡ Auto Crown: Placing 1:1 Anatomy...');
     const mesh = await placeLibraryToothForActiveUnit(false);
     if (!mesh) {
       setLoading(false);
       return;
     }
 
-    setLoading(true, '⚡ Auto Crown: Adapting Cervical Margin...');
+    setLoading(true, '⚡ Auto Crown: Locking Cervical Margin...');
     await new Promise(r => setTimeout(r, 30));
-    adaptActiveCrownToMargin();
+    adaptActiveCrownToMargin(true);
 
     setLoading(true, '⚡ Auto Crown: Adjusting Contacts & Thickness...');
     await new Promise(r => setTimeout(r, 30));
@@ -487,11 +487,21 @@ async function activateWizardStepByIndex(idx) {
       }
       attachCrownGizmoToActiveUnit();
     }
+    syncLiveMarginLockUI();
   } else if (step.id === 'sculpt') {
     const existing = getActiveCrownMesh();
-    if (existing?.userData?.hollowMerged) {
-      ensureUnmergedOuterShell(existing);
-      showHintBanner('🔓 Unmerged outer shell for sculpting — re-merge in Step 7', true, 2600);
+    if (existing) {
+      if (existing.userData?.hollowMerged) {
+        ensureUnmergedOuterShell(existing);
+        showHintBanner('🔓 Unmerged outer shell for sculpting — re-merge in Step 7', true, 2600);
+      }
+      // Exocad transition: if user did not lock margin yet in Step 4, auto-seal it before sculpting
+      if (!existing.userData.adapted) {
+        adaptActiveCrownToMargin(true);
+        showHintBanner('🧲 Margin sealed automatically for Free-Form Sculpting', true, 2400);
+      }
+      // Pause live-lock listener so sculpt strokes aren't overwritten if returning to Step 4
+      existing.userData.liveMarginLock = false;
     }
     setMassBrushActive(true);
   } else if (step.id === 'contacts') {
@@ -592,7 +602,6 @@ function bindNavigationAndWizardFooter() {
 
   document.getElementById('btn-auto-crown-quick')?.addEventListener('click', runOneClickAutoCrown);
 
-  // Sync Step 1 Antagonist opacity slider with Layers sheet & smart back-hide
   document.getElementById('op-antag')?.addEventListener('input', (e) => {
     const v = Number(e.target.value);
     antagUserEnabled = v > 0;
@@ -662,12 +671,10 @@ function bindNavigationAndWizardFooter() {
     setSoloCrownMode(!soloCrownActive);
   });
 
-  // Implant ICP button
   document.getElementById('btn-icp-scanbody-match')?.addEventListener('click', () => {
     runIcpScanbodyRegistration();
   });
 
-  // Inlay Build button
   const rebuildInlayOnly = () => {
     const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
     const entry = fdi ? MARGIN_STATE.savedMargins.get(fdi) : null;
