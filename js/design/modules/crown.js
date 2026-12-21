@@ -1,8 +1,7 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v66): 1:1 Real-Size Library Placement, Auto Cervix->
-   Occlusal Orientation, Millimeter Sizing Panel (Lock Ratio + Optional Fit
-   to Gap), In-Place Up/Down & Front/Back Flips, Taubin Margin Adapt &
-   Watertight Polar-Zipper Hollow Merge
+   Step 4 & Step 7 Core (v67): Independent MD/BL/OC Sizing (Free by Default),
+   Optional Live Margin Lock (Free by Default -> Toggle to Lock Margin Live
+   During Gizmo & Size Edits), 1:1 Real Library Size & Watertight Hollow Merge
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -34,23 +33,44 @@ import {
 } from './neighbours.js';
 
 const gltfLoader = new GLTFLoader();
-// Wheeler anatomical average MD widths (mm) used only if a third-party GLB has non-mm units
 const FDI_TARGET_MM = { 1: 8.6, 2: 6.7, 3: 7.7, 4: 7.1, 5: 6.9, 6: 10.6, 7: 9.6, 8: 8.7 };
+
+let currentGizmoMode = 'translate';
+let lockAspectRatio = false; // FREE by default so Width, Thick & Height scale independently!
+let isGizmoDragging = false;
+let liveLockRafPending = false;
+const unitCrownMeshes = new Map(); // fdi -> THREE.Mesh
+const marginSampleCache = new Map(); // fdi -> { srcRef, samples, center, axisKey }
 
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.setSize(0.78);
 gizmo.addEventListener('dragging-changed', (e) => {
+  isGizmoDragging = Boolean(e.value);
   controls.enabled = !e.value;
+  // On drag release, run full high-quality Taubin polish if Live Margin Lock is ON
+  if (!isGizmoDragging) {
+    const m = getActiveCrownMesh();
+    if (m?.userData?.liveMarginLock) {
+      applyLiveMarginLockToMesh(m, true, false);
+    }
+  }
 });
 gizmo.addEventListener('change', () => {
   syncSizePanelFromMesh();
+  const m = getActiveCrownMesh();
+  if (m?.userData?.liveMarginLock && isGizmoDragging && !liveLockRafPending) {
+    liveLockRafPending = true;
+    requestAnimationFrame(() => {
+      liveLockRafPending = false;
+      const cur = getActiveCrownMesh();
+      if (cur?.userData?.liveMarginLock) {
+        applyLiveMarginLockToMesh(cur, true, true);
+      }
+    });
+  }
   requestRender();
 });
 scene.add(gizmo);
-
-let currentGizmoMode = 'translate';
-let lockAspectRatio = true;
-const unitCrownMeshes = new Map(); // fdi -> THREE.Mesh
 
 export function buildVertexAdjacency(geometry) {
   const pos = geometry.attributes?.position;
@@ -113,12 +133,6 @@ function smoothstep(e0, e1, x) {
   return t * t * (3 - 2 * t);
 }
 
-/**
- * DentCraft `setup.rs` cervical-to-occlusal orientation detector:
- * Finds the open cervical boundary rim (edges belonging to 1 triangle) of a
- * library tooth GLB. The vector from cervix rim centroid -> full crown centroid
- * reliably points toward the occlusal/incisal edge for BOTH upper & lower teeth!
- */
 function alignLibraryToothOcclusalUp(geo, libId, fdi) {
   geo.computeBoundingBox();
   const c0 = geo.boundingBox.getCenter(new THREE.Vector3());
@@ -177,13 +191,11 @@ function alignLibraryToothOcclusalUp(geo, libId, fdi) {
     }
   }
 
-  // Fallback for closed/solid library meshes without an open cervical boundary
   if (!alignedByCervix && libId === 'dannydesigner_5') {
     const isUpper = Number(fdi) < 30;
     geo.rotateX(isUpper ? Math.PI / 2 : -Math.PI / 2);
   }
 
-  // Align principal horizontal axis (MD width) cleanly along local X so MD/BL sliders match anatomy
   if (pos && pos.count >= 12) {
     let cxx = 0, cxz = 0, czz = 0;
     for (let i = 0; i < pos.count; i++) {
@@ -193,7 +205,6 @@ function alignLibraryToothOcclusalUp(geo, libId, fdi) {
       czz += z * z;
     }
     const pcaAngle = 0.5 * Math.atan2(2 * cxz, cxx - czz);
-    // Only apply gentle yaw alignment if clearly rotated in the library setup
     if (Math.abs(pcaAngle) > 0.08 && Math.abs(pcaAngle) < Math.PI * 0.48) {
       geo.rotateY(pcaAngle);
     }
@@ -225,6 +236,16 @@ export function ensureUnmergedOuterShell(mesh) {
   return true;
 }
 
+export function syncLiveMarginLockUI() {
+  const btn = document.getElementById('btn-live-margin-lock');
+  if (!btn) return;
+  const mesh = getActiveCrownMesh();
+  const locked = Boolean(mesh?.userData?.liveMarginLock);
+  btn.classList.toggle('active', locked);
+  btn.classList.toggle('success', locked);
+  btn.textContent = locked ? '🔒 Margin Locked' : '🔓 Lock Margin';
+}
+
 export function detachCrownGizmo() {
   gizmo.detach();
   requestRender();
@@ -240,6 +261,7 @@ export function attachCrownGizmoToActiveUnit() {
     gizmo.attach(mesh);
   }
   syncSizePanelFromMesh();
+  syncLiveMarginLockUI();
   requestRender();
 }
 
@@ -254,6 +276,7 @@ export function getAllCrownMeshes() {
 
 export function clearAllCrownMeshes() {
   detachCrownGizmo();
+  marginSampleCache.clear();
   unitCrownMeshes.forEach((mesh) => {
     restorationsRoot.remove(mesh);
     mesh.userData?.preMergeOuterGeo?.dispose();
@@ -263,6 +286,7 @@ export function clearAllCrownMeshes() {
   unitCrownMeshes.clear();
   DESIGN_STATE.crownMeshes = [];
   DESIGN_STATE.isGenerated = false;
+  syncLiveMarginLockUI();
   requestRender();
 }
 
@@ -335,77 +359,92 @@ function createProceduralFallbackCrown(fdi) {
 }
 
 /**
- * In-Place Up/Down Flip (rotates geometry 180° around local X while keeping
- * cervical base pinned at y=0 so the crown stays seated on the prep die!).
+ * Helper: temporarily restores clean undeformed anatomy before performing a
+ * geometry flip/mirror, updates the clean snapshot, and re-locks margin if ON.
  */
-function flipCrownUpDownInPlace(mesh) {
+function withCleanAnatomyGeometry(mesh, mutateFn) {
   if (!mesh?.geometry) return;
   const wasMerged = ensureUnmergedOuterShell(mesh);
-  const geo = mesh.geometry;
-  geo.computeBoundingBox();
-  const c = geo.boundingBox.getCenter(new THREE.Vector3());
-  geo.translate(-c.x, -c.y, -c.z);
-  geo.rotateX(Math.PI);
-  geo.computeBoundingBox();
-  geo.translate(0, -geo.boundingBox.min.y, 0);
-  geo.computeBoundingBox();
-  geo.computeVertexNormals();
-  mesh.userData.basePositions = new Float32Array(geo.attributes.position.array);
-  if (wasMerged) mergeHollowCrownWithIntaglio(false);
+  const wasLiveLocked = Boolean(mesh.userData.liveMarginLock);
+
+  const posAttr = mesh.geometry.attributes.position;
+  if (wasLiveLocked && mesh.userData.freeAnatomyPositions && mesh.userData.freeAnatomyPositions.length === posAttr.array.length) {
+    posAttr.array.set(mesh.userData.freeAnatomyPositions);
+    posAttr.needsUpdate = true;
+  }
+
+  mutateFn(mesh.geometry);
+
+  mesh.userData.basePositions = new Float32Array(mesh.geometry.attributes.position.array);
+  mesh.userData.freeAnatomyPositions = new Float32Array(mesh.geometry.attributes.position.array);
+
+  if (wasLiveLocked) {
+    applyLiveMarginLockToMesh(mesh, true, false);
+  }
+  if (wasMerged) {
+    mergeHollowCrownWithIntaglio(false);
+  }
   syncSizePanelFromMesh();
   requestRender();
 }
 
-/**
- * In-Place Front/Back Rotation (180° yaw around local insertion axis Y).
- */
+function flipCrownUpDownInPlace(mesh) {
+  withCleanAnatomyGeometry(mesh, (geo) => {
+    geo.computeBoundingBox();
+    const c = geo.boundingBox.getCenter(new THREE.Vector3());
+    geo.translate(-c.x, -c.y, -c.z);
+    geo.rotateX(Math.PI);
+    geo.computeBoundingBox();
+    geo.translate(0, -geo.boundingBox.min.y, 0);
+    geo.computeBoundingBox();
+    geo.computeVertexNormals();
+  });
+}
+
 function flipCrownFrontBackInPlace(mesh) {
   if (!mesh) return;
   mesh.rotateY(Math.PI);
+  if (mesh.userData?.liveMarginLock) {
+    applyLiveMarginLockToMesh(mesh, true, false);
+  }
   requestRender();
 }
 
 function mirrorMeshGeometrySafe(mesh) {
-  if (!mesh?.geometry?.attributes?.position) return;
-  const wasMerged = ensureUnmergedOuterShell(mesh);
-  const geo = mesh.geometry;
-  const pos = geo.attributes.position;
+  withCleanAnatomyGeometry(mesh, (geo) => {
+    const pos = geo.attributes.position;
+    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
+    mesh.userData.undoStack.push(new Float32Array(pos.array));
 
-  if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
-  mesh.userData.undoStack.push(new Float32Array(pos.array));
-
-  for (let i = 0; i < pos.count; i++) {
-    pos.setX(i, -pos.getX(i));
-  }
-  pos.needsUpdate = true;
-
-  if (geo.index) {
-    const idx = geo.index.array;
-    for (let i = 0; i < idx.length; i += 3) {
-      const tmp = idx[i + 1];
-      idx[i + 1] = idx[i + 2];
-      idx[i + 2] = tmp;
-    }
-    geo.index.needsUpdate = true;
-  } else {
-    for (let i = 0; i < pos.count; i += 3) {
-      const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
-      pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
-      pos.setXYZ(i + 2, x1, y1, z1);
+    for (let i = 0; i < pos.count; i++) {
+      pos.setX(i, -pos.getX(i));
     }
     pos.needsUpdate = true;
-  }
 
-  geo.computeVertexNormals();
-  geo.computeBoundingBox();
-  mesh.userData.basePositions = new Float32Array(pos.array);
-  if (wasMerged) mergeHollowCrownWithIntaglio(false);
-  syncSizePanelFromMesh();
-  requestRender();
+    if (geo.index) {
+      const idx = geo.index.array;
+      for (let i = 0; i < idx.length; i += 3) {
+        const tmp = idx[i + 1];
+        idx[i + 1] = idx[i + 2];
+        idx[i + 2] = tmp;
+      }
+      geo.index.needsUpdate = true;
+    } else {
+      for (let i = 0; i < pos.count; i += 3) {
+        const x1 = pos.getX(i + 1), y1 = pos.getY(i + 1), z1 = pos.getZ(i + 1);
+        pos.setXYZ(i + 1, pos.getX(i + 2), pos.getY(i + 2), pos.getZ(i + 2));
+        pos.setXYZ(i + 2, x1, y1, z1);
+      }
+      pos.needsUpdate = true;
+    }
+
+    geo.computeVertexNormals();
+    geo.computeBoundingBox();
+  });
 }
 
 // =========================================================================
-// Millimeter Sizing Panel Helpers (Width MD, Thickness BL, Height OC in mm)
+// Independent Millimeter Sizing Panel (Width MD, Thick BL, Height OC)
 // =========================================================================
 export function syncSizePanelFromMesh() {
   const mesh = getActiveCrownMesh();
@@ -429,23 +468,28 @@ export function syncSizePanelFromMesh() {
   setPair('size-oc-slider', 'size-oc-mm', curOC);
 }
 
-function applyAxisSizeMm(axisKey, targetMm) {
+function applyAxisSizeMm(axisKey, targetMm, fastMode = false) {
   const mesh = getActiveCrownMesh();
   if (!mesh?.userData?.realSizeMm) return;
 
   const val = Math.max(3.0, Math.min(18.0, Number(targetMm) || 8.0));
   const base = mesh.userData.realSizeMm;
   const baseAxisVal = Math.max(0.5, base[axisKey]);
-  const newScale = val / baseAxisVal;
+  const newScale = Math.max(0.40, Math.min(2.40, val / baseAxisVal));
 
   if (lockAspectRatio) {
     const prevAxisScale = Math.max(0.05, Math.abs(mesh.scale[axisKey]));
     const ratio = newScale / prevAxisScale;
-    mesh.scale.x = Math.max(0.45, Math.min(2.2, mesh.scale.x * ratio));
-    mesh.scale.y = Math.max(0.45, Math.min(2.2, mesh.scale.y * ratio));
-    mesh.scale.z = Math.max(0.45, Math.min(2.2, mesh.scale.z * ratio));
+    mesh.scale.x = Math.max(0.40, Math.min(2.40, mesh.scale.x * ratio));
+    mesh.scale.y = Math.max(0.40, Math.min(2.40, mesh.scale.y * ratio));
+    mesh.scale.z = Math.max(0.40, Math.min(2.40, mesh.scale.z * ratio));
   } else {
-    mesh.scale[axisKey] = Math.max(0.45, Math.min(2.2, newScale));
+    // STRICTLY independent single-axis scaling!
+    mesh.scale[axisKey] = newScale;
+  }
+
+  if (mesh.userData?.liveMarginLock) {
+    applyLiveMarginLockToMesh(mesh, true, fastMode);
   }
 
   syncSizePanelFromMesh();
@@ -455,9 +499,12 @@ function applyAxisSizeMm(axisKey, targetMm) {
 function applyUniformPercentStep(multiplier) {
   const mesh = getActiveCrownMesh();
   if (!mesh) return;
-  mesh.scale.x = Math.max(0.45, Math.min(2.2, mesh.scale.x * multiplier));
-  mesh.scale.y = Math.max(0.45, Math.min(2.2, mesh.scale.y * multiplier));
-  mesh.scale.z = Math.max(0.45, Math.min(2.2, mesh.scale.z * multiplier));
+  mesh.scale.x = Math.max(0.40, Math.min(2.40, mesh.scale.x * multiplier));
+  mesh.scale.y = Math.max(0.40, Math.min(2.40, mesh.scale.y * multiplier));
+  mesh.scale.z = Math.max(0.40, Math.min(2.40, mesh.scale.z * multiplier));
+  if (mesh.userData?.liveMarginLock) {
+    applyLiveMarginLockToMesh(mesh, true, false);
+  }
   syncSizePanelFromMesh();
   requestRender();
 }
@@ -466,15 +513,14 @@ function resetCrownToReal1to1Size() {
   const mesh = getActiveCrownMesh();
   if (!mesh) return;
   mesh.scale.set(1, 1, 1);
+  if (mesh.userData?.liveMarginLock) {
+    applyLiveMarginLockToMesh(mesh, true, false);
+  }
   syncSizePanelFromMesh();
   requestRender();
   showToast('📐 Reset to 1:1 Real Library Size');
 }
 
-/**
- * Optional "🧭 Fit Gap" action: gently scales crown MD/BL/Height to match
- * detected Mesial & Distal neighbour teeth (safely clamped 0.78x..1.28x).
- */
 export function fitActiveCrownToNeighbourGap(showFlash = true) {
   const mesh = getActiveCrownMesh();
   if (!mesh?.userData?.realSizeMm) {
@@ -509,12 +555,15 @@ export function fitActiveCrownToNeighbourGap(showFlash = true) {
     mesh.scale.set(sX, sY, sZ);
   }
 
-  // Center between neighbours along MD
   if (Math.abs(nbr.centerOffsetMD) > 0.01) {
     const placePos = nbr.marginCenter.clone()
       .addScaledVector(nbr.axis, nbr.minMarginH - 0.05 * nbr.mm)
       .addScaledVector(nbr.mdDir, nbr.centerOffsetMD);
     mesh.position.copy(placePos);
+  }
+
+  if (mesh.userData?.liveMarginLock) {
+    applyLiveMarginLockToMesh(mesh, true, false);
   }
 
   syncSizePanelFromMesh();
@@ -527,13 +576,6 @@ export function fitActiveCrownToNeighbourGap(showFlash = true) {
   return true;
 }
 
-/**
- * Step 4 Placement (DentCraft `original_size_placement` philosophy):
- * 1. Auto-orients library GLB (+Y occlusal via open cervix rim -> centroid)
- * 2. Keeps 1:1 REAL millimeter library dimensions (never distorts proportions!)
- * 3. Aligns onto DentCraft whole-arch FDI frame (arch_front + quadrant rule)
- * 4. Anchors cervical base to lowest scalloped margin point
- */
 export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) {
   saveCurrentMarginEntry();
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
@@ -571,14 +613,12 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     }
   }
 
-  // 1. Orient library GLB so +Y is occlusal/incisal (from open cervical rim)
   alignLibraryToothOcclusalUp(geo, lib.id, fdi);
 
   geo.computeBoundingBox();
   const rawSize = geo.boundingBox.getSize(new THREE.Vector3());
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
 
-  // 2. Preserve 1:1 Real Millimeter Library Size (only normalize if GLB was exported in meters/cm)
   const maxSpan = Math.max(rawSize.x, rawSize.y, rawSize.z, 1e-4);
   if (maxSpan < 2.5 || maxSpan > 28.0) {
     const wheelerMD = FDI_TARGET_MM[Number(fdi) % 10] || 8.5;
@@ -600,7 +640,6 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     realSizeWorld.z / mm
   );
 
-  // 3. Get Whole-Arch FDI Orientation (arch_front + quadrant rules)
   const nbr = extractMesialDistalNeighbours(fdi);
   if (nbr && showNeighbourFlash) flashNeighbourPreview(nbr, 1800);
 
@@ -635,12 +674,12 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   const mat = buildCrownShaderMaterial(DESIGN_STATE, false);
   const mesh = new THREE.Mesh(geo, mat);
 
-  // Anchor at lowest margin point (keeps anterior labial margin completely covered)
   const placePos = mCenter.clone().addScaledVector(yAxis, minMarginH - 0.05 * mm);
   mesh.position.copy(placePos);
   mesh.quaternion.copy(quat);
   mesh.scale.set(1, 1, 1);
 
+  const initialCopy = new Float32Array(geo.attributes.position.array);
   mesh.name = `Restoration_${fdi}_${rtype}`;
   mesh.userData = {
     isCrown: true,
@@ -648,9 +687,11 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     center: mCenter.clone(),
     upAxis: yAxis.clone(),
     realSizeMm,
-    basePositions: new Float32Array(geo.attributes.position.array),
+    basePositions: initialCopy,
+    freeAnatomyPositions: new Float32Array(initialCopy),
     neighbors: buildVertexAdjacency(geo),
     undoStack: [],
+    liveMarginLock: false, // FREE by default — user taps "🔓 Lock Margin" when ready!
     adapted: false,
     thicknessChecked: false,
     hollowMerged: false,
@@ -665,19 +706,167 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
 
   attachCrownGizmoToActiveUnit();
   syncSizePanelFromMesh();
+  syncLiveMarginLockUI();
   requestRender();
 
   showHintBanner(
-    `🦷 <b>Placed #${fdi} (1:1 Real: ${realSizeMm.x.toFixed(1)}×${realSizeMm.y.toFixed(1)}mm)</b> — Use Size Panel or <b>🧭 Fit Gap</b>`,
+    `🦷 <b>Placed #${fdi} (Free • ${realSizeMm.x.toFixed(1)}×${realSizeMm.y.toFixed(1)}mm)</b> — Position freely, then tap <b>🔓 Lock Margin</b>`,
     true,
     3600
   );
   return mesh;
 }
 
-export function adaptActiveCrownToMargin() {
-  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
-  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+// =========================================================================
+// Live Margin Lock & Margin Adaptation Engine (Recomputes from Clean Anatomy)
+// =========================================================================
+function getCachedMarginContext(fdi) {
+  const entry = MARGIN_STATE.savedMargins.get(fdi);
+  const marginPts = entry?.denseMarginPolyline?.length >= 6
+    ? entry.denseMarginPolyline
+    : (entry?.controlPoints?.length >= 3 ? entry.controlPoints : MARGIN_STATE.controlPoints);
+
+  if (!marginPts || marginPts.length < 3) return null;
+
+  const axis = (DESIGN_STATE.customInsertionAxis || entry?.insertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
+  const axisKey = `${axis.x.toFixed(3)},${axis.y.toFixed(3)},${axis.z.toFixed(3)}`;
+  const cached = marginSampleCache.get(fdi);
+  if (cached && cached.srcRef === marginPts && cached.len === marginPts.length && cached.axisKey === axisKey) {
+    return cached;
+  }
+
+  const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
+  const samples = curve.getPoints(160);
+  const center = new THREE.Vector3();
+  samples.forEach(p => center.add(p));
+  center.divideScalar(samples.length);
+
+  // Precompute outward radial unit vectors for each margin sample
+  const radials = samples.map(sp => {
+    const r = sp.clone().sub(center);
+    r.addScaledVector(axis, -r.dot(axis));
+    return r.lengthSq() > 1e-6 ? r.normalize() : new THREE.Vector3(1, 0, 0);
+  });
+  const sampleHeights = samples.map(sp => sp.clone().sub(center).dot(axis));
+
+  const ctx = { srcRef: marginPts, len: marginPts.length, axisKey, axis, samples, radials, sampleHeights, center };
+  marginSampleCache.set(fdi, ctx);
+  return ctx;
+}
+
+/**
+ * Seals the cervical rim onto the closed 3D margin loop directly from the
+ * undeformed `freeAnatomyPositions`, so every live Move/Rotate/Scale update
+ * stays clean with zero cumulative mesh distortion.
+ */
+export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false) {
+  if (!mesh?.geometry?.attributes?.position) return false;
+
+  const fdi = mesh.userData.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const ctx = getCachedMarginContext(fdi);
+  if (!ctx) {
+    if (!silent) showHintBanner('⚠️ No closed margin line found for this tooth.', true, 2200);
+    return false;
+  }
+
+  const posAttr = mesh.geometry.attributes.position;
+
+  // Always start from clean undeformed anatomy so live transforms never stack distortion
+  if (!mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
+    mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
+  }
+  posAttr.array.set(mesh.userData.freeAnatomyPositions);
+
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld.clone();
+  const invWorldMat = worldMat.clone().invert();
+
+  const { axis, samples, radials, sampleHeights, center: marginCenter } = ctx;
+  const nV = posAttr.count;
+  const worldX = new Float32Array(nV);
+  const worldY = new Float32Array(nV);
+  const worldZ = new Float32Array(nV);
+  const vH = new Float32Array(nV);
+
+  let minH = Infinity;
+  let maxH = -Infinity;
+  const v = new THREE.Vector3();
+
+  for (let i = 0; i < nV; i++) {
+    v.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
+    worldX[i] = v.x; worldY[i] = v.y; worldZ[i] = v.z;
+    const h = (v.x - marginCenter.x) * axis.x + (v.y - marginCenter.y) * axis.y + (v.z - marginCenter.z) * axis.z;
+    vH[i] = h;
+    if (h < minH) minH = h;
+    if (h > maxH) maxH = h;
+  }
+
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+  const blendBand = Math.max(1.5 * mm, (DESIGN_STATE.params.adaptHeight || 2.2) * mm);
+  const crownHeight = Math.max(2.0 * mm, maxH - minH);
+  const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.45);
+  const rtype = DESIGN_STATE.orderTeeth[fdi] || 'crown';
+  const marginLipOut = (rtype === 'coping' ? 0.05 : Math.max(0.08, (DESIGN_STATE.params.marginThickness || 0.16) * 0.5)) * mm;
+
+  const taubinWeights = new Float32Array(nV);
+  const targetPt = new THREE.Vector3();
+  const blendedTarget = new THREE.Vector3();
+  const nS = samples.length;
+
+  for (let i = 0; i < nV; i++) {
+    const h = vH[i];
+    if (h > cervicalThreshold) continue;
+
+    const t = Math.max(0, Math.min(1, (cervicalThreshold - h) / Math.max(0.01, cervicalThreshold - minH)));
+    const weight = 0.5 - 0.5 * Math.cos(t * Math.PI);
+
+    const wx = worldX[i], wy = worldY[i], wz = worldZ[i];
+    let bestDistSq = Infinity;
+    let bestJ = 0;
+    for (let j = 0; j < nS; j++) {
+      const sp = samples[j];
+      const dx = wx - sp.x, dy = wy - sp.y, dz = wz - sp.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestJ = j;
+      }
+    }
+
+    targetPt.copy(samples[bestJ]).addScaledVector(radials[bestJ], marginLipOut);
+    v.set(wx, wy, wz);
+
+    if (t > 0.72) {
+      const snapT = (t - 0.72) / 0.28;
+      // Pin cervical rim tightly onto the 3D margin finish line
+      v.lerp(targetPt, Math.min(1.0, weight * 0.85 + snapT * 0.15));
+      taubinWeights[i] = (1 - snapT) * 0.30;
+    } else {
+      blendedTarget.copy(targetPt).addScaledVector(axis, h - sampleHeights[bestJ]);
+      v.lerp(blendedTarget, weight * 0.85);
+      taubinWeights[i] = Math.sin(t * Math.PI) * 0.88;
+    }
+
+    v.applyMatrix4(invWorldMat);
+    posAttr.setXYZ(i, v.x, v.y, v.z);
+  }
+
+  if (!mesh.userData.neighbors && mesh.geometry.index) {
+    mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
+  }
+  taubinSmoothMasked(posAttr, mesh.userData.neighbors, taubinWeights, fastMode ? 1 : 3);
+
+  posAttr.needsUpdate = true;
+  mesh.geometry.computeVertexNormals();
+  mesh.geometry.computeBoundingBox();
+  mesh.userData.adapted = true;
+  mesh.userData.thicknessChecked = false;
+  requestRender();
+  return true;
+}
+
+export function toggleLiveMarginLockForActiveUnit() {
+  const mesh = getActiveCrownMesh();
   if (!mesh) {
     showHintBanner('⚠️ Place a library tooth first!', true, 2200);
     return false;
@@ -685,101 +874,58 @@ export function adaptActiveCrownToMargin() {
 
   ensureUnmergedOuterShell(mesh);
 
-  const entry = MARGIN_STATE.savedMargins.get(fdi);
-  const marginPts = entry?.denseMarginPolyline?.length >= 6
-    ? entry.denseMarginPolyline
-    : (entry?.controlPoints?.length >= 3 ? entry.controlPoints : MARGIN_STATE.controlPoints);
+  const nextLock = !Boolean(mesh.userData.liveMarginLock);
+  mesh.userData.liveMarginLock = nextLock;
 
-  if (!marginPts || marginPts.length < 3) {
-    showHintBanner('⚠️ No closed margin line found for this tooth.', true, 2200);
+  if (nextLock) {
+    // Capture current free un-adapted anatomy right before locking
+    const posAttr = mesh.geometry.attributes.position;
+    if (!mesh.userData.adapted || !mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
+      mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
+    }
+    const ok = applyLiveMarginLockToMesh(mesh, false, false);
+    if (!ok) {
+      mesh.userData.liveMarginLock = false;
+    } else {
+      showHintBanner('🔒 <b>Margin Locked Live!</b> Resize, tilt or move crown — margin edge stays glued.', true, 3200);
+    }
+  } else {
+    // Unlock: cleanly restore un-warped anatomy so user can reposition freely
+    const posAttr = mesh.geometry.attributes.position;
+    if (mesh.userData.freeAnatomyPositions && mesh.userData.freeAnatomyPositions.length === posAttr.array.length) {
+      posAttr.array.set(mesh.userData.freeAnatomyPositions);
+      posAttr.needsUpdate = true;
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingBox();
+    }
+    mesh.userData.adapted = false;
+    requestRender();
+    showHintBanner('🔓 <b>Margin Unlocked</b> — Crown is completely free to reposition.', true, 2400);
+  }
+
+  syncLiveMarginLockUI();
+  return mesh.userData.liveMarginLock;
+}
+
+export function adaptActiveCrownToMargin(silent = false) {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+  if (!mesh) {
+    if (!silent) showHintBanner('⚠️ Place a library tooth first!', true, 2200);
     return false;
   }
 
+  ensureUnmergedOuterShell(mesh);
   const posAttr = mesh.geometry.attributes.position;
-  mesh.userData.undoStack.push(new Float32Array(posAttr.array));
-  if (mesh.userData.undoStack.length > 14) mesh.userData.undoStack.shift();
-
-  mesh.updateMatrixWorld(true);
-  const worldMat = mesh.matrixWorld.clone();
-  const invWorldMat = worldMat.clone().invert();
-
-  const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
-  const marginSamples = curve.getPoints(180);
-  const axis = (DESIGN_STATE.customInsertionAxis || entry?.insertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
-  const marginCenter = new THREE.Vector3();
-  marginSamples.forEach(p => marginCenter.add(p));
-  marginCenter.divideScalar(marginSamples.length);
-
-  const worldVerts = [];
-  let minH = Infinity;
-  let maxH = -Infinity;
-  const v = new THREE.Vector3();
-
-  for (let i = 0; i < posAttr.count; i++) {
-    v.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
-    const h = v.clone().sub(marginCenter).dot(axis);
-    if (h < minH) minH = h;
-    if (h > maxH) maxH = h;
-    worldVerts.push({ pos: v.clone(), h });
+  if (!mesh.userData.adapted || !mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
+    mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
   }
 
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const blendBand = Math.max(1.4 * mm, (DESIGN_STATE.params.adaptHeight || 2.1) * mm);
-  const crownHeight = Math.max(2.0 * mm, maxH - minH);
-  const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.44);
-  const rtype = DESIGN_STATE.orderTeeth[fdi] || 'crown';
-  const marginLipOut = (rtype === 'coping' ? 0.05 : Math.max(0.08, (DESIGN_STATE.params.marginThickness || 0.16) * 0.5)) * mm;
-  const taubinWeights = new Float32Array(posAttr.count);
-
-  for (let i = 0; i < worldVerts.length; i++) {
-    const w = worldVerts[i];
-    if (w.h <= cervicalThreshold) {
-      const t = Math.max(0, Math.min(1, (cervicalThreshold - w.h) / Math.max(0.01, cervicalThreshold - minH)));
-      const weight = 0.5 - 0.5 * Math.cos(t * Math.PI);
-
-      let bestDistSq = Infinity;
-      let closest = marginSamples[0];
-      for (let j = 0; j < marginSamples.length; j++) {
-        const dSq = w.pos.distanceToSquared(marginSamples[j]);
-        if (dSq < bestDistSq) {
-          bestDistSq = dSq;
-          closest = marginSamples[j];
-        }
-      }
-
-      const radial = closest.clone().sub(marginCenter);
-      radial.addScaledVector(axis, -radial.dot(axis));
-      if (radial.lengthSq() > 1e-6) radial.normalize();
-
-      const targetPt = closest.clone().addScaledVector(radial, marginLipOut);
-      if (t > 0.76) {
-        const snapT = (t - 0.76) / 0.24;
-        w.pos.lerp(targetPt, Math.min(1, weight * 0.88 + snapT * 0.12));
-        taubinWeights[i] = (1 - snapT) * 0.35;
-      } else {
-        const blendedTarget = targetPt.clone().addScaledVector(axis, w.h - closest.clone().sub(marginCenter).dot(axis));
-        w.pos.lerp(blendedTarget, weight * 0.82);
-        taubinWeights[i] = Math.sin(t * Math.PI) * 0.90;
-      }
-
-      w.pos.applyMatrix4(invWorldMat);
-      posAttr.setXYZ(i, w.pos.x, w.pos.y, w.pos.z);
-    }
+  const ok = applyLiveMarginLockToMesh(mesh, silent, false);
+  if (ok && !silent) {
+    showHintBanner(`🧲 <b>Adapted #${fdi} to Margin</b> (0.08mm lip + Taubin smooth)`, true, 2600);
   }
-
-  if (!mesh.userData.neighbors && mesh.geometry.index) {
-    mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
-  }
-  taubinSmoothMasked(posAttr, mesh.userData.neighbors, taubinWeights, 3);
-
-  posAttr.needsUpdate = true;
-  mesh.geometry.computeVertexNormals();
-  mesh.geometry.computeBoundingBox();
-  mesh.userData.adapted = true;
-
-  requestRender();
-  showHintBanner(`🧲 <b>Adapted #${fdi} to Margin</b> (0.08mm lip + Taubin smooth)`, true, 2800);
-  return true;
+  return ok;
 }
 
 export function enforceMinimumCrownThickness(showBanner = true) {
@@ -1031,7 +1177,7 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
   ensureUnmergedOuterShell(mesh);
 
   if (!mesh.userData.adapted) {
-    adaptActiveCrownToMargin();
+    adaptActiveCrownToMargin(true);
   }
   if (!mesh.userData.thicknessChecked) {
     enforceMinimumCrownThickness(false);
@@ -1138,7 +1284,6 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
     );
   }
 
-  // Use the exact 3D margin boundary indices from v66 Crown Bottoms for zero-gap zippering
   let innerRim = [];
   if (intaglioData.boundaryIndices?.length >= 3) {
     innerRim = intaglioData.boundaryIndices.map(vi => {
@@ -1177,11 +1322,13 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
   mesh.scale.set(1, 1, 1);
   mesh.userData.neighbors = buildVertexAdjacency(weldedMerged);
   mesh.userData.hollowMerged = true;
+  mesh.userData.liveMarginLock = false;
   mesh.userData.adapted = true;
 
   mesh.material?.dispose();
   mesh.material = buildCrownShaderMaterial(DESIGN_STATE, false);
 
+  syncLiveMarginLockUI();
   requestRender();
   if (showBanner) {
     showHintBanner(
@@ -1231,7 +1378,6 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     });
   });
 
-  // 1-Tap Orientation Fixes (Up/Down, Front/Back, Winding-Safe Mirror)
   document.getElementById('btn-flip-updown')?.addEventListener('click', () => {
     const m = getActiveCrownMesh();
     if (m) { flipCrownUpDownInPlace(m); showToast('↕ Flipped Up / Down (In Place)'); }
@@ -1247,8 +1393,9 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal'); }
   });
 
-  document.getElementById('btn-adapt-margin')?.addEventListener('click', () => {
-    adaptActiveCrownToMargin();
+  // Live Margin Lock Toggle (OFF/Free by default -> tap to lock margin live!)
+  document.getElementById('btn-live-margin-lock')?.addEventListener('click', () => {
+    toggleLiveMarginLockForActiveUnit();
     if (typeof onCrownChanged === 'function') onCrownChanged();
   });
 
@@ -1259,24 +1406,32 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     refreshAllCrownMaterials();
   });
 
-  // Millimeter Tooth Sizing Panel Controls
+  // Independent Millimeter Sizing Panel (starts FREE by default)
   const lockBtn = document.getElementById('btn-lock-ratio');
-  lockBtn?.addEventListener('click', () => {
-    lockAspectRatio = !lockAspectRatio;
+  if (lockBtn) {
     lockBtn.classList.toggle('active', lockAspectRatio);
     lockBtn.textContent = lockAspectRatio ? '🔗 Locked' : '🔓 Free';
-  });
+    lockBtn.addEventListener('click', () => {
+      lockAspectRatio = !lockAspectRatio;
+      lockBtn.classList.toggle('active', lockAspectRatio);
+      lockBtn.textContent = lockAspectRatio ? '🔗 Locked' : '🔓 Free';
+    });
+  }
 
   document.getElementById('btn-size-minus10')?.addEventListener('click', () => applyUniformPercentStep(0.92));
   document.getElementById('btn-size-real')?.addEventListener('click', resetCrownToReal1to1Size);
   document.getElementById('btn-size-plus10')?.addEventListener('click', () => applyUniformPercentStep(1.08));
 
   const bindMmControl = (sliderId, numId, axisKey) => {
-    document.getElementById(sliderId)?.addEventListener('input', (e) => {
-      applyAxisSizeMm(axisKey, parseFloat(e.target.value));
+    const sl = document.getElementById(sliderId);
+    sl?.addEventListener('input', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), true);
+    });
+    sl?.addEventListener('change', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), false);
     });
     document.getElementById(numId)?.addEventListener('change', (e) => {
-      applyAxisSizeMm(axisKey, parseFloat(e.target.value));
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), false);
     });
   };
 
