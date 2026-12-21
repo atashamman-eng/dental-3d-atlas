@@ -1,9 +1,10 @@
 /* ==========================================================================
-   Step 5: Industrial Free-Form Sculpting Engine (v65.1)
-   - World-Axis Cervical Margin Lock (accurate even after Rotate / Flip)
-   - Auto-Unwraps Hollow Merge before sculpting outer anatomy
-   - 3 Brush Tips (Ball / Knife / Flat), 4 Modes (Add / Cut / Smooth / Relax)
-   - 5-Point Gauss-Legendre Segment Integration + Always-On Die Wall Guard
+   Step 5: Anti-Fold Free-Form Sculpting Engine (v68)
+   - Area-Averaged Brush Normal (prevents vertices collapsing/inverting on
+     convex cusps during Cut — eliminates crumpled pits!)
+   - Distance-Gated Stroke Spacing (no runaway deep holes on mobile drag)
+   - Per-Stamp Depth Clamp (<= 0.14mm) + Automatic Micro-Relax Stabilizer
+   - World-Axis Margin Lock + 3 Tips (Ball/Knife/Flat) + Back-Wall Guard
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -28,10 +29,6 @@ const raycaster = new THREE.Raycaster();
 const wallRaycaster = new THREE.Raycaster();
 const pointerNDC = new THREE.Vector2();
 
-// 5-Point Gauss-Legendre quadrature nodes & weights on [0, 1]
-const GL5_T = [0.04691008, 0.23076534, 0.50000000, 0.76923466, 0.95308992];
-const GL5_W = [0.11846344, 0.23931434, 0.28444444, 0.23931434, 0.11846344];
-
 const brushRing = new THREE.Mesh(
   new THREE.RingGeometry(0.86, 1.0, 32),
   new THREE.MeshBasicMaterial({
@@ -49,6 +46,7 @@ scene.add(brushRing);
 let isDraggingStroke = false;
 let snapshotTaken = false;
 let lastLocalHit = null;
+let lastWorldHit = null;
 let brushTipShape = 'ball';   // 'ball' | 'knife' | 'flat'
 let wallGuardEnabled = true;
 
@@ -64,6 +62,7 @@ export function setMassBrushActive(active) {
   } else {
     brushRing.visible = false;
     lastLocalHit = null;
+    lastWorldHit = null;
   }
 
   const btn = document.getElementById('btn-toggle-mass-brush');
@@ -99,17 +98,14 @@ export function applyManualMassAtCenterAim() {
   }
   snapshotTaken = false;
   lastLocalHit = null;
-  applyDirectSculptStroke(mesh, hits[0]);
+  lastWorldHit = null;
+  applyDirectSculptStroke(mesh, hits[0], true);
   snapshotTaken = false;
   lastLocalHit = null;
+  lastWorldHit = null;
   return true;
 }
 
-/**
- * OccluView-style Back-Wall Probe (`wall.rs`):
- * Probes both opposite crown wall AND underlying prepared die (even if hidden)
- * so `Cut` mode safely stops before puncturing the crown.
- */
 function measureBackWallThicknessLocal(mesh, localHit, hitLocalNorm) {
   const worldMat = mesh.matrixWorld;
   const worldHit = localHit.clone().applyMatrix4(worldMat);
@@ -148,7 +144,6 @@ function measureBackWallThicknessLocal(mesh, localHit, hitLocalNorm) {
     }
   }
 
-  // Always check underlying prepared die even if user temporarily hid Prep Scan
   if (DESIGN_STATE.prepMesh) {
     wallRaycaster.set(origin, inwardDir);
     wallRaycaster.near = 0.01 * mm;
@@ -174,8 +169,8 @@ function evaluateTipWeight(vx, vy, vz, cx, cy, cz, localRadius, strokeDir, hitNo
     const across = dx * bx + dy * by + dz * bz;
     const normalComp = dx * hitNorm.x + dy * hitNorm.y + dz * hitNorm.z;
 
-    const rx = localRadius * 1.15;
-    const ry = localRadius * 0.38;
+    const rx = localRadius * 1.12;
+    const ry = localRadius * 0.42;
     const rz = localRadius * 0.85;
     const q = (along / rx) ** 2 + (across / ry) ** 2 + (normalComp / rz) ** 2;
     if (q >= 1.0) return 0;
@@ -189,34 +184,27 @@ function evaluateTipWeight(vx, vy, vz, cx, cy, cz, localRadius, strokeDir, hitNo
   const u = Math.sqrt(dSq) / localRadius;
 
   if (brushTipShape === 'flat') {
-    if (u <= 0.60) return 1.0;
-    const t = 1.0 - (u - 0.60) / 0.40;
+    if (u <= 0.55) return 1.0;
+    const t = 1.0 - (u - 0.55) / 0.45;
     return t * t * (3.0 - 2.0 * t);
   }
 
+  // Smooth C² quintic falloff (silky soft edges with zero sharp rings)
   const t = 1.0 - u;
-  return t * t * (3.0 - 2.0 * t);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-function evaluateSegmentStampWeight(vx, vy, vz, p0, p1, localRadius, strokeDir, hitNorm) {
-  if (!p0 || p0.distanceToSquared(p1) < (localRadius * 0.15) ** 2) {
-    return evaluateTipWeight(vx, vy, vz, p1.x, p1.y, p1.z, localRadius, strokeDir, hitNorm);
-  }
-  let acc = 0;
-  for (let k = 0; k < 5; k++) {
-    const t = GL5_T[k];
-    const cx = p0.x + (p1.x - p0.x) * t;
-    const cy = p0.y + (p1.y - p0.y) * t;
-    const cz = p0.z + (p1.z - p0.z) * t;
-    acc += GL5_W[k] * evaluateTipWeight(vx, vy, vz, cx, cy, cz, localRadius, strokeDir, hitNorm);
-  }
-  return Math.min(1.0, acc * 1.35);
-}
-
-function applyDirectSculptStroke(mesh, hitInfo) {
+function applyDirectSculptStroke(mesh, hitInfo, forceStamp = false) {
   if (!mesh || !hitInfo) return;
 
-  // Unwrap hollow merge cleanly so sculpting never damages the inner intaglio cavity
+  const mm = DESIGN_STATE.mmScale || 1.0;
+
+  // Distance-gated stroke spacing: prevents holding/slowly dragging finger from drilling deep pits
+  const minStepWorld = Math.max(0.22 * mm, DESIGN_STATE.massBrushRadiusMm * 0.24 * mm);
+  if (!forceStamp && lastWorldHit && hitInfo.point.distanceTo(lastWorldHit) < minStepWorld) {
+    return;
+  }
+
   if (mesh.userData?.hollowMerged) {
     ensureUnmergedOuterShell(mesh);
     showHintBanner('🔓 Unmerged outer shell for sculpting — re-merge in Step 7', true, 2400);
@@ -263,7 +251,9 @@ function applyDirectSculptStroke(mesh, hitInfo) {
 
   const avgScale = (Math.abs(mesh.scale.x) + Math.abs(mesh.scale.y) + Math.abs(mesh.scale.z)) / 3;
   const localRadius = DESIGN_STATE.massBrushRadiusMm / Math.max(0.05, avgScale);
-  let localDelta = (DESIGN_STATE.massBrushStrengthMm * 0.26) / Math.max(0.05, avgScale);
+  // Gentle, controllable clinical wax removal/addition step (capped <= 0.14mm per stamp)
+  const rawDeltaMm = Math.min(0.14, DESIGN_STATE.massBrushStrengthMm * 0.11);
+  let localDelta = (rawDeltaMm * mm) / Math.max(0.05, avgScale);
   const mode = DESIGN_STATE.massBrushMode;
 
   if (mode === 'remove' && wallGuardEnabled) {
@@ -272,15 +262,16 @@ function applyDirectSculptStroke(mesh, hitInfo) {
     if (wallMm <= minSafeWall) {
       showHintBanner(`🛡️ <b>Wall Guard Stop!</b> Thickness at limit (${wallMm.toFixed(2)} mm)`, true, 1400);
       lastLocalHit = localHit.clone();
+      lastWorldHit = hitInfo.point.clone();
       return;
     }
     if (Number.isFinite(wallMm)) {
-      const maxStepLocal = ((wallMm - minSafeWall) * 0.45) / Math.max(0.05, avgScale);
-      localDelta = Math.min(localDelta, Math.max(0.005, maxStepLocal));
+      const maxStepLocal = ((wallMm - minSafeWall) * 0.35 * mm) / Math.max(0.05, avgScale);
+      localDelta = Math.min(localDelta, Math.max(0.004, maxStepLocal));
     }
   }
 
-  // World-axis cervical margin lock (remains accurate even after Rotate / Flip)
+  // World-axis cervical margin lock (protects finish line collar)
   const upAxisWorld = (mesh.userData?.upAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
   const upAxisLocal = upAxisWorld.clone().transformDirection(invMat).normalize();
 
@@ -292,42 +283,86 @@ function applyDirectSculptStroke(mesh, hitInfo) {
   }
   const spanProj = Math.max(1e-4, maxProj - minProj);
   const lockBand = minProj + spanProj * 0.13;
-
-  const segMid = lastLocalHit ? lastLocalHit.clone().lerp(localHit, 0.5) : localHit;
-  const segHalfLen = lastLocalHit ? lastLocalHit.distanceTo(localHit) * 0.5 : 0;
-  const broadRadSq = (localRadius * 1.25 + segHalfLen) ** 2;
+  const broadRadSq = (localRadius * 1.25) ** 2;
 
   const v = new THREE.Vector3();
   const n = new THREE.Vector3();
-  const dir = new THREE.Vector3();
 
   if (mode === 'add' || mode === 'remove') {
     const sign = mode === 'add' ? 1 : -1;
+
+    // Pass 1: Collect brushed vertices & compute Area-Averaged Brush Normal
+    // (Prevents inward normal convergence -> ZERO triangle folding or crumpled pits!)
+    const affectedIdx = [];
+    const affectedW = [];
+    const avgNorm = new THREE.Vector3();
+
     for (let i = 0; i < pos.count; i++) {
       v.fromBufferAttribute(pos, i);
       const pr = v.dot(upAxisLocal);
       if (pr < lockBand) continue;
-      if (v.distanceToSquared(segMid) > broadRadSq) continue;
+      if (v.distanceToSquared(localHit) > broadRadSq) continue;
 
-      const w = evaluateSegmentStampWeight(v.x, v.y, v.z, lastLocalHit, localHit, localRadius, strokeDir, hitLocalNorm);
+      const w = evaluateTipWeight(v.x, v.y, v.z, localHit.x, localHit.y, localHit.z, localRadius, strokeDir, hitLocalNorm);
       if (w <= 1e-4) continue;
 
-      const marginGuard = Math.min(1.0, (pr - lockBand) / (spanProj * 0.11));
-      n.fromBufferAttribute(norm, i).normalize();
+      const marginGuard = Math.min(1.0, (pr - lockBand) / (spanProj * 0.12));
+      const effW = w * marginGuard;
+      n.fromBufferAttribute(norm, i);
+      // Only include vertices facing the same hemisphere as the brush hit (protects opposite thin walls)
+      if (n.dot(hitLocalNorm) < 0.05) continue;
 
-      if (brushTipShape === 'flat') {
-        dir.copy(hitLocalNorm).multiplyScalar(0.80).addScaledVector(n, 0.20).normalize();
-      } else {
-        dir.copy(n).multiplyScalar(0.65).addScaledVector(hitLocalNorm, 0.35).normalize();
+      avgNorm.addScaledVector(n, effW);
+      affectedIdx.push(i);
+      affectedW.push(effW);
+    }
+
+    if (affectedIdx.length > 0) {
+      if (avgNorm.lengthSq() > 1e-6) avgNorm.normalize();
+      else avgNorm.copy(hitLocalNorm);
+
+      // Unified brush displacement direction (82% area-average + 18% hit face normal)
+      const unifiedDir = avgNorm.clone().multiplyScalar(0.82).addScaledVector(hitLocalNorm, 0.18).normalize();
+
+      // Pass 2: Smooth parallel displacement along unifiedDir
+      for (let k = 0; k < affectedIdx.length; k++) {
+        const i = affectedIdx[k];
+        const effW = affectedW[k];
+        v.fromBufferAttribute(pos, i);
+        v.addScaledVector(unifiedDir, sign * localDelta * effW);
+        pos.setXYZ(i, v.x, v.y, v.z);
       }
 
-      v.addScaledVector(dir, sign * localDelta * w * marginGuard);
-      pos.setXYZ(i, v.x, v.y, v.z);
+      // Pass 3: Automatic Micro-Relax Stabilizer (keeps triangles silky smooth, prevents creases)
+      const neighbors = mesh.userData.neighbors;
+      if (neighbors) {
+        const snap = new Float32Array(pos.array);
+        const relaxAmt = mode === 'remove' ? 0.20 : 0.14;
+        for (let k = 0; k < affectedIdx.length; k++) {
+          const i = affectedIdx[k];
+          const nbrs = neighbors[i];
+          if (!nbrs || nbrs.length === 0) continue;
+          let ax = 0, ay = 0, az = 0;
+          for (let j = 0; j < nbrs.length; j++) {
+            const j3 = nbrs[j] * 3;
+            ax += snap[j3]; ay += snap[j3 + 1]; az += snap[j3 + 2];
+          }
+          ax /= nbrs.length; ay /= nbrs.length; az /= nbrs.length;
+          const i3 = i * 3;
+          const rw = affectedW[k] * relaxAmt;
+          pos.setXYZ(
+            i,
+            snap[i3] + (ax - snap[i3]) * rw,
+            snap[i3 + 1] + (ay - snap[i3 + 1]) * rw,
+            snap[i3 + 2] + (az - snap[i3 + 2]) * rw
+          );
+        }
+      }
     }
   } else if (mode === 'smooth' || mode === 'relax') {
     const neighbors = mesh.userData.neighbors;
     const snap = new Float32Array(pos.array);
-    const alpha = Math.min(0.50, DESIGN_STATE.massBrushStrengthMm * 1.10);
+    const alpha = Math.min(0.45, DESIGN_STATE.massBrushStrengthMm * 0.95);
 
     const laplaceTarget = new Float32Array(pos.array);
     const activeIndices = [];
@@ -339,10 +374,10 @@ function applyDirectSculptStroke(mesh, hitInfo) {
       const pr = vx * upAxisLocal.x + vy * upAxisLocal.y + vz * upAxisLocal.z;
       if (pr < lockBand) continue;
 
-      const bdx = vx - segMid.x, bdy = vy - segMid.y, bdz = vz - segMid.z;
+      const bdx = vx - localHit.x, bdy = vy - localHit.y, bdz = vz - localHit.z;
       if (bdx * bdx + bdy * bdy + bdz * bdz > broadRadSq) continue;
 
-      const w = evaluateSegmentStampWeight(vx, vy, vz, lastLocalHit, localHit, localRadius, strokeDir, hitLocalNorm);
+      const w = evaluateTipWeight(vx, vy, vz, localHit.x, localHit.y, localHit.z, localRadius, strokeDir, hitLocalNorm);
       if (w <= 1e-4) continue;
 
       const nbrs = neighbors ? neighbors[i] : null;
@@ -351,15 +386,11 @@ function applyDirectSculptStroke(mesh, hitInfo) {
       let ax = 0, ay = 0, az = 0;
       for (let k = 0; k < nbrs.length; k++) {
         const j3 = nbrs[k] * 3;
-        ax += snap[j3];
-        ay += snap[j3 + 1];
-        az += snap[j3 + 2];
+        ax += snap[j3]; ay += snap[j3 + 1]; az += snap[j3 + 2];
       }
-      ax /= nbrs.length;
-      ay /= nbrs.length;
-      az /= nbrs.length;
+      ax /= nbrs.length; ay /= nbrs.length; az /= nbrs.length;
 
-      const marginGuard = Math.min(1.0, (pr - lockBand) / (spanProj * 0.11));
+      const marginGuard = Math.min(1.0, (pr - lockBand) / (spanProj * 0.12));
       const effW = w * alpha * marginGuard;
 
       if (mode === 'relax') {
@@ -388,14 +419,10 @@ function applyDirectSculptStroke(mesh, hitInfo) {
         let ax = 0, ay = 0, az = 0;
         for (let k = 0; k < nbrs.length; k++) {
           const j3 = nbrs[k] * 3;
-          ax += laplaceTarget[j3];
-          ay += laplaceTarget[j3 + 1];
-          az += laplaceTarget[j3 + 2];
+          ax += laplaceTarget[j3]; ay += laplaceTarget[j3 + 1]; az += laplaceTarget[j3 + 2];
         }
-        ax /= nbrs.length;
-        ay /= nbrs.length;
-        az /= nbrs.length;
-        const back = -0.35 * activeWeights[idx];
+        ax /= nbrs.length; ay /= nbrs.length; az /= nbrs.length;
+        const back = -0.32 * activeWeights[idx];
         pos.setXYZ(
           i,
           laplaceTarget[i3] + (ax - laplaceTarget[i3]) * back,
@@ -407,6 +434,7 @@ function applyDirectSculptStroke(mesh, hitInfo) {
   }
 
   lastLocalHit = localHit.clone();
+  lastWorldHit = hitInfo.point.clone();
   pos.needsUpdate = true;
   geo.computeVertexNormals();
   geo.computeBoundingBox();
@@ -436,8 +464,9 @@ function bindSculptPointerEvents() {
       isDraggingStroke = true;
       snapshotTaken = false;
       lastLocalHit = null;
+      lastWorldHit = null;
       controls.enabled = false;
-      applyDirectSculptStroke(mesh, hits[0]);
+      applyDirectSculptStroke(mesh, hits[0], true);
       e.stopImmediatePropagation();
     }
   }, true);
@@ -461,11 +490,11 @@ function bindSculptPointerEvents() {
         brushRing.lookAt(hits[0].point.clone().add(wNorm));
       }
       brushRing.scale.set(
-        DESIGN_STATE.massBrushRadiusMm * (brushTipShape === 'knife' ? 1.15 : 1.0),
+        DESIGN_STATE.massBrushRadiusMm * (brushTipShape === 'knife' ? 1.12 : 1.0),
         DESIGN_STATE.massBrushRadiusMm * (brushTipShape === 'knife' ? 0.42 : 1.0),
         1
       );
-      if (isDraggingStroke) applyDirectSculptStroke(mesh, hits[0]);
+      if (isDraggingStroke) applyDirectSculptStroke(mesh, hits[0], false);
       requestRender();
     } else if (!isDraggingStroke) {
       brushRing.visible = false;
@@ -477,6 +506,7 @@ function bindSculptPointerEvents() {
       isDraggingStroke = false;
       snapshotTaken = false;
       lastLocalHit = null;
+      lastWorldHit = null;
       controls.enabled = true;
     }
   };
@@ -524,7 +554,7 @@ function bindSculptTabControls() {
     }
     const prev = stack.pop();
     if (prev.length !== mesh.geometry.attributes.position.array.length) {
-      showHintBanner('⚠️ Undo snapshot belongs to pre-merge state', true, 2000);
+      showHintBanner('⚠️ Undo snapshot belongs to pre-trim state', true, 2000);
       return;
     }
     mesh.geometry.attributes.position.array.set(prev);
@@ -538,13 +568,17 @@ function bindSculptTabControls() {
     const mesh = getActiveCrownMesh();
     if (!mesh) return;
     ensureUnmergedOuterShell(mesh);
-    if (!mesh.userData?.basePositions || mesh.userData.basePositions.length !== mesh.geometry.attributes.position.array.length) return;
-    mesh.userData.undoStack.push(new Float32Array(mesh.geometry.attributes.position.array));
-    mesh.geometry.attributes.position.array.set(mesh.userData.basePositions);
+    const curArr = mesh.geometry.attributes.position.array;
+    const resetSrc = (mesh.userData.adaptedBasePositions && mesh.userData.adaptedBasePositions.length === curArr.length)
+      ? mesh.userData.adaptedBasePositions
+      : (mesh.userData.basePositions && mesh.userData.basePositions.length === curArr.length ? mesh.userData.basePositions : null);
+    if (!resetSrc) return;
+    mesh.userData.undoStack.push(new Float32Array(curArr));
+    curArr.set(resetSrc);
     mesh.geometry.attributes.position.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
     requestRender();
-    showHintBanner('⟲ Reset crown anatomy to original library shape', true, 2200);
+    showHintBanner('⟲ Reset sculpt edits cleanly', true, 2200);
   });
 
   bindParamSlider('slider-mass-radius', 'val-mass-radius', DESIGN_STATE, 'massBrushRadiusMm', 'mm');
