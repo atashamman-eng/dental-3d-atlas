@@ -6,7 +6,7 @@
   <title>3D Dental CAD Designer</title>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./css/design.css?v=66" />
+  <link rel="stylesheet" href="./css/design.css?v=67" />
 
   <script type="importmap">
     {
@@ -21,27 +21,27 @@
         "./js/scan/cad/margin_engine.js": "./js/scan/cad/margin_engine.js?v=47",
         "./js/scan/cad/sdf_mc.js": "./js/scan/cad/sdf_mc.js?v=48",
         "./js/scan/cad/crown_engine.js": "./js/scan/cad/crown_engine.js?v=48",
-        "./js/design/main.js": "./js/design/main.js?v=66",
-        "./js/design/core/state.js": "./js/design/core/state.js?v=66",
-        "./js/design/core/materials.js": "./js/design/core/materials.js?v=66",
-        "./js/design/core/params.js": "./js/design/core/params.js?v=66",
-        "./js/design/core/camera.js": "./js/design/core/camera.js?v=66",
-        "./js/design/core/library.js": "./js/design/core/library.js?v=66",
-        "./js/design/core/loader.js": "./js/design/core/loader.js?v=66",
-        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=66",
-        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=66",
-        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=66",
-        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=66",
-        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=66",
-        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=66",
-        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=66",
-        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=66",
-        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=66",
-        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=66",
-        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=66",
-        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=66",
-        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=66",
-        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=66"
+        "./js/design/main.js": "./js/design/main.js?v=67",
+        "./js/design/core/state.js": "./js/design/core/state.js?v=67",
+        "./js/design/core/materials.js": "./js/design/core/materials.js?v=67",
+        "./js/design/core/params.js": "./js/design/core/params.js?v=67",
+        "./js/design/core/camera.js": "./js/design/core/camera.js?v=67",
+        "./js/design/core/library.js": "./js/design/core/library.js?v=67",
+        "./js/design/core/loader.js": "./js/design/core/loader.js?v=67",
+        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=67",
+        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=67",
+        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=67",
+        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=67",
+        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=67",
+        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=67",
+        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=67",
+        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=67",
+        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=67",
+        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=67",
+        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=67",
+        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=67",
+        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=67",
+        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=67"
       }
     }
   </script>
@@ -435,7 +435,7 @@
           </div>
         </div>
 
-        <!-- STEP 4: 1:1 REAL LIBRARY ANATOMY, MILLIMETER SIZE PANEL & DIRECTION -->
+        <!-- STEP 4: 1:1 REAL LIBRARY ANATOMY, INDEPENDENT SIZE PANEL & LIVE MARGIN LOCK -->
         <div class="tab-pane" id="step-pane-anatomy">
           <div class="status-line">
             <span>Neighbours: <b id="neighbours-status-badge">Ready</b></span>
@@ -464,11 +464,11 @@
             </div>
           </div>
 
-          <!-- Dedicated Millimeter Tooth Sizing Panel -->
+          <!-- Dedicated Independent Millimeter Tooth Sizing Panel (Free by Default) -->
           <div class="card">
             <div class="section-title">
               <span>📐 Tooth Size Panel (mm)</span>
-              <button id="btn-lock-ratio" class="btn sm active" type="button" style="width:auto;padding:3px 8px;">🔗 Locked</button>
+              <button id="btn-lock-ratio" class="btn sm" type="button" style="width:auto;padding:3px 8px;">🔓 Free</button>
             </div>
             <div class="grid-3" style="margin-bottom:8px;">
               <button id="btn-size-minus10" class="btn sm" type="button">Smaller</button>
@@ -502,7 +502,7 @@
           </div>
 
           <div class="grid-3">
-            <button id="btn-adapt-margin" class="btn sm success" type="button">🧲 Adapt</button>
+            <button id="btn-live-margin-lock" class="btn sm" type="button">🔓 Lock Margin</button>
             <button id="btn-crown-ghost" class="btn sm" type="button">👻 X-Ray</button>
             <button id="btn-toggle-antag-quick" class="btn sm" type="button">🦷 Antag</button>
           </div>
@@ -859,7 +859,7 @@
       if (String(e.message || '').includes('OrbitControls')) return;
       showBootErr(e.message + ' @ ' + e.filename);
     });
-    import('./js/design/main.js?v=66').catch(showBootErr);
+    import('./js/design/main.js?v=67').catch(showBootErr);
   </script>
 </body>
 </html>
