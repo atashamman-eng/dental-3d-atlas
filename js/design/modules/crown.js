@@ -1,7 +1,7 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v67): Independent MD/BL/OC Sizing (Free by Default),
-   Optional Live Margin Lock (Free by Default -> Toggle to Lock Margin Live
-   During Gizmo & Size Edits), 1:1 Real Library Size & Watertight Hollow Merge
+   Step 4 & Step 7 Core (v68): True Exocad Sub-Margin Trimming + Smooth
+   4-Ring Emergence Profile Loft (Zero Creases/Folds), Independent MD/BL/OC
+   Sizing (Free by Default), Optional Live Margin Lock & Watertight Merge
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -36,18 +36,17 @@ const gltfLoader = new GLTFLoader();
 const FDI_TARGET_MM = { 1: 8.6, 2: 6.7, 3: 7.7, 4: 7.1, 5: 6.9, 6: 10.6, 7: 9.6, 8: 8.7 };
 
 let currentGizmoMode = 'translate';
-let lockAspectRatio = false; // FREE by default so Width, Thick & Height scale independently!
+let lockAspectRatio = false; // FREE by default so Width, Thick & Height scale independently
 let isGizmoDragging = false;
 let liveLockRafPending = false;
 const unitCrownMeshes = new Map(); // fdi -> THREE.Mesh
-const marginSampleCache = new Map(); // fdi -> { srcRef, samples, center, axisKey }
+const marginSampleCache = new Map(); // fdi -> PolarMarginTable
 
 const gizmo = new TransformControls(camera, renderer.domElement);
 gizmo.setSize(0.78);
 gizmo.addEventListener('dragging-changed', (e) => {
   isGizmoDragging = Boolean(e.value);
   controls.enabled = !e.value;
-  // On drag release, run full high-quality Taubin polish if Live Margin Lock is ON
   if (!isGizmoDragging) {
     const m = getActiveCrownMesh();
     if (m?.userData?.liveMarginLock) {
@@ -90,10 +89,10 @@ export function buildVertexAdjacency(geometry) {
   return sets.map(s => Uint32Array.from(s));
 }
 
-function taubinSmoothMasked(posAttr, neighbors, weights, passes = 3) {
+function taubinSmoothMasked(posAttr, neighbors, weights, passes = 2) {
   if (!neighbors || !posAttr) return;
   const nV = posAttr.count;
-  const steps = [0.15, -0.17];
+  const steps = [0.15, -0.16];
 
   for (let pass = 0; pass < passes; pass++) {
     for (const factor of steps) {
@@ -279,6 +278,7 @@ export function clearAllCrownMeshes() {
   marginSampleCache.clear();
   unitCrownMeshes.forEach((mesh) => {
     restorationsRoot.remove(mesh);
+    mesh.userData?.freeOuterGeo?.dispose();
     mesh.userData?.preMergeOuterGeo?.dispose();
     mesh.geometry?.dispose();
     mesh.material?.dispose();
@@ -359,28 +359,31 @@ function createProceduralFallbackCrown(fdi) {
 }
 
 /**
- * Helper: temporarily restores clean undeformed anatomy before performing a
- * geometry flip/mirror, updates the clean snapshot, and re-locks margin if ON.
+ * Safely mutates the full untrimmed `freeOuterGeo` (for Up/Down flip or Mirror)
+ * and automatically re-trims/re-lofts if Live Margin Lock is currently active.
  */
 function withCleanAnatomyGeometry(mesh, mutateFn) {
   if (!mesh?.geometry) return;
   const wasMerged = ensureUnmergedOuterShell(mesh);
   const wasLiveLocked = Boolean(mesh.userData.liveMarginLock);
 
-  const posAttr = mesh.geometry.attributes.position;
-  if (wasLiveLocked && mesh.userData.freeAnatomyPositions && mesh.userData.freeAnatomyPositions.length === posAttr.array.length) {
-    posAttr.array.set(mesh.userData.freeAnatomyPositions);
-    posAttr.needsUpdate = true;
+  if (!mesh.userData.freeOuterGeo) {
+    mesh.userData.freeOuterGeo = mesh.geometry.clone();
   }
 
-  mutateFn(mesh.geometry);
-
-  mesh.userData.basePositions = new Float32Array(mesh.geometry.attributes.position.array);
-  mesh.userData.freeAnatomyPositions = new Float32Array(mesh.geometry.attributes.position.array);
+  mutateFn(mesh.userData.freeOuterGeo);
+  mesh.userData.basePositions = new Float32Array(mesh.userData.freeOuterGeo.attributes.position.array);
 
   if (wasLiveLocked) {
     applyLiveMarginLockToMesh(mesh, true, false);
+  } else {
+    mesh.geometry?.dispose();
+    mesh.geometry = mesh.userData.freeOuterGeo.clone();
+    mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
+    mesh.userData.adapted = false;
+    mesh.userData.trimmedToMargin = false;
   }
+
   if (wasMerged) {
     mergeHollowCrownWithIntaglio(false);
   }
@@ -413,9 +416,6 @@ function flipCrownFrontBackInPlace(mesh) {
 function mirrorMeshGeometrySafe(mesh) {
   withCleanAnatomyGeometry(mesh, (geo) => {
     const pos = geo.attributes.position;
-    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
-    mesh.userData.undoStack.push(new Float32Array(pos.array));
-
     for (let i = 0; i < pos.count; i++) {
       pos.setX(i, -pos.getX(i));
     }
@@ -484,7 +484,6 @@ function applyAxisSizeMm(axisKey, targetMm, fastMode = false) {
     mesh.scale.y = Math.max(0.40, Math.min(2.40, mesh.scale.y * ratio));
     mesh.scale.z = Math.max(0.40, Math.min(2.40, mesh.scale.z * ratio));
   } else {
-    // STRICTLY independent single-axis scaling!
     mesh.scale[axisKey] = newScale;
   }
 
@@ -666,6 +665,7 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
   if (oldMesh) {
     if (gizmo.object === oldMesh) gizmo.detach();
     restorationsRoot.remove(oldMesh);
+    oldMesh.userData?.freeOuterGeo?.dispose();
     oldMesh.userData?.preMergeOuterGeo?.dispose();
     oldMesh.geometry?.dispose();
     oldMesh.material?.dispose();
@@ -688,11 +688,13 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
     upAxis: yAxis.clone(),
     realSizeMm,
     basePositions: initialCopy,
-    freeAnatomyPositions: new Float32Array(initialCopy),
+    adaptedBasePositions: null,
+    freeOuterGeo: geo.clone(),
     neighbors: buildVertexAdjacency(geo),
     undoStack: [],
-    liveMarginLock: false, // FREE by default — user taps "🔓 Lock Margin" when ready!
+    liveMarginLock: false,
     adapted: false,
+    trimmedToMargin: false,
     thicknessChecked: false,
     hollowMerged: false,
     preMergeOuterGeo: null,
@@ -718,9 +720,9 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
 }
 
 // =========================================================================
-// Live Margin Lock & Margin Adaptation Engine (Recomputes from Clean Anatomy)
+// Exocad-Style Sub-Margin Trimming + Smooth Polar Emergence Profile Loft
 // =========================================================================
-function getCachedMarginContext(fdi) {
+function getCachedPolarMarginTable(fdi) {
   const entry = MARGIN_STATE.savedMargins.get(fdi);
   const marginPts = entry?.denseMarginPolyline?.length >= 6
     ? entry.denseMarginPolyline
@@ -735,132 +737,472 @@ function getCachedMarginContext(fdi) {
     return cached;
   }
 
+  const ref = Math.abs(axis.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+  const t1 = new THREE.Vector3().crossVectors(ref, axis).normalize();
+  const t2 = new THREE.Vector3().crossVectors(axis, t1).normalize();
+
   const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
-  const samples = curve.getPoints(160);
+  const rawSamples = curve.getPoints(180);
   const center = new THREE.Vector3();
-  samples.forEach(p => center.add(p));
-  center.divideScalar(samples.length);
+  rawSamples.forEach(p => center.add(p));
+  center.divideScalar(rawSamples.length);
 
-  // Precompute outward radial unit vectors for each margin sample
-  const radials = samples.map(sp => {
-    const r = sp.clone().sub(center);
-    r.addScaledVector(axis, -r.dot(axis));
-    return r.lengthSq() > 1e-6 ? r.normalize() : new THREE.Vector3(1, 0, 0);
+  const sorted = rawSamples.map(sp => {
+    const rel = sp.clone().sub(center);
+    const u = rel.dot(t1);
+    const v = rel.dot(t2);
+    const h = rel.dot(axis);
+    const radial = rel.clone().addScaledVector(axis, -h);
+    if (radial.lengthSq() > 1e-6) radial.normalize();
+    else radial.copy(t1);
+    return { angle: Math.atan2(v, u), pt: sp, h, radial };
+  }).sort((a, b) => a.angle - b.angle);
+
+  // Build 360-bin O(1) lookup table around [-PI, +PI) for ultra-fast slicing & lofting
+  const BINS = 360;
+  const binPt = new Array(BINS);
+  const binH = new Float32Array(BINS);
+  const binRad = new Array(BINS);
+  const N = sorted.length;
+
+  for (let b = 0; b < BINS; b++) {
+    const theta = -Math.PI + ((b + 0.5) / BINS) * Math.PI * 2;
+    // Find surrounding sorted samples
+    let hi = 0;
+    while (hi < N && sorted[hi].angle < theta) hi++;
+    const lo = (hi - 1 + N) % N;
+    const hiWrap = hi % N;
+
+    let a0 = sorted[lo].angle;
+    let a1 = sorted[hiWrap].angle;
+    let tAng = theta;
+    if (a1 < a0) a1 += Math.PI * 2;
+    if (tAng < a0) tAng += Math.PI * 2;
+
+    const frac = Math.max(0, Math.min(1, (tAng - a0) / Math.max(1e-6, a1 - a0)));
+    binPt[b] = sorted[lo].pt.clone().lerp(sorted[hiWrap].pt, frac);
+    binH[b] = sorted[lo].h + (sorted[hiWrap].h - sorted[lo].h) * frac;
+    binRad[b] = sorted[lo].radial.clone().lerp(sorted[hiWrap].radial, frac).normalize();
+  }
+
+  const table = { srcRef: marginPts, len: marginPts.length, axisKey, axis, t1, t2, center, BINS, binPt, binH, binRad };
+  marginSampleCache.set(fdi, table);
+  return table;
+}
+
+function angleToBin(theta, BINS) {
+  let u = (theta + Math.PI) / (Math.PI * 2);
+  u = u - Math.floor(u);
+  return Math.min(BINS - 1, Math.floor(u * BINS));
+}
+
+function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
+  if (!indicesArr || indicesArr.length < 3) return [];
+  const edgeMap = new Map();
+  const add = (u, v) => {
+    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+    edgeMap.set(key, (edgeMap.get(key) || 0) + 1);
+  };
+  for (let i = 0; i < indicesArr.length; i += 3) {
+    add(indicesArr[i], indicesArr[i + 1]);
+    add(indicesArr[i + 1], indicesArr[i + 2]);
+    add(indicesArr[i + 2], indicesArr[i]);
+  }
+
+  const bAdj = new Map();
+  edgeMap.forEach((cnt, key) => {
+    if (cnt === 1) {
+      const [u, v] = key.split('_').map(Number);
+      if (!bAdj.has(u)) bAdj.set(u, []);
+      if (!bAdj.has(v)) bAdj.set(v, []);
+      bAdj.get(u).push(v);
+      bAdj.get(v).push(u);
+    }
   });
-  const sampleHeights = samples.map(sp => sp.clone().sub(center).dot(axis));
 
-  const ctx = { srcRef: marginPts, len: marginPts.length, axisKey, axis, samples, radials, sampleHeights, center };
-  marginSampleCache.set(fdi, ctx);
-  return ctx;
+  const visited = new Set();
+  let bestComp = [];
+  for (const start of bAdj.keys()) {
+    if (visited.has(start)) continue;
+    const comp = [];
+    const queue = [start];
+    visited.add(start);
+    while (queue.length > 0) {
+      const cur = queue.pop();
+      comp.push(cur);
+      const nbrs = bAdj.get(cur) || [];
+      for (let k = 0; k < nbrs.length; k++) {
+        if (!visited.has(nbrs[k])) {
+          visited.add(nbrs[k]);
+          queue.push(nbrs[k]);
+        }
+      }
+    }
+    if (comp.length > bestComp.length) bestComp = comp;
+  }
+
+  const rim = [];
+  for (let k = 0; k < bestComp.length; k++) {
+    const vi = bestComp[k];
+    const x = positionsArr[vi * 3];
+    const y = positionsArr[vi * 3 + 1];
+    const z = positionsArr[vi * 3 + 2];
+    const rx = x - center.x, ry = y - center.y, rz = z - center.z;
+    const u = rx * t1.x + ry * t1.y + rz * t1.z;
+    const v = rx * t2.x + ry * t2.y + rz * t2.z;
+    rim.push({ pt: new THREE.Vector3(x, y, z), angle: Math.atan2(v, u) });
+  }
+
+  rim.sort((a, b) => a.angle - b.angle);
+  return rim;
 }
 
 /**
- * Seals the cervical rim onto the closed 3D margin loop directly from the
- * undeformed `freeAnatomyPositions`, so every live Move/Rotate/Scale update
- * stays clean with zero cumulative mesh distortion.
+ * Interpolates a point along an angle-sorted closed 3D rim at angle `theta`.
+ */
+function sampleClosedRimAtAngle(rim, theta) {
+  const N = rim.length;
+  let lo = 0, hi = N - 1;
+  if (theta <= rim[0].angle || theta >= rim[N - 1].angle) {
+    const a0 = rim[N - 1].angle;
+    const a1 = rim[0].angle + Math.PI * 2;
+    const tA = theta < a0 ? theta + Math.PI * 2 : theta;
+    const frac = Math.max(0, Math.min(1, (tA - a0) / Math.max(1e-6, a1 - a0)));
+    return rim[N - 1].pt.clone().lerp(rim[0].pt, frac);
+  }
+  while (lo + 1 < hi) {
+    const mid = (lo + hi) >> 1;
+    if (rim[mid].angle <= theta) lo = mid;
+    else hi = mid;
+  }
+  const frac = Math.max(0, Math.min(1, (theta - rim[lo].angle) / Math.max(1e-6, rim[hi].angle - rim[lo].angle)));
+  return rim[lo].pt.clone().lerp(rim[hi].pt, frac);
+}
+
+/**
+ * Exocad Sub-Margin Trimmer + Smooth 4-Ring Emergence Profile Loft:
+ * 1. Slices and DELETES every triangle of the library tooth that goes below
+ *    the local scalloped margin height + emergence band (no bunched skirt!).
+ * 2. Extracts the razor-clean open bottom rim of the trimmed crown.
+ * 3. Builds a silky-smooth 4-ring anatomical emergence loft connecting the
+ *    trimmed rim down to the exact 3D finish line (+0.08mm outward lip).
+ * 4. Converts back into local space so Gizmo & Size sliders remain seamless.
  */
 export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false) {
   if (!mesh?.geometry?.attributes?.position) return false;
 
   const fdi = mesh.userData.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
-  const ctx = getCachedMarginContext(fdi);
-  if (!ctx) {
+  const tbl = getCachedPolarMarginTable(fdi);
+  if (!tbl) {
     if (!silent) showHintBanner('⚠️ No closed margin line found for this tooth.', true, 2200);
     return false;
   }
 
-  const posAttr = mesh.geometry.attributes.position;
-
-  // Always start from clean undeformed anatomy so live transforms never stack distortion
-  if (!mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
-    mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
+  if (!mesh.userData.freeOuterGeo) {
+    mesh.userData.freeOuterGeo = mesh.geometry.clone();
   }
-  posAttr.array.set(mesh.userData.freeAnatomyPositions);
 
   mesh.updateMatrixWorld(true);
   const worldMat = mesh.matrixWorld.clone();
   const invWorldMat = worldMat.clone().invert();
+  const detNeg = worldMat.determinant() < 0;
 
-  const { axis, samples, radials, sampleHeights, center: marginCenter } = ctx;
-  const nV = posAttr.count;
-  const worldX = new Float32Array(nV);
-  const worldY = new Float32Array(nV);
-  const worldZ = new Float32Array(nV);
+  const srcGeo = mesh.userData.freeOuterGeo;
+  const sPos = srcGeo.attributes.position;
+  const sIdx = srcGeo.index;
+  const nV = sPos.count;
+  const triCount = sIdx ? Math.floor(sIdx.count / 3) : Math.floor(nV / 3);
+
+  const { axis, t1, t2, center: mCenter, BINS, binPt, binH, binRad } = tbl;
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+
+  // Step 1: Transform free anatomy into world space & evaluate height relative to scalloped margin
+  const wPos = new Array(nV);
   const vH = new Float32Array(nV);
-
-  let minH = Infinity;
-  let maxH = -Infinity;
-  const v = new THREE.Vector3();
+  const vBin = new Int32Array(nV);
+  let minCrownH = Infinity, maxCrownH = -Infinity;
 
   for (let i = 0; i < nV; i++) {
-    v.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
-    worldX[i] = v.x; worldY[i] = v.y; worldZ[i] = v.z;
-    const h = (v.x - marginCenter.x) * axis.x + (v.y - marginCenter.y) * axis.y + (v.z - marginCenter.z) * axis.z;
+    const p = new THREE.Vector3().fromBufferAttribute(sPos, i).applyMatrix4(worldMat);
+    wPos[i] = p;
+    const rx = p.x - mCenter.x, ry = p.y - mCenter.y, rz = p.z - mCenter.z;
+    const h = rx * axis.x + ry * axis.y + rz * axis.z;
     vH[i] = h;
-    if (h < minH) minH = h;
-    if (h > maxH) maxH = h;
+    if (h < minCrownH) minCrownH = h;
+    if (h > maxCrownH) maxCrownH = h;
+
+    const u = rx * t1.x + ry * t1.y + rz * t1.z;
+    const v = rx * t2.x + ry * t2.y + rz * t2.z;
+    vBin[i] = angleToBin(Math.atan2(v, u), BINS);
   }
 
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const blendBand = Math.max(1.5 * mm, (DESIGN_STATE.params.adaptHeight || 2.2) * mm);
-  const crownHeight = Math.max(2.0 * mm, maxH - minH);
-  const cervicalThreshold = minH + Math.min(blendBand, crownHeight * 0.45);
+  const crownSpan = Math.max(2.0 * mm, maxCrownH - minCrownH);
+  // Emergence profile height above the exact finish line (leaves room for smooth collar loft)
+  const emergenceBand = Math.max(0.55 * mm, Math.min(1.25 * mm, crownSpan * 0.20));
+  const maxAllowedCutH = maxCrownH - Math.max(1.5 * mm, crownSpan * 0.35);
+
+  const fVal = new Float32Array(nV);
+  for (let i = 0; i < nV; i++) {
+    const cutH = Math.min(maxAllowedCutH, binH[vBin[i]] + emergenceBand);
+    fVal[i] = vH[i] - cutH; // >= 0: keep upper crown | < 0: sub-margin / under jaw -> CUT!
+  }
+
+  // Step 2: Exact triangle clipping against f = 0 (deletes everything under the jaw/margin!)
+  const keptTris = [];
+  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3();
+  const capCutoffH = minCrownH + 0.55 * mm;
+
+  const pushTri = (a, b, c) => {
+    keptTris.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  for (let t = 0; t < triCount; t++) {
+    let i0 = sIdx ? sIdx.getX(t * 3) : t * 3;
+    let i1 = sIdx ? sIdx.getX(t * 3 + 1) : t * 3 + 1;
+    let i2 = sIdx ? sIdx.getX(t * 3 + 2) : t * 3 + 2;
+    if (detNeg) { const tmp = i1; i1 = i2; i2 = tmp; }
+
+    const p0 = wPos[i0], p1 = wPos[i1], p2 = wPos[i2];
+    const f0 = fVal[i0], f1 = fVal[i1], f2 = fVal[i2];
+
+    // Completely below cut curve -> DELETE
+    if (f0 < 0 && f1 < 0 && f2 < 0) continue;
+
+    // Remove flat bottom cap triangles if crown sits above cut height
+    const avgH = (vH[i0] + vH[i1] + vH[i2]) / 3;
+    if (avgH < capCutoffH) {
+      e1.subVectors(p1, p0);
+      e2.subVectors(p2, p0);
+      fn.crossVectors(e1, e2);
+      const len = fn.length();
+      if (len > 1e-8 && (fn.dot(axis) / len) < -0.35) continue;
+    }
+
+    // Completely above cut curve -> KEEP
+    if (f0 >= 0 && f1 >= 0 && f2 >= 0) {
+      pushTri(p0, p1, p2);
+      continue;
+    }
+
+    // Straddling triangle -> exact linear slice at f = 0 (preserves winding 100%)
+    const pts = [p0, p1, p2];
+    const fs = [f0, f1, f2];
+    const insideIdx = [];
+    for (let k = 0; k < 3; k++) if (fs[k] >= 0) insideIdx.push(k);
+
+    if (insideIdx.length === 1) {
+      const k0 = insideIdx[0];
+      const k1 = (k0 + 1) % 3;
+      const k2 = (k0 + 2) % 3;
+      const a = pts[k0], b = pts[k1], c = pts[k2];
+      const t01 = fs[k0] / Math.max(1e-9, fs[k0] - fs[k1]);
+      const t02 = fs[k0] / Math.max(1e-9, fs[k0] - fs[k2]);
+      const q01 = a.clone().lerp(b, t01);
+      const q02 = a.clone().lerp(c, t02);
+      pushTri(a, q01, q02);
+    } else if (insideIdx.length === 2) {
+      // Find the single outside vertex so cyclic order (k0, k1) are inside and k2 is outside
+      const outK = fs[0] < 0 ? 0 : (fs[1] < 0 ? 1 : 2);
+      const k0 = (outK + 1) % 3;
+      const k1 = (outK + 2) % 3;
+      const a = pts[k0], b = pts[k1], c = pts[outK];
+      const t12 = fs[k1] / Math.max(1e-9, fs[k1] - fs[outK]);
+      const t02 = fs[k0] / Math.max(1e-9, fs[k0] - fs[outK]);
+      const q12 = b.clone().lerp(c, t12);
+      const q02 = a.clone().lerp(c, t02);
+      pushTri(a, b, q12);
+      pushTri(a, q12, q02);
+    }
+  }
+
+  if (keptTris.length < 45) {
+    if (!silent) showHintBanner('⚠️ Crown is positioned too far below margin — lift it slightly.', true, 2600);
+    return false;
+  }
+
+  // Step 3: Extract the razor-clean open bottom rim of the trimmed crown
+  const upperRaw = new THREE.BufferGeometry();
+  upperRaw.setAttribute('position', new THREE.Float32BufferAttribute(keptTris, 3));
+  const upperWelded = BufferGeometryUtils.mergeVertices(upperRaw, 1e-4);
+  upperRaw.dispose();
+
+  const topRim = upperWelded.index
+    ? extractOrderedLargestBoundaryRim(upperWelded.attributes.position.array, upperWelded.index.array, mCenter, axis, t1, t2)
+    : [];
+  upperWelded.dispose();
+
+  if (topRim.length < 6) {
+    return false;
+  }
+
+  // Step 4: Build silky-smooth 4-ring Emergence Profile Loft from trimmed rim -> exact 3D margin
   const rtype = DESIGN_STATE.orderTeeth[fdi] || 'crown';
   const marginLipOut = (rtype === 'coping' ? 0.05 : Math.max(0.08, (DESIGN_STATE.params.marginThickness || 0.16) * 0.5)) * mm;
 
-  const taubinWeights = new Float32Array(nV);
-  const targetPt = new THREE.Vector3();
-  const blendedTarget = new THREE.Vector3();
-  const nS = samples.length;
+  const N_LOFT = fastMode ? 72 : 128;
+  const RINGS = fastMode ? 3 : 4; // Ring 1..RINGS (Ring RINGS sits flush on margin + lip)
 
-  for (let i = 0; i < nV; i++) {
-    const h = vH[i];
-    if (h > cervicalThreshold) continue;
+  const topCtrl = new Array(N_LOFT);
+  const botCtrl = new Array(N_LOFT);
+  const radCtrl = new Array(N_LOFT);
 
-    const t = Math.max(0, Math.min(1, (cervicalThreshold - h) / Math.max(0.01, cervicalThreshold - minH)));
-    const weight = 0.5 - 0.5 * Math.cos(t * Math.PI);
+  for (let k = 0; k < N_LOFT; k++) {
+    const theta = -Math.PI + (k / N_LOFT) * Math.PI * 2;
+    topCtrl[k] = sampleClosedRimAtAngle(topRim, theta);
+    const bIdx = angleToBin(theta, BINS);
+    radCtrl[k] = binRad[bIdx];
+    botCtrl[k] = binPt[bIdx].clone().addScaledVector(binRad[bIdx], marginLipOut);
+  }
 
-    const wx = worldX[i], wy = worldY[i], wz = worldZ[i];
-    let bestDistSq = Infinity;
-    let bestJ = 0;
-    for (let j = 0; j < nS; j++) {
-      const sp = samples[j];
-      const dx = wx - sp.x, dy = wy - sp.y, dz = wz - sp.z;
-      const dSq = dx * dx + dy * dy + dz * dz;
-      if (dSq < bestDistSq) {
-        bestDistSq = dSq;
-        bestJ = j;
+  // 2-pass cyclic smoothing on topCtrl ONLY (for smooth intermediate loft rings)
+  let smoothTop = topCtrl.map(p => p.clone());
+  for (let pass = 0; pass < 2; pass++) {
+    const next = new Array(N_LOFT);
+    for (let k = 0; k < N_LOFT; k++) {
+      const prev = smoothTop[(k - 1 + N_LOFT) % N_LOFT];
+      const curr = smoothTop[k];
+      const nxt = smoothTop[(k + 1) % N_LOFT];
+      next[k] = curr.clone().multiplyScalar(0.50).addScaledVector(prev, 0.25).addScaledVector(nxt, 0.25);
+    }
+    smoothTop = next;
+  }
+
+  // Generate intermediate rings 1..RINGS using cosine S-curve horizontal blend + linear height
+  const rings = [];
+  for (let r = 1; r <= RINGS; r++) {
+    const s = r / RINGS;
+    const easeH = 0.5 - 0.5 * Math.cos(s * Math.PI);
+    const bellyMm = 0.035 * Math.sin(s * Math.PI) * mm; // gentle anatomical emergence convexity
+    const ringPts = new Array(N_LOFT);
+
+    for (let k = 0; k < N_LOFT; k++) {
+      const pTop = r === 1 ? topCtrl[k] : smoothTop[k];
+      const pBot = botCtrl[k];
+
+      const relTop = pTop.clone().sub(mCenter);
+      const relBot = pBot.clone().sub(mCenter);
+      const hTop = relTop.dot(axis);
+      const hBot = relBot.dot(axis);
+      const hCur = hTop + (hBot - hTop) * s;
+
+      const radTop = relTop.addScaledVector(axis, -hTop);
+      const radBot = relBot.addScaledVector(axis, -hBot);
+      const radCur = radTop.lerp(radBot, easeH);
+
+      ringPts[k] = mCenter.clone()
+        .add(radCur)
+        .addScaledVector(axis, hCur)
+        .addScaledVector(radCtrl[k], bellyMm);
+    }
+    rings.push(ringPts);
+  }
+
+  const loftTris = [];
+  const triCenter = new THREE.Vector3(), outDir = new THREE.Vector3();
+  const pushOutwardLoftTri = (a, b, c) => {
+    e1.subVectors(b, a);
+    e2.subVectors(c, a);
+    fn.crossVectors(e1, e2);
+    if (fn.lengthSq() < 1e-12) return;
+    triCenter.copy(a).add(b).add(c).multiplyScalar(1 / 3);
+    outDir.subVectors(triCenter, mCenter);
+    outDir.addScaledVector(axis, -outDir.dot(axis));
+    if (fn.dot(outDir) < 0) {
+      loftTris.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z);
+    } else {
+      loftTris.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    }
+  };
+
+  // Polar-zipper exact trimmed upper rim (`topRim`) -> `rings[0]` (zero cracks!)
+  const ring1Ang = rings[0].map((pt, k) => ({
+    pt,
+    angle: -Math.PI + (k / N_LOFT) * Math.PI * 2
+  }));
+  const nT = topRim.length;
+  let ti = 0, ri = 0;
+  for (let step = 0; step < nT + N_LOFT; step++) {
+    const tCur = topRim[ti % nT];
+    const tNext = topRim[(ti + 1) % nT];
+    const rCur = ring1Ang[ri % N_LOFT];
+    const rNext = ring1Ang[(ri + 1) % N_LOFT];
+
+    const angT = ti + 1 < nT ? tNext.angle : tNext.angle + Math.PI * 2;
+    const angR = ri + 1 < N_LOFT ? rNext.angle : rNext.angle + Math.PI * 2;
+
+    if (ti < nT && (ri >= N_LOFT || angT <= angR)) {
+      pushOutwardLoftTri(tCur.pt, tNext.pt, rCur.pt);
+      ti++;
+    } else if (ri < N_LOFT) {
+      pushOutwardLoftTri(tCur.pt, rNext.pt, rCur.pt);
+      ri++;
+    }
+  }
+
+  // Structured smooth quads between rings[r] and rings[r+1] down to exact 3D margin
+  for (let r = 0; r < rings.length - 1; r++) {
+    const upper = rings[r];
+    const lower = rings[r + 1];
+    for (let k = 0; k < N_LOFT; k++) {
+      const kNext = (k + 1) % N_LOFT;
+      pushOutwardLoftTri(upper[k], lower[k], lower[kNext]);
+      pushOutwardLoftTri(upper[k], lower[kNext], upper[kNext]);
+    }
+  }
+
+  // Step 5: Combine trimmed upper crown + emergence loft, transform back to LOCAL space & weld
+  const totalFloats = keptTris.length + loftTris.length;
+  const localArr = new Float32Array(totalFloats);
+  const tmpV = new THREE.Vector3();
+
+  for (let i = 0; i < keptTris.length; i += 3) {
+    tmpV.set(keptTris[i], keptTris[i + 1], keptTris[i + 2]).applyMatrix4(invWorldMat);
+    localArr[i] = tmpV.x; localArr[i + 1] = tmpV.y; localArr[i + 2] = tmpV.z;
+  }
+  const off = keptTris.length;
+  for (let i = 0; i < loftTris.length; i += 3) {
+    tmpV.set(loftTris[i], loftTris[i + 1], loftTris[i + 2]).applyMatrix4(invWorldMat);
+    localArr[off + i] = tmpV.x; localArr[off + i + 1] = tmpV.y; localArr[off + i + 2] = tmpV.z;
+  }
+
+  const rawGeo = new THREE.BufferGeometry();
+  rawGeo.setAttribute('position', new THREE.BufferAttribute(localArr, 3));
+  const weldedGeo = BufferGeometryUtils.mergeVertices(rawGeo, 1e-4);
+  rawGeo.dispose();
+
+  // Gentle 1-pass transition polish right along the trim seam (leaves cusps & finish lip untouched)
+  const nbrs = buildVertexAdjacency(weldedGeo);
+  if (!fastMode && nbrs) {
+    const wPosAttr = weldedGeo.attributes.position;
+    const seamWeights = new Float32Array(wPosAttr.count);
+    for (let i = 0; i < wPosAttr.count; i++) {
+      tmpV.fromBufferAttribute(wPosAttr, i).applyMatrix4(worldMat);
+      const rx = tmpV.x - mCenter.x, ry = tmpV.y - mCenter.y, rz = tmpV.z - mCenter.z;
+      const h = rx * axis.x + ry * axis.y + rz * axis.z;
+      const b = angleToBin(Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z), BINS);
+      const hAboveMargin = (h - binH[b]) / mm;
+      // Smooth ONLY the mid-emergence transition (0.25mm .. emergenceBand + 0.45mm)
+      if (hAboveMargin > 0.25 && hAboveMargin < (emergenceBand / mm) + 0.45) {
+        const mid = (emergenceBand / mm) * 0.75;
+        const d = Math.abs(hAboveMargin - mid) / Math.max(0.4, mid);
+        seamWeights[i] = Math.max(0, 1.0 - d) * 0.55;
       }
     }
-
-    targetPt.copy(samples[bestJ]).addScaledVector(radials[bestJ], marginLipOut);
-    v.set(wx, wy, wz);
-
-    if (t > 0.72) {
-      const snapT = (t - 0.72) / 0.28;
-      // Pin cervical rim tightly onto the 3D margin finish line
-      v.lerp(targetPt, Math.min(1.0, weight * 0.85 + snapT * 0.15));
-      taubinWeights[i] = (1 - snapT) * 0.30;
-    } else {
-      blendedTarget.copy(targetPt).addScaledVector(axis, h - sampleHeights[bestJ]);
-      v.lerp(blendedTarget, weight * 0.85);
-      taubinWeights[i] = Math.sin(t * Math.PI) * 0.88;
-    }
-
-    v.applyMatrix4(invWorldMat);
-    posAttr.setXYZ(i, v.x, v.y, v.z);
+    taubinSmoothMasked(wPosAttr, nbrs, seamWeights, 2);
   }
 
-  if (!mesh.userData.neighbors && mesh.geometry.index) {
-    mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
-  }
-  taubinSmoothMasked(posAttr, mesh.userData.neighbors, taubinWeights, fastMode ? 1 : 3);
+  weldedGeo.computeVertexNormals();
+  weldedGeo.computeBoundingBox();
 
-  posAttr.needsUpdate = true;
-  mesh.geometry.computeVertexNormals();
-  mesh.geometry.computeBoundingBox();
+  mesh.geometry?.dispose();
+  mesh.geometry = weldedGeo;
+  mesh.userData.neighbors = nbrs;
+  mesh.userData.adaptedBasePositions = new Float32Array(weldedGeo.attributes.position.array);
+  mesh.userData.undoStack = [];
   mesh.userData.adapted = true;
+  mesh.userData.trimmedToMargin = true;
   mesh.userData.thicknessChecked = false;
+
   requestRender();
   return true;
 }
@@ -878,29 +1220,26 @@ export function toggleLiveMarginLockForActiveUnit() {
   mesh.userData.liveMarginLock = nextLock;
 
   if (nextLock) {
-    // Capture current free un-adapted anatomy right before locking
-    const posAttr = mesh.geometry.attributes.position;
-    if (!mesh.userData.adapted || !mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
-      mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
-    }
     const ok = applyLiveMarginLockToMesh(mesh, false, false);
     if (!ok) {
       mesh.userData.liveMarginLock = false;
     } else {
-      showHintBanner('🔒 <b>Margin Locked Live!</b> Resize, tilt or move crown — margin edge stays glued.', true, 3200);
+      showHintBanner('🔒 <b>Margin Locked & Trimmed!</b> Sub-gingival skirt cut & emergence profile sealed.', true, 3200);
     }
   } else {
-    // Unlock: cleanly restore un-warped anatomy so user can reposition freely
-    const posAttr = mesh.geometry.attributes.position;
-    if (mesh.userData.freeAnatomyPositions && mesh.userData.freeAnatomyPositions.length === posAttr.array.length) {
-      posAttr.array.set(mesh.userData.freeAnatomyPositions);
-      posAttr.needsUpdate = true;
+    // Unlock: cleanly restore full untrimmed library tooth for free repositioning
+    if (mesh.userData.freeOuterGeo) {
+      mesh.geometry?.dispose();
+      mesh.geometry = mesh.userData.freeOuterGeo.clone();
       mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingBox();
+      mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
     }
     mesh.userData.adapted = false;
+    mesh.userData.trimmedToMargin = false;
+    mesh.userData.adaptedBasePositions = null;
     requestRender();
-    showHintBanner('🔓 <b>Margin Unlocked</b> — Crown is completely free to reposition.', true, 2400);
+    showHintBanner('🔓 <b>Margin Unlocked</b> — Full library tooth restored for free positioning.', true, 2400);
   }
 
   syncLiveMarginLockUI();
@@ -916,14 +1255,9 @@ export function adaptActiveCrownToMargin(silent = false) {
   }
 
   ensureUnmergedOuterShell(mesh);
-  const posAttr = mesh.geometry.attributes.position;
-  if (!mesh.userData.adapted || !mesh.userData.freeAnatomyPositions || mesh.userData.freeAnatomyPositions.length !== posAttr.array.length) {
-    mesh.userData.freeAnatomyPositions = new Float32Array(posAttr.array);
-  }
-
   const ok = applyLiveMarginLockToMesh(mesh, silent, false);
   if (ok && !silent) {
-    showHintBanner(`🧲 <b>Adapted #${fdi} to Margin</b> (0.08mm lip + Taubin smooth)`, true, 2600);
+    showHintBanner(`✂️ <b>Sub-Margin Trimmed & Sealed #${fdi}</b> (Smooth Emergence Profile)`, true, 2800);
   }
   return ok;
 }
@@ -1031,7 +1365,7 @@ export function enforceMinimumCrownThickness(showBanner = true) {
       vW.addScaledVector(targetDir, Math.min(2.2, neededPushMm) * mm);
       vW.applyMatrix4(invWorldMat);
       posAttr.setXYZ(i, vW.x, vW.y, vW.z);
-      smoothWeights[i] = 0.85;
+      smoothWeights[i] = 0.80;
       fixedCount++;
     }
   }
@@ -1064,67 +1398,6 @@ export function enforceMinimumCrownThickness(showBanner = true) {
     );
   }
   return { fixedCount, minFoundMm: minObservedMm };
-}
-
-function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
-  if (!indicesArr || indicesArr.length < 3) return [];
-  const edgeMap = new Map();
-  const add = (u, v) => {
-    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-    edgeMap.set(key, (edgeMap.get(key) || 0) + 1);
-  };
-  for (let i = 0; i < indicesArr.length; i += 3) {
-    add(indicesArr[i], indicesArr[i + 1]);
-    add(indicesArr[i + 1], indicesArr[i + 2]);
-    add(indicesArr[i + 2], indicesArr[i]);
-  }
-
-  const bAdj = new Map();
-  edgeMap.forEach((cnt, key) => {
-    if (cnt === 1) {
-      const [u, v] = key.split('_').map(Number);
-      if (!bAdj.has(u)) bAdj.set(u, []);
-      if (!bAdj.has(v)) bAdj.set(v, []);
-      bAdj.get(u).push(v);
-      bAdj.get(v).push(u);
-    }
-  });
-
-  const visited = new Set();
-  let bestComp = [];
-  for (const start of bAdj.keys()) {
-    if (visited.has(start)) continue;
-    const comp = [];
-    const queue = [start];
-    visited.add(start);
-    while (queue.length > 0) {
-      const cur = queue.pop();
-      comp.push(cur);
-      const nbrs = bAdj.get(cur) || [];
-      for (let k = 0; k < nbrs.length; k++) {
-        if (!visited.has(nbrs[k])) {
-          visited.add(nbrs[k]);
-          queue.push(nbrs[k]);
-        }
-      }
-    }
-    if (comp.length > bestComp.length) bestComp = comp;
-  }
-
-  const rim = [];
-  for (let k = 0; k < bestComp.length; k++) {
-    const vi = bestComp[k];
-    const x = positionsArr[vi * 3];
-    const y = positionsArr[vi * 3 + 1];
-    const z = positionsArr[vi * 3 + 2];
-    const rx = x - center.x, ry = y - center.y, rz = z - center.z;
-    const u = rx * t1.x + ry * t1.y + rz * t1.z;
-    const v = rx * t2.x + ry * t2.y + rz * t2.z;
-    rim.push({ pt: new THREE.Vector3(x, y, z), angle: Math.atan2(v, u) });
-  }
-
-  rim.sort((a, b) => a.angle - b.angle);
-  return rim;
 }
 
 function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
@@ -1176,7 +1449,7 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
 
   ensureUnmergedOuterShell(mesh);
 
-  if (!mesh.userData.adapted) {
+  if (!mesh.userData.adapted || !mesh.userData.trimmedToMargin) {
     adaptActiveCrownToMargin(true);
   }
   if (!mesh.userData.thicknessChecked) {
@@ -1217,54 +1490,27 @@ export function mergeHollowCrownWithIntaglio(showBanner = true) {
   const oIdx = outerGeoWorld.index;
   const triCount = oIdx ? Math.floor(oIdx.count / 3) : Math.floor(oPos.count / 3);
 
-  let minH = Infinity;
-  const vH = new Float32Array(oPos.count);
-  const vTmp = new THREE.Vector3();
-  for (let i = 0; i < oPos.count; i++) {
-    vTmp.fromBufferAttribute(oPos, i);
-    const h = vTmp.clone().sub(mCenter).dot(axis);
-    vH[i] = h;
-    if (h < minH) minH = h;
-  }
-
-  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
-  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fNorm = new THREE.Vector3();
   const keptOuterPositions = [];
-  const capCutoffH = minH + 0.72 * mm;
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
 
+  // Outer shell is already cleanly trimmed open at the 3D margin collar -> keep all outer tris!
   for (let t = 0; t < triCount; t++) {
     const i0 = oIdx ? oIdx.getX(t * 3) : t * 3;
     const i1 = oIdx ? oIdx.getX(t * 3 + 1) : t * 3 + 1;
     const i2 = oIdx ? oIdx.getX(t * 3 + 2) : t * 3 + 2;
-
     vA.fromBufferAttribute(oPos, i0);
     vB.fromBufferAttribute(oPos, i1);
     vC.fromBufferAttribute(oPos, i2);
-
-    e1.subVectors(vB, vA);
-    e2.subVectors(vC, vA);
-    fNorm.crossVectors(e1, e2).normalize();
-
-    const avgH = (vH[i0] + vH[i1] + vH[i2]) / 3;
-    if (fNorm.dot(axis) < -0.28 && avgH < capCutoffH) continue;
-
     keptOuterPositions.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
   }
 
   let outerRim = [];
-  if (keptOuterPositions.length >= 9) {
-    const openOuterRaw = new THREE.BufferGeometry();
-    openOuterRaw.setAttribute('position', new THREE.Float32BufferAttribute(keptOuterPositions, 3));
-    const openOuterWelded = BufferGeometryUtils.mergeVertices(openOuterRaw, 1e-4);
-    openOuterRaw.dispose();
-    if (openOuterWelded.index) {
-      outerRim = extractOrderedLargestBoundaryRim(
-        openOuterWelded.attributes.position.array,
-        openOuterWelded.index.array,
-        mCenter, axis, t1, t2
-      );
-    }
-    openOuterWelded.dispose();
+  if (outerGeoWorld.index) {
+    outerRim = extractOrderedLargestBoundaryRim(
+      outerGeoWorld.attributes.position.array,
+      outerGeoWorld.index.array,
+      mCenter, axis, t1, t2
+    );
   }
 
   const inGeo = intaglioData.geometry;
@@ -1393,7 +1639,6 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal'); }
   });
 
-  // Live Margin Lock Toggle (OFF/Free by default -> tap to lock margin live!)
   document.getElementById('btn-live-margin-lock')?.addEventListener('click', () => {
     toggleLiveMarginLockForActiveUnit();
     if (typeof onCrownChanged === 'function') onCrownChanged();
@@ -1406,7 +1651,6 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
     refreshAllCrownMaterials();
   });
 
-  // Independent Millimeter Sizing Panel (starts FREE by default)
   const lockBtn = document.getElementById('btn-lock-ratio');
   if (lockBtn) {
     lockBtn.classList.toggle('active', lockAspectRatio);
