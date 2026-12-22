@@ -1,534 +1,362 @@
 /* ==========================================================================
-   Step 3: Exocad "Crown Bottoms" Module (v66)
-   - Scallop-Aware Height Filtering (uses local 3D margin height, never a
-     flat horizontal cut — fills deep anterior buccal scallops 100%)
-   - Flush Margin-Edge Collar Stitching (bridges die patch directly onto
-     exact 3D margin polyline so ZERO gap remains between green seal & line)
-   - True 3D Geodesic Dijkstra Distance seeded strictly on exact margin loop
+   Step 3: Crown Bottoms / Intaglio Surface (v69 — Rust/WASM CDT Engine)
+   - Uses DentCraft Rust/WASM `inner_surface`:
+     1) Top-down raycast height-field -> 100% automatic Undercut Blockout
+     2) Constrained Delaunay Triangulation (`spade`) preserving exact margin
+     3) 3D surface Dijkstra distance -> Margin Seal + Cement Gap + Extra Occ Gap
+   - Renders classic Exocad Green (No Gap Seal) + Yellow (Cement Gap) shell
+   - Caches latest WASM InnerSurface for instant Step 4/7 solid assembly
    ========================================================================== */
 
 import * as THREE from 'three';
-import { DESIGN_STATE } from '../core/state.js';
+import { DESIGN_STATE, showHintBanner } from '../core/state.js';
 import { bindParamSlider } from '../core/params.js';
 import { axisAnalysisRoot, requestRender } from '../core/camera.js';
-import { MARGIN_STATE } from './margin.js';
-import { clearAxisAndBottomsVisuals, getActiveUnitMarginContext } from './axis.js';
-import { extractCertifiedClosedPrepDie } from '../../scan/cad/margin_engine.js';
+import { MARGIN_STATE, saveCurrentMarginEntry } from './margin.js';
+import {
+  clearAxisAndBottomsVisuals,
+  extractPrepDieSubmesh
+} from './axis.js';
+import {
+  buildInnerSurfaceWasm,
+  wasmResultToGeometry
+} from '../wasm/wasm_client.js';
 
-const matCrownBottoms = new THREE.MeshPhongMaterial({
-  color: 0xffffff,
-  vertexColors: true,
-  specular: new THREE.Color('#2a2a24'),
-  shininess: 26,
-  side: THREE.DoubleSide,
-  polygonOffset: true,
-  polygonOffsetFactor: -4,
-  polygonOffsetUnits: -4
-});
+let cachedInner = null; // { fdi, key, geometry, axis, center, t1, t2, mm, minDieH, maxDieH, boundaryIndices, meta, wasmReady }
+let rebuildTimer = null;
+let activeReqToken = 0;
 
-function pointInPolygon2D(px, py, poly2D) {
-  let inside = false;
-  for (let i = 0, j = poly2D.length - 1; i < poly2D.length; j = i++) {
-    const xi = poly2D[i][0], yi = poly2D[i][1];
-    const xj = poly2D[j][0], yj = poly2D[j][1];
-    if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-12) + xi)) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function smoothstep(e0, e1, x) {
-  const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-5, e1 - e0)));
-  return t * t * (3 - 2 * t);
-}
-
-class MinHeap {
-  constructor() { this.items = []; }
-  push(node, dist) {
-    const a = this.items;
-    a.push({ node, dist });
-    let i = a.length - 1;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (a[p].dist <= a[i].dist) break;
-      const tmp = a[p]; a[p] = a[i]; a[i] = tmp;
-      i = p;
-    }
-  }
-  pop() {
-    const a = this.items;
-    if (a.length === 0) return null;
-    const top = a[0];
-    const last = a.pop();
-    if (a.length > 0) {
-      a[0] = last;
-      let i = 0;
-      const n = a.length;
-      while (true) {
-        let s = i;
-        const l = i * 2 + 1, r = l + 1;
-        if (l < n && a[l].dist < a[s].dist) s = l;
-        if (r < n && a[r].dist < a[s].dist) s = r;
-        if (s === i) break;
-        const tmp = a[i]; a[i] = a[s]; a[s] = tmp;
-        i = s;
-      }
-    }
-    return top;
-  }
-  get size() { return this.items.length; }
-}
-
-function computeGeodesicMarginDistancesMm(positions, indices, seedVerts, mm) {
-  const nV = positions.length / 3;
-  const adj = Array.from({ length: nV }, () => []);
-
-  const addEdge = (u, v) => {
-    const u3 = u * 3, v3 = v * 3;
-    const len = Math.hypot(
-      positions[u3] - positions[v3],
-      positions[u3 + 1] - positions[v3 + 1],
-      positions[u3 + 2] - positions[v3 + 2]
-    ) / (mm || 1.0);
-    adj[u].push({ to: v, w: len });
-    adj[v].push({ to: u, w: len });
-  };
-
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
-    addEdge(a, b);
-    addEdge(b, c);
-    addEdge(c, a);
-  }
-
-  const dist = new Float32Array(nV).fill(Infinity);
-  const heap = new MinHeap();
-  for (let i = 0; i < seedVerts.length; i++) {
-    const sv = seedVerts[i];
-    dist[sv] = 0;
-    heap.push(sv, 0);
-  }
-
-  while (heap.size > 0) {
-    const cur = heap.pop();
-    if (cur.dist > dist[cur.node] + 1e-6) continue;
-    const nbrs = adj[cur.node];
-    for (let k = 0; k < nbrs.length; k++) {
-      const e = nbrs[k];
-      const nd = cur.dist + e.w;
-      if (nd < dist[e.to]) {
-        dist[e.to] = nd;
-        heap.push(e.to, nd);
-      }
-    }
-  }
-  return dist;
-}
-
-function findLargestBoundaryLoopVertices(indices) {
-  const edgeCounts = new Map();
-  const add = (u, v) => {
-    const key = u < v ? `${u}_${v}` : `${v}_${u}`;
-    edgeCounts.set(key, (edgeCounts.get(key) || 0) + 1);
-  };
-  for (let i = 0; i < indices.length; i += 3) {
-    add(indices[i], indices[i + 1]);
-    add(indices[i + 1], indices[i + 2]);
-    add(indices[i + 2], indices[i]);
-  }
-
-  const bAdj = new Map();
-  edgeCounts.forEach((cnt, key) => {
-    if (cnt === 1) {
-      const [u, v] = key.split('_').map(Number);
-      if (!bAdj.has(u)) bAdj.set(u, []);
-      if (!bAdj.has(v)) bAdj.set(v, []);
-      bAdj.get(u).push(v);
-      bAdj.get(v).push(u);
-    }
-  });
-
-  const visited = new Set();
-  let bestComp = [];
-  for (const start of bAdj.keys()) {
-    if (visited.has(start)) continue;
-    const comp = [];
-    const queue = [start];
-    visited.add(start);
-    while (queue.length > 0) {
-      const cur = queue.pop();
-      comp.push(cur);
-      const nbrs = bAdj.get(cur) || [];
-      for (let k = 0; k < nbrs.length; k++) {
-        if (!visited.has(nbrs[k])) {
-          visited.add(nbrs[k]);
-          queue.push(nbrs[k]);
-        }
-      }
-    }
-    if (comp.length > bestComp.length) bestComp = comp;
-  }
-  return bestComp;
-}
-
-/**
- * Returns the interpolated 3D margin height (along `axis`) at the closest 2D
- * projection on the margin polygon so scalloped buccal/lingual curves are
- * preserved down to the exact finish line.
- */
-function localMarginHeightAt2D(px, py, poly2D, polyH) {
-  const N = poly2D.length;
-  let bestD2 = Infinity;
-  let bestH = 0;
-
-  for (let i = 0; i < N; i++) {
-    const j = (i + 1) % N;
-    const ax = poly2D[i][0], ay = poly2D[i][1];
-    const bx = poly2D[j][0], by = poly2D[j][1];
-    const abx = bx - ax, aby = by - ay;
-    const lenSq = abx * abx + aby * aby;
-    let t = 0;
-    if (lenSq > 1e-10) {
-      t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
-    }
-    const cx = ax + abx * t;
-    const cy = ay + aby * t;
-    const d2 = (px - cx) ** 2 + (py - cy) ** 2;
-    if (d2 < bestD2) {
-      bestD2 = d2;
-      bestH = polyH[i] + (polyH[j] - polyH[i]) * t;
-    }
-  }
-  return { h: bestH, dist2D: Math.sqrt(bestD2) };
-}
-
-/**
- * Builds the exact Crown Bottoms / Intaglio surface flush to the 3D margin loop:
- * 1. Keeps all die triangles inside the margin polygon down to the LOCAL scalloped
- *    margin height (never clips anterior scallops with a flat plane).
- * 2. Adds exact 3D margin loop vertices and polar-zippers the die boundary directly
- *    to the margin curve so there is ZERO unpainted gap near the finish line.
- * 3. Runs 3D geodesic Dijkstra from the exact margin loop for the Green Seal Band
- *    and Yellow Cement Space.
- */
-export function buildCrownBottomsSurfaceData(forVisualPreview = true) {
-  const { pts, poly, roi } = getActiveUnitMarginContext();
-  if (!pts || pts.length < 3 || !roi?.submesh) return null;
-
-  const center = new THREE.Vector3();
-  poly.forEach(p => center.add(p));
-  center.divideScalar(poly.length);
-
-  const axis = (DESIGN_STATE.customInsertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
-  const ref = Math.abs(axis.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-  const t1 = new THREE.Vector3().crossVectors(ref, axis).normalize();
-  const t2 = new THREE.Vector3().crossVectors(axis, t1).normalize();
-  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-
-  if (!MARGIN_STATE.prepDie) {
-    const die = extractCertifiedClosedPrepDie(roi.submesh, poly, axis);
-    if (die) MARGIN_STATE.prepDie = die;
-  }
-
-  // 2D margin polygon + exact per-vertex margin height along axis
-  const poly2D = [];
-  const polyH = [];
-  let minMarginH = Infinity;
-  for (let i = 0; i < poly.length; i++) {
-    const rel = poly[i].clone().sub(center);
-    poly2D.push([rel.dot(t1), rel.dot(t2)]);
-    const h = rel.dot(axis);
-    polyH.push(h);
-    if (h < minMarginH) minMarginH = h;
-  }
-
-  const sub = roi.submesh;
-  const insideVerts = new Uint8Array(sub.nV);
-  let minDieH = minMarginH;
-  let maxDieH = -Infinity;
-
-  for (let i = 0; i < sub.nV; i++) {
-    const i3 = i * 3;
-    const rx = sub.positions[i3] - center.x;
-    const ry = sub.positions[i3 + 1] - center.y;
-    const rz = sub.positions[i3 + 2] - center.z;
-    const h = rx * axis.x + ry * axis.y + rz * axis.z;
-    if (h < minMarginH - 1.2 * mm) continue;
-
-    const px = rx * t1.x + ry * t1.y + rz * t1.z;
-    const py = rx * t2.x + ry * t2.y + rz * t2.z;
-    if (!pointInPolygon2D(px, py, poly2D)) continue;
-
-    const localM = localMarginHeightAt2D(px, py, poly2D, polyH);
-    // Keep everything down to the exact scalloped finish line (with 0.35mm safety tolerance)
-    if (h >= localM.h - 0.35 * mm) {
-      insideVerts[i] = 1;
-      if (h < minDieH) minDieH = h;
-      if (h > maxDieH) maxDieH = h;
-    }
-  }
-  const dieSpanH = Math.max(1.0 * mm, maxDieH - minDieH);
-
-  const vertRemap = new Int32Array(sub.nV).fill(-1);
-  const rawPositions = [];
-  const rawNormals = [];
-  const indices = [];
-
-  function mapRawVertex(vi) {
-    let outIdx = vertRemap[vi];
-    if (outIdx !== -1) return outIdx;
-    outIdx = rawPositions.length / 3;
-    vertRemap[vi] = outIdx;
-
-    const v3 = vi * 3;
-    const vx = sub.positions[v3], vy = sub.positions[v3 + 1], vz = sub.positions[v3 + 2];
-    let nx = sub.normals[v3], ny = sub.normals[v3 + 1], nz = sub.normals[v3 + 2];
-    const nLen = Math.hypot(nx, ny, nz) || 1.0;
-    nx /= nLen; ny /= nLen; nz /= nLen;
-
-    const rx = vx - center.x, ry = vy - center.y, rz = vz - center.z;
-    if (nx * rx + ny * ry + nz * rz < 0 && nx * axis.x + ny * axis.y + nz * axis.z < 0) {
-      nx = -nx; ny = -ny; nz = -nz;
-    }
-
-    rawPositions.push(vx, vy, vz);
-    rawNormals.push(nx, ny, nz);
-    return outIdx;
-  }
-
-  for (let t = 0; t < sub.nT; t++) {
-    const a = sub.indices[t * 3];
-    const b = sub.indices[t * 3 + 1];
-    const c = sub.indices[t * 3 + 2];
-    if (!insideVerts[a] && !insideVerts[b] && !insideVerts[c]) continue;
-
-    const cx = (sub.positions[a * 3] + sub.positions[b * 3] + sub.positions[c * 3]) / 3 - center.x;
-    const cy = (sub.positions[a * 3 + 1] + sub.positions[b * 3 + 1] + sub.positions[c * 3 + 1]) / 3 - center.y;
-    const cz = (sub.positions[a * 3 + 2] + sub.positions[b * 3 + 2] + sub.positions[c * 3 + 2]) / 3 - center.z;
-    const ch = cx * axis.x + cy * axis.y + cz * axis.z;
-    const px = cx * t1.x + cy * t1.y + cz * t1.z;
-    const py = cx * t2.x + cy * t2.y + cz * t2.z;
-
-    if (!pointInPolygon2D(px, py, poly2D)) continue;
-    const localM = localMarginHeightAt2D(px, py, poly2D, polyH);
-    if (ch < localM.h - 0.35 * mm) continue;
-
-    indices.push(mapRawVertex(a), mapRawVertex(b), mapRawVertex(c));
-  }
-
-  if (indices.length < 9) return null;
-
-  // Find jagged outer boundary of extracted die patch and bridge it FLUSH onto exact 3D margin loop
-  const dieBoundaryVerts = findLargestBoundaryLoopVertices(indices);
-  const marginVertIndices = [];
-
-  for (let i = 0; i < poly.length; i++) {
-    const mp = poly[i];
-    const outIdx = rawPositions.length / 3;
-    rawPositions.push(mp.x, mp.y, mp.z);
-
-    // Query exact surface normal on scan BVH (fallback to outward radial + up)
-    let nx = 0, ny = 0, nz = 0;
-    const cp = roi.bvh ? roi.bvh.closestPointOnMesh(mp.x, mp.y, mp.z) : null;
-    if (cp && cp.normal) {
-      nx = cp.normal.x; ny = cp.normal.y; nz = cp.normal.z;
-    } else {
-      const rad = mp.clone().sub(center);
-      rad.addScaledVector(axis, -rad.dot(axis));
-      rad.normalize().multiplyScalar(0.75).addScaledVector(axis, 0.65).normalize();
-      nx = rad.x; ny = rad.y; nz = rad.z;
-    }
-    const nLen = Math.hypot(nx, ny, nz) || 1.0;
-    rawNormals.push(nx / nLen, ny / nLen, nz / nLen);
-    marginVertIndices.push(outIdx);
-  }
-
-  // Polar-zipper collar from die patch outer rim -> exact 3D margin loop
-  if (dieBoundaryVerts.length >= 3 && marginVertIndices.length >= 3) {
-    const dieRim = dieBoundaryVerts.map(vi => {
-      const rx = rawPositions[vi * 3] - center.x;
-      const ry = rawPositions[vi * 3 + 1] - center.y;
-      const rz = rawPositions[vi * 3 + 2] - center.z;
-      return { vi, angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z) };
-    }).sort((a, b) => a.angle - b.angle);
-
-    const marginRim = marginVertIndices.map(vi => {
-      const rx = rawPositions[vi * 3] - center.x;
-      const ry = rawPositions[vi * 3 + 1] - center.y;
-      const rz = rawPositions[vi * 3 + 2] - center.z;
-      return { vi, angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z) };
-    }).sort((a, b) => a.angle - b.angle);
-
-    const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
-    const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), fn = new THREE.Vector3(), hint = new THREE.Vector3();
-
-    const pushOutwardTri = (ia, ib, ic) => {
-      if (ia === ib || ib === ic || ic === ia) return;
-      vA.set(rawPositions[ia * 3], rawPositions[ia * 3 + 1], rawPositions[ia * 3 + 2]);
-      vB.set(rawPositions[ib * 3], rawPositions[ib * 3 + 1], rawPositions[ib * 3 + 2]);
-      vC.set(rawPositions[ic * 3], rawPositions[ic * 3 + 1], rawPositions[ic * 3 + 2]);
-      e1.subVectors(vB, vA);
-      e2.subVectors(vC, vA);
-      fn.crossVectors(e1, e2);
-      if (fn.lengthSq() < 1e-10) return;
-
-      hint.set(
-        rawNormals[ia * 3] + rawNormals[ib * 3] + rawNormals[ic * 3],
-        rawNormals[ia * 3 + 1] + rawNormals[ib * 3 + 1] + rawNormals[ic * 3 + 1],
-        rawNormals[ia * 3 + 2] + rawNormals[ib * 3 + 2] + rawNormals[ic * 3 + 2]
-      );
-      if (fn.dot(hint) < 0) indices.push(ia, ic, ib);
-      else indices.push(ia, ib, ic);
-    };
-
-    const nD = dieRim.length;
-    const nM = marginRim.length;
-    let i = 0, j = 0;
-    for (let step = 0; step < nD + nM; step++) {
-      const dCur = dieRim[i % nD];
-      const dNext = dieRim[(i + 1) % nD];
-      const mCur = marginRim[j % nM];
-      const mNext = marginRim[(j + 1) % nM];
-
-      const angD = i + 1 < nD ? dNext.angle : dNext.angle + Math.PI * 2;
-      const angM = j + 1 < nM ? mNext.angle : mNext.angle + Math.PI * 2;
-
-      if (i < nD && (j >= nM || angD <= angM)) {
-        pushOutwardTri(dCur.vi, dNext.vi, mCur.vi);
-        i++;
-      } else if (j < nM) {
-        pushOutwardTri(dCur.vi, mNext.vi, mCur.vi);
-        j++;
-      }
-    }
-  }
-
-  // Seed 3D Geodesic Dijkstra strictly from the exact 3D margin vertices!
-  const geoDistMm = computeGeodesicMarginDistancesMm(rawPositions, indices, marginVertIndices, mm);
-
+function computeParamsKey(fdi, axis, marginLen) {
   const p = DESIGN_STATE.params;
-  const sealBandMm = Math.max(0.15, p.borderWidth || 1.00);
-  const rampMm = 0.45;
-  const cementGapMm = Math.max(0.0, p.cementGap || 0.05);
-  const extraOccMm = Math.max(0.0, p.extraCementGap || 0.08);
+  return [
+    fdi,
+    marginLen,
+    axis.x.toFixed(3), axis.y.toFixed(3), axis.z.toFixed(3),
+    (p.cementGap ?? 0.05).toFixed(3),
+    (p.borderWidth ?? 1.00).toFixed(3),
+    (p.extraCementGap ?? 0.08).toFixed(3)
+  ].join('|');
+}
 
-  const nV = rawPositions.length / 3;
-  const positions = new Float32Array(rawPositions.length);
-  const colors = new Float32Array(rawPositions.length);
+export function clearCachedInnerSurface() {
+  if (cachedInner?.geometry) {
+    cachedInner.geometry.dispose();
+  }
+  cachedInner = null;
+}
 
-  const greenCol = new THREE.Color(0x52c79a);
-  const yellowCol = new THREE.Color(0xdcb848);
-  const tmpCol = new THREE.Color();
+export function getCachedInnerSurface(fdiOverride = null) {
+  const fdi = fdiOverride || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  if (cachedInner && cachedInner.fdi === fdi && cachedInner.geometry) {
+    return cachedInner;
+  }
+  return null;
+}
+
+function buildExocadIntaglioColors(scalarsF32, sealGap, cementGap, extraOccGap) {
+  const nV = scalarsF32.length;
+  const colors = new Float32Array(nV * 3);
+
+  // Exocad signature colors:
+  // Margin Seal (0 gap): vibrant emerald green
+  // Cement Gap: bright clinical yellow
+  // Extra Occlusal Gap: warm amber-gold
+  const green = [0.15, 0.84, 0.42];
+  const yellow = [0.98, 0.80, 0.12];
+  const amber = [0.98, 0.54, 0.12];
+
+  const denom1 = Math.max(0.005, cementGap - sealGap);
+  const denom2 = Math.max(0.005, extraOccGap);
 
   for (let i = 0; i < nV; i++) {
-    const i3 = i * 3;
-    const vx = rawPositions[i3], vy = rawPositions[i3 + 1], vz = rawPositions[i3 + 2];
-    const nx = rawNormals[i3], ny = rawNormals[i3 + 1], nz = rawNormals[i3 + 2];
-
-    const rx = vx - center.x, ry = vy - center.y, rz = vz - center.z;
-    const hNorm = Math.max(0, Math.min(1, ((rx * axis.x + ry * axis.y + rz * axis.z) - minDieH) / dieSpanH));
-
-    let dMm = geoDistMm[i];
-    if (!Number.isFinite(dMm)) {
-      let minD2 = Infinity;
-      for (let m = 0; m < poly.length; m++) {
-        const mp = poly[m];
-        const d2 = (vx - mp.x) ** 2 + (vy - mp.y) ** 2 + (vz - mp.z) ** 2;
-        if (d2 < minD2) minD2 = d2;
-      }
-      dMm = Math.sqrt(minD2) / mm;
+    const g = scalarsF32[i];
+    let r, gr, b;
+    if (g <= sealGap + 0.003) {
+      [r, gr, b] = green;
+    } else if (g <= cementGap + 0.003 || extraOccGap <= 0.004) {
+      const t = Math.max(0, Math.min(1, (g - sealGap) / denom1));
+      r = green[0] + (yellow[0] - green[0]) * t;
+      gr = green[1] + (yellow[1] - green[1]) * t;
+      b = green[2] + (yellow[2] - green[2]) * t;
+    } else {
+      const t = Math.max(0, Math.min(1, (g - cementGap) / denom2));
+      r = yellow[0] + (amber[0] - yellow[0]) * t;
+      gr = yellow[1] + (amber[1] - yellow[1]) * t;
+      b = yellow[2] + (amber[2] - yellow[2]) * t;
     }
-
-    const gapWeight = smoothstep(sealBandMm - rampMm * 0.30, sealBandMm + rampMm * 0.70, dMm);
-    const occWeight = smoothstep(0.62, 0.90, hNorm);
-    const clinicalGapMm = gapWeight * (cementGapMm + occWeight * extraOccMm);
-
-    // Exact margin vertices stay pinned tightly at 0 clinical gap (tiny visual lift only in preview)
-    const liftMm = forVisualPreview
-      ? (0.045 + gapWeight * Math.max(0.06, clinicalGapMm * 1.15))
-      : clinicalGapMm;
-
-    positions[i3] = vx + nx * liftMm * mm;
-    positions[i3 + 1] = vy + ny * liftMm * mm;
-    positions[i3 + 2] = vz + nz * liftMm * mm;
-
-    tmpCol.copy(greenCol).lerp(yellowCol, gapWeight);
-    colors[i3] = tmpCol.r;
-    colors[i3 + 1] = tmpCol.g;
-    colors[i3 + 2] = tmpCol.b;
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = gr;
+    colors[i * 3 + 2] = b;
   }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  return {
-    geometry: geo,
-    boundaryIndices: marginVertIndices,
-    center,
-    axis,
-    t1,
-    t2,
-    minDieH,
-    maxDieH,
-    mm,
-    marginPolyline: poly
-  };
+  return colors;
 }
 
-export function renderCrownBottomsPreview() {
+function displayIntaglioPreviewMesh(geo, scalarsF32, sealGap, cementGap, extraOccGap) {
   clearAxisAndBottomsVisuals();
+  if (!geo) return;
 
-  const data = buildCrownBottomsSurfaceData(true);
-  if (!data) return;
+  const previewGeo = geo.clone();
+  if (scalarsF32 && scalarsF32.length === previewGeo.attributes.position.count) {
+    const col = buildExocadIntaglioColors(scalarsF32, sealGap, cementGap, extraOccGap);
+    previewGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
 
-  const pinOrigin = data.center.clone().addScaledVector(data.axis, Math.max(1.8 * data.mm, data.maxDieH + 0.1 * data.mm));
-  axisAnalysisRoot.add(new THREE.ArrowHelper(data.axis, pinOrigin, 4.8 * data.mm, 0x22c55e, 1.2 * data.mm, 0.72 * data.mm));
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: Boolean(previewGeo.attributes.color),
+    color: previewGeo.attributes.color ? 0xffffff : 0xfacc15,
+    roughness: 0.42,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
 
-  const mesh = new THREE.Mesh(data.geometry, matCrownBottoms);
+  const mesh = new THREE.Mesh(previewGeo, mat);
   mesh.name = 'CrownBottomsPreview';
-  mesh.renderOrder = 5;
   axisAnalysisRoot.add(mesh);
-
   requestRender();
 }
 
-export function bindCrownBottomsControls({ onParamsChanged } = {}) {
-  const onChange = () => {
-    if (DESIGN_STATE.currentWizardStep === 'bottoms') {
-      renderCrownBottomsPreview();
+/**
+ * Primary Rust/WASM Intaglio Builder (async).
+ * Builds blockout-free CDT Intaglio in WASM memory (so `DentCraftEngine.last_inner`
+ * stays bit-exact f64 for Step 4/7 `buildCrownSolidWasm`) and optionally renders
+ * the Exocad Green/Yellow preview in Step 3.
+ */
+export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, forceRebuild = false) {
+  saveCurrentMarginEntry();
+  const submesh = extractPrepDieSubmesh(null, 0.65);
+  if (!submesh) return null;
+
+  const p = DESIGN_STATE.params;
+  const cementGap = Math.max(0.0, Number(p.cementGap ?? 0.05));
+  const sealGap = 0.0;
+  const marginSealWidth = Math.max(0.15, Number(p.borderWidth ?? 1.00));
+  const transitionWidth = 0.45;
+  const extraOcclusalGap = Math.max(0.0, Number(p.extraCementGap ?? 0.08));
+
+  const key = computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts.length);
+  if (!forceRebuild && cachedInner && cachedInner.key === key && cachedInner.wasmReady) {
+    if (showPreview) {
+      displayIntaglioPreviewMesh(
+        cachedInner.geometry,
+        cachedInner.scalarsF32,
+        sealGap,
+        cementGap,
+        extraOcclusalGap
+      );
     }
-    if (typeof onParamsChanged === 'function') onParamsChanged();
+    return cachedInner;
+  }
+
+  const myToken = ++activeReqToken;
+
+  try {
+    // 0.045mm grid step gives crisp clinical precision while running in ~0.25s on mobile
+    let res = await buildInnerSurfaceWasm({
+      submesh,
+      marginPts: submesh.marginPts,
+      axis: submesh.axis,
+      cementGap,
+      sealGap,
+      marginSealWidth,
+      transitionWidth,
+      extraOcclusalGap,
+      gridStep: 0.045,
+      allowMarginUndercut: true,
+      mmScale: submesh.mm
+    });
+
+    if (myToken !== activeReqToken) return cachedInner;
+
+    // Retry once with coarser gridStep if scan had extremely high noise
+    if (!res?.ok) {
+      res = await buildInnerSurfaceWasm({
+        submesh,
+        marginPts: submesh.marginPts,
+        axis: submesh.axis,
+        cementGap,
+        sealGap,
+        marginSealWidth,
+        transitionWidth,
+        extraOcclusalGap,
+        gridStep: 0.065,
+        allowMarginUndercut: true,
+        mmScale: submesh.mm
+      });
+    }
+
+    if (res?.ok && res.positionsF32.length >= 9 && res.indices.length >= 3) {
+      const geo = wasmResultToGeometry(res, submesh.mm);
+      if (cachedInner?.geometry) cachedInner.geometry.dispose();
+
+      cachedInner = {
+        fdi: submesh.fdi,
+        key,
+        geometry: geo,
+        scalarsF32: res.scalarsF32,
+        boundaryIndices: Array.from(res.boundary || []),
+        axis: submesh.axis.clone(),
+        center: submesh.center.clone(),
+        t1: submesh.t1.clone(),
+        t2: submesh.t2.clone(),
+        mm: submesh.mm,
+        minDieH: submesh.minDieH,
+        maxDieH: submesh.maxDieH,
+        meta: res.meta || {},
+        wasmReady: true
+      };
+
+      if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
+        displayIntaglioPreviewMesh(geo, res.scalarsF32, sealGap, cementGap, extraOcclusalGap);
+      }
+      return cachedInner;
+    } else if (res?.error) {
+      console.warn('[InnerSurface WASM] Returned error:', res.error);
+    }
+  } catch (err) {
+    console.warn('[InnerSurface WASM] Falling back to JS intaglio:', err);
+  }
+
+  return buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap);
+}
+
+/**
+ * Lightweight JS fallback for synchronous callers or if WASM failed to initialize.
+ */
+function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(submesh.positions), 3));
+  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(submesh.indices), 1));
+  geo.computeVertexNormals();
+
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const scalars = new Float32Array(pos.count);
+  const dieSpan = Math.max(1.5 * submesh.mm, submesh.maxDieH - submesh.minDieH);
+  const v = new THREE.Vector3();
+  const n = new THREE.Vector3();
+
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    let minD = Infinity;
+    for (let j = 0; j < submesh.marginPts.length; j += 2) {
+      const d = v.distanceToSquared(submesh.marginPts[j]);
+      if (d < minD) minD = d;
+    }
+    const distMm = Math.sqrt(minD) / submesh.mm;
+    const h = v.clone().sub(submesh.center).dot(submesh.axis);
+    const hNorm = Math.max(0, Math.min(1, (h - submesh.minDieH) / dieSpan));
+
+    let gapMm = sealGap;
+    if (distMm > marginSealWidth) {
+      const t = Math.min(1, (distMm - marginSealWidth) / 0.45);
+      const s = t * t * (3 - 2 * t);
+      const ot = Math.max(0, Math.min(1, (hNorm - 0.62) / 0.28));
+      const occW = ot * ot * (3 - 2 * ot);
+      gapMm = sealGap + (cementGap - sealGap) * s + extraOcclusalGap * s * occW;
+    }
+    scalars[i] = gapMm;
+
+    if (gapMm > 1e-4) {
+      n.fromBufferAttribute(norm, i).normalize();
+      if (n.dot(submesh.axis) < -0.25) n.negate();
+      pos.setXYZ(i, v.x + n.x * gapMm * submesh.mm, v.y + n.y * gapMm * submesh.mm, v.z + n.z * gapMm * submesh.mm);
+    }
+  }
+  pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+
+  if (cachedInner?.geometry) cachedInner.geometry.dispose();
+  cachedInner = {
+    fdi: submesh.fdi,
+    key: 'js_fallback',
+    geometry: geo,
+    scalarsF32: scalars,
+    boundaryIndices: [],
+    axis: submesh.axis.clone(),
+    center: submesh.center.clone(),
+    t1: submesh.t1.clone(),
+    t2: submesh.t2.clone(),
+    mm: submesh.mm,
+    minDieH: submesh.minDieH,
+    maxDieH: submesh.maxDieH,
+    meta: { fallback: true },
+    wasmReady: false
   };
 
-  bindParamSlider('slider-cement-gap', 'val-cement-gap', DESIGN_STATE.params, 'cementGap', 'mm', onChange);
-  bindParamSlider('slider-extra-cement-gap', 'val-extra-cement-gap', DESIGN_STATE.params, 'extraCementGap', 'mm', onChange);
-  bindParamSlider('slider-border-width', 'val-border-width', DESIGN_STATE.params, 'borderWidth', 'mm', onChange);
-  bindParamSlider('slider-min-thick', 'val-min-thick', DESIGN_STATE.params, 'minThickness', 'mm', onChange);
-  bindParamSlider('slider-occ-min-thick', 'val-occ-min-thick', DESIGN_STATE.params, 'occlusalMinThickness', 'mm', onChange);
+  if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
+    displayIntaglioPreviewMesh(geo, scalars, sealGap, cementGap, extraOcclusalGap);
+  }
+  return cachedInner;
+}
 
-  bindParamSlider('sheet-cement-gap', 'val-sheet-cement-gap', DESIGN_STATE.params, 'cementGap', 'mm', () => {
-    const el = document.getElementById('slider-cement-gap');
-    const vEl = document.getElementById('val-cement-gap');
-    if (el) el.value = String(DESIGN_STATE.params.cementGap);
-    if (vEl) vEl.textContent = `${DESIGN_STATE.params.cementGap.toFixed(2)} mm`;
-    onChange();
+/**
+ * Synchronous accessor (returns a clone of cached WASM Intaglio if ready,
+ * otherwise builds the fast JS fallback immediately).
+ */
+export function buildCrownBottomsSurfaceData(showPreview = false) {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  if (cachedInner && cachedInner.fdi === fdi && cachedInner.geometry) {
+    if (showPreview) {
+      const p = DESIGN_STATE.params;
+      displayIntaglioPreviewMesh(
+        cachedInner.geometry,
+        cachedInner.scalarsF32,
+        0.0,
+        Number(p.cementGap ?? 0.05),
+        Number(p.extraCementGap ?? 0.08)
+      );
+    }
+    return {
+      ...cachedInner,
+      geometry: cachedInner.geometry.clone()
+    };
+  }
+
+  const submesh = extractPrepDieSubmesh(fdi, 0.65);
+  if (!submesh) return null;
+  const p = DESIGN_STATE.params;
+  const built = buildCrownBottomsSurfaceDataFallbackJs(
+    submesh,
+    showPreview,
+    0.0,
+    Number(p.cementGap ?? 0.05),
+    Math.max(0.15, Number(p.borderWidth ?? 1.00)),
+    Math.max(0.0, Number(p.extraCementGap ?? 0.08))
+  );
+  return { ...built, geometry: built.geometry.clone() };
+}
+
+export function renderCrownBottomsPreview() {
+  buildCrownBottomsSurfaceDataWasm(true, false).then((res) => {
+    if (res?.meta?.margin_overhang_mm > 0.06 && DESIGN_STATE.currentWizardStep === 'bottoms') {
+      showHintBanner(
+        `🟩 <b>CDT Intaglio Built</b> • Auto-blocked out ${res.meta.margin_overhang_mm.toFixed(2)}mm margin undercut`,
+        true,
+        3000
+      );
+    }
   });
-  bindParamSlider('sheet-border-width', 'val-sheet-border-width', DESIGN_STATE.params, 'borderWidth', 'mm', () => {
-    const el = document.getElementById('slider-border-width');
-    const vEl = document.getElementById('val-sheet-border-width');
-    if (el) el.value = String(DESIGN_STATE.params.borderWidth);
-    if (vEl) vEl.textContent = `${DESIGN_STATE.params.borderWidth.toFixed(2)} mm`;
-    onChange();
-  });
-  bindParamSlider('sheet-min-thick', 'val-sheet-min-thick', DESIGN_STATE.params, 'minThickness', 'mm', () => {
-    const el = document.getElementById('slider-min-thick');
-    const vEl = document.getElementById('val-min-thick');
-    if (el) el.value = String(DESIGN_STATE.params.minThickness);
-    if (vEl) vEl.textContent = `${DESIGN_STATE.params.minThickness.toFixed(2)} mm`;
-    onChange();
-  });
+}
+
+function scheduleLiveBottomsRebuild(onParamsChanged) {
+  if (typeof onParamsChanged === 'function') onParamsChanged();
+  if (DESIGN_STATE.currentWizardStep !== 'bottoms') return;
+  clearTimeout(rebuildTimer);
+  rebuildTimer = setTimeout(() => {
+    buildCrownBottomsSurfaceDataWasm(true, true);
+  }, 110);
+}
+
+export function bindCrownBottomsControls({ onParamsChanged } = {}) {
+  const onChange = () => scheduleLiveBottomsRebuild(onParamsChanged);
+
+  bindParamSlider('slider-cement-gap', 'val-cement-gap', DESIGN_STATE.params, 'cementGap', 'mm', onChange);
+  bindParamSlider('slider-border-width', 'val-border-width', DESIGN_STATE.params, 'borderWidth', 'mm', onChange);
+  bindParamSlider('slider-extra-cement-gap', 'val-extra-cement-gap', DESIGN_STATE.params, 'extraCementGap', 'mm', onChange);
+  bindParamSlider('slider-min-thick', 'val-min-thick', DESIGN_STATE.params, 'minThickness', 'mm', onParamsChanged);
+  bindParamSlider('slider-occ-min-thick', 'val-occ-min-thick', DESIGN_STATE.params, 'occlusalMinThickness', 'mm', onParamsChanged);
 }
