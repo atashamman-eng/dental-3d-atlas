@@ -1,10 +1,9 @@
 /* ==========================================================================
-   Step 6: Occlusal & Proximal Contacts Engine (v69 — Rust/WASM C1 Kernels)
-   - Unified `adaptContactsWithRustWasm`: runs DentCraft Rust/WASM C1 KernelTree
-     with 13-step anti-fold & min-thickness bisection simultaneously against
-     Mesial TriMesh, Distal TriMesh & Antagonist scan!
-   - Smooth Axial-Cone Occlusal Relief + C1 Proximal JS fallback for unmerged
-     outer shells during manual Step 4-6 editing
+   Step 6: Occlusal & Proximal Contacts Engine (v70 — Auto-Solid Rust C1)
+   - Fixes Step 6 workflow gap: if user taps `🤝 Proximal` or `✂️ Occ Cut`
+     before Step 7 `Merge Hollow`, auto-assembles the watertight Rust/WASM
+     solid first so Rust C1 KernelTree + 13-step anti-fold bisection runs!
+   - Seamless JS fallback if WASM solid assembly is unavailable
    - Perceptual Oklab Clinical & Carbon Paper Heatmaps + Touch Wall Probe
    ========================================================================== */
 
@@ -24,7 +23,8 @@ import {
   getActiveCrownMesh,
   ensureUnmergedOuterShell,
   buildVertexAdjacency,
-  applyWasmSolidToCrownMesh
+  applyWasmSolidToCrownMesh,
+  mergeHollowCrownWithIntaglio
 } from './crown.js';
 import {
   getDetectedNeighbours,
@@ -38,7 +38,7 @@ const probeVisualGroup = new THREE.Group();
 probeVisualGroup.name = 'WallProbeMarkers';
 scene.add(probeVisualGroup);
 
-let activeHeatmapLaw = 'clinical'; // 'clinical' | 'paper'
+let activeHeatmapLaw = 'clinical';
 
 // =========================================================================
 // Perceptual Oklab Color Interpolation (OccluView)
@@ -112,15 +112,16 @@ function sampleOklabRamp(signedDistMm, law) {
 }
 
 // =========================================================================
-// Rust/WASM C1 KernelTree Contact Adaptation (Anti-Fold + Min-Thickness)
+// Rust/WASM C1 KernelTree Contact Adaptation (Auto-Assembles Solid in Step 6)
 // =========================================================================
 export async function adaptContactsWithRustWasm({
   proximal = true,
   occlusal = true,
-  silent = false
+  silent = false,
+  autoAssemble = true
 } = {}) {
   const mesh = getActiveCrownMesh();
-  if (!mesh || !mesh.userData?.wasmSolidReady) return false;
+  if (!mesh) return false;
 
   const fdi = mesh.userData.fdi;
   let nbr = getDetectedNeighbours(fdi);
@@ -128,10 +129,22 @@ export async function adaptContactsWithRustWasm({
 
   const mesialTriMesh = proximal ? (nbr?.mesialTriMesh || null) : null;
   const distalTriMesh = proximal ? (nbr?.distalTriMesh || null) : null;
-  const antagMesh = occlusal ? (DESIGN_STATE.antagMesh || null) : null;
+  const antagMesh = occlusal ? (DESIGN_STATE.antagMesh || getAntagonistMeshes()?.[0] || null) : null;
 
   if (!mesialTriMesh && !distalTriMesh && !antagMesh) {
     return false;
+  }
+
+  // Ensure watertight Rust solid exists in WASM memory before running C1 contacts
+  if (!mesh.userData?.wasmSolidReady) {
+    if (!autoAssemble) return false;
+    if (!silent) {
+      showHintBanner('⏳ Assembling Rust/WASM solid for anti-fold C1 contact relief...', true, 1800);
+    }
+    const built = await mergeHollowCrownWithIntaglio(false);
+    if (!built || !mesh.userData?.wasmSolidReady) {
+      return false;
+    }
   }
 
   const mm = nbr?.mm || DESIGN_STATE.mmScale || 1.0;
@@ -323,12 +336,18 @@ export async function runOcclusalContactMap(autoCut = false, lawOverride = null,
     return true;
   }
 
-  // If cutting on an already Rust/WASM-built watertight solid, run Rust C1 occlusal relief!
+  // Primary path: run Rust C1 occlusal relief (auto-assembles solid if needed)
   let usedRustCut = false;
-  if (autoCut && mesh.userData?.wasmSolidReady) {
-    usedRustCut = await adaptContactsWithRustWasm({ proximal: false, occlusal: true, silent: true });
-  } else if (autoCut && mesh.userData?.hollowMerged) {
-    ensureUnmergedOuterShell(mesh);
+  if (autoCut) {
+    usedRustCut = await adaptContactsWithRustWasm({
+      proximal: false,
+      occlusal: true,
+      silent: true,
+      autoAssemble: true
+    });
+    if (!usedRustCut && mesh.userData?.hollowMerged) {
+      ensureUnmergedOuterShell(mesh);
+    }
   }
 
   activeHeatmapLaw = nextLaw;
@@ -488,11 +507,14 @@ export async function adaptProximalContactsToNeighbours(silent = false) {
     return false;
   }
 
-  // Primary path: if watertight solid is already built in Rust/WASM, use Rust C1 KernelTree!
-  if (mesh.userData?.wasmSolidReady) {
-    const ok = await adaptContactsWithRustWasm({ proximal: true, occlusal: false, silent });
-    if (ok) return true;
-  }
+  // Primary path: Rust C1 KernelTree (auto-assembles solid in Step 6 if not yet merged)
+  const rustOk = await adaptContactsWithRustWasm({
+    proximal: true,
+    occlusal: false,
+    silent,
+    autoAssemble: true
+  });
+  if (rustOk) return true;
 
   if (mesh.userData?.hollowMerged) {
     ensureUnmergedOuterShell(mesh);
