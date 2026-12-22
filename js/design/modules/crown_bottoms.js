@@ -1,19 +1,18 @@
 /* ==========================================================================
-   Step 3: Crown Bottoms / Intaglio Surface (v69 — Rust/WASM CDT Engine)
-   - Uses DentCraft Rust/WASM `inner_surface`:
-     1) Top-down raycast height-field -> 100% automatic Undercut Blockout
-     2) Constrained Delaunay Triangulation (`spade`) preserving exact margin
-     3) 3D surface Dijkstra distance -> Margin Seal + Cement Gap + Extra Occ Gap
-   - Renders classic Exocad Green (No Gap Seal) + Yellow (Cement Gap) shell
-   - Caches latest WASM InnerSurface for instant Step 4/7 solid assembly
+   Step 3: Crown Bottoms / Intaglio Surface (v70 — Rust/WASM CDT Engine)
+   - Imports `axisAnalysisRoot` directly from `./axis.js`
+   - Geometric margin-point hash in cache key (D-Pad nudges & ±0.05mm shifts
+     immediately invalidate cache and rebuild exact CDT Intaglio!)
+   - Exocad Green (Margin Seal) + Yellow (Cement Gap) + Gold (Extra Occ Gap)
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE, showHintBanner } from '../core/state.js';
 import { bindParamSlider } from '../core/params.js';
-import { axisAnalysisRoot, requestRender } from '../core/camera.js';
+import { requestRender } from '../core/camera.js';
 import { MARGIN_STATE, saveCurrentMarginEntry } from './margin.js';
 import {
+  axisAnalysisRoot,
   clearAxisAndBottomsVisuals,
   extractPrepDieSubmesh
 } from './axis.js';
@@ -22,15 +21,27 @@ import {
   wasmResultToGeometry
 } from '../wasm/wasm_client.js';
 
-let cachedInner = null; // { fdi, key, geometry, axis, center, t1, t2, mm, minDieH, maxDieH, boundaryIndices, meta, wasmReady }
+let cachedInner = null;
 let rebuildTimer = null;
 let activeReqToken = 0;
 
-function computeParamsKey(fdi, axis, marginLen) {
+function computeMarginHash(pts) {
+  if (!pts || pts.length === 0) return '0';
+  let sx = 0, sy = 0, sz = 0;
+  const step = Math.max(1, Math.floor(pts.length / 24));
+  for (let i = 0; i < pts.length; i += step) {
+    sx += pts[i].x * (i + 1);
+    sy += pts[i].y * (i + 1);
+    sz += pts[i].z * (i + 1);
+  }
+  return `${pts.length}_${sx.toFixed(2)}_${sy.toFixed(2)}_${sz.toFixed(2)}`;
+}
+
+function computeParamsKey(fdi, axis, marginPts) {
   const p = DESIGN_STATE.params;
   return [
     fdi,
-    marginLen,
+    computeMarginHash(marginPts),
     axis.x.toFixed(3), axis.y.toFixed(3), axis.z.toFixed(3),
     (p.cementGap ?? 0.05).toFixed(3),
     (p.borderWidth ?? 1.00).toFixed(3),
@@ -57,10 +68,6 @@ function buildExocadIntaglioColors(scalarsF32, sealGap, cementGap, extraOccGap) 
   const nV = scalarsF32.length;
   const colors = new Float32Array(nV * 3);
 
-  // Exocad signature colors:
-  // Margin Seal (0 gap): vibrant emerald green
-  // Cement Gap: bright clinical yellow
-  // Extra Occlusal Gap: warm amber-gold
   const green = [0.15, 0.84, 0.42];
   const yellow = [0.98, 0.80, 0.12];
   const amber = [0.98, 0.54, 0.12];
@@ -118,12 +125,6 @@ function displayIntaglioPreviewMesh(geo, scalarsF32, sealGap, cementGap, extraOc
   requestRender();
 }
 
-/**
- * Primary Rust/WASM Intaglio Builder (async).
- * Builds blockout-free CDT Intaglio in WASM memory (so `DentCraftEngine.last_inner`
- * stays bit-exact f64 for Step 4/7 `buildCrownSolidWasm`) and optionally renders
- * the Exocad Green/Yellow preview in Step 3.
- */
 export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, forceRebuild = false) {
   saveCurrentMarginEntry();
   const submesh = extractPrepDieSubmesh(null, 0.65);
@@ -136,9 +137,9 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
   const transitionWidth = 0.45;
   const extraOcclusalGap = Math.max(0.0, Number(p.extraCementGap ?? 0.08));
 
-  const key = computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts.length);
+  const key = computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts);
   if (!forceRebuild && cachedInner && cachedInner.key === key && cachedInner.wasmReady) {
-    if (showPreview) {
+    if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
       displayIntaglioPreviewMesh(
         cachedInner.geometry,
         cachedInner.scalarsF32,
@@ -153,7 +154,6 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
   const myToken = ++activeReqToken;
 
   try {
-    // 0.045mm grid step gives crisp clinical precision while running in ~0.25s on mobile
     let res = await buildInnerSurfaceWasm({
       submesh,
       marginPts: submesh.marginPts,
@@ -170,7 +170,6 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
 
     if (myToken !== activeReqToken) return cachedInner;
 
-    // Retry once with coarser gridStep if scan had extremely high noise
     if (!res?.ok) {
       res = await buildInnerSurfaceWasm({
         submesh,
@@ -222,9 +221,6 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
   return buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap);
 }
 
-/**
- * Lightweight JS fallback for synchronous callers or if WASM failed to initialize.
- */
 function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(submesh.positions), 3));
@@ -293,10 +289,6 @@ function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, c
   return cachedInner;
 }
 
-/**
- * Synchronous accessor (returns a clone of cached WASM Intaglio if ready,
- * otherwise builds the fast JS fallback immediately).
- */
 export function buildCrownBottomsSurfaceData(showPreview = false) {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   if (cachedInner && cachedInner.fdi === fdi && cachedInner.geometry) {
@@ -360,3 +352,6 @@ export function bindCrownBottomsControls({ onParamsChanged } = {}) {
   bindParamSlider('slider-min-thick', 'val-min-thick', DESIGN_STATE.params, 'minThickness', 'mm', onParamsChanged);
   bindParamSlider('slider-occ-min-thick', 'val-occ-min-thick', DESIGN_STATE.params, 'occlusalMinThickness', 'mm', onParamsChanged);
 }
+
+export const bindBottomsControls = bindCrownBottomsControls;
+export const updateCrownBottomsPreview = renderCrownBottomsPreview;
