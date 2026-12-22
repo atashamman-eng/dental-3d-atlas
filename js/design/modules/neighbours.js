@@ -1,21 +1,18 @@
 /* ==========================================================================
-   Proximal Neighbour Detection + Smart Peak Elevation Solver (v69)
-   Combines:
-   - Our FDI directional-cylindrical arch search
-   - DentCraft `inside_grown` (+0.8mm) die-exclusion & TriMesh extraction
-     for Rust `contacts.rs` C1 KernelTree contact adaptation
-   - DQ Dental CAD facing-normal filter (`minFacingCos`) + healthy neighbour
-     occlusal peak averaging (filters out adjacent prepared stumps < maxDieH+0.85mm
-     and applies clinical FDI anterior aesthetic offsets!)
+   Proximal Neighbour Detection + Smart Peak Elevation Solver (v70)
+   - Fixed 180° buccal/lingual flip on Left quadrants (21-28, 31-38):
+     `blDir` strictly preserves outward facial direction on BOTH sides!
+   - Uses `DESIGN_STATE.prepMesh` directly (zero `getPrepMesh` boot risk)
+   - Extracts Mesial & Distal TriMeshes for DentCraft Rust `contacts.rs`
+   - Smart healthy neighbour peak averaging + adjacent stump filter + FDI offsets
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE } from '../core/state.js';
 import { scene, requestRender } from '../core/camera.js';
-import { getPrepMesh } from '../core/loader.js';
 import { MARGIN_STATE } from './margin.js';
 
-const neighbourCache = new Map(); // fdi -> NeighbourData
+const neighbourCache = new Map();
 let previewGroup = null;
 let previewTimer = null;
 
@@ -65,17 +62,11 @@ function percentileSorted(arr, pct) {
   return sorted[idx];
 }
 
-/**
- * Estimates whole-arch orientation (arch front & right vector) from the jaw scan,
- * then resolves anatomical facial (BL) and mesial-distal (MD) unit directions
- * from the tooth's FDI quadrant & position.
- */
 function resolveArchFdiDirections(prepMesh, marginCenter, axis, fdi) {
   const ref = Math.abs(axis.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
   const t1 = new THREE.Vector3().crossVectors(ref, axis).normalize();
   const t2 = new THREE.Vector3().crossVectors(axis, t1).normalize();
 
-  // Compute full-arch centroid in the occlusal plane (horseshoe center lies lingual to every tooth!)
   prepMesh.updateMatrixWorld(true);
   const pos = prepMesh.geometry.attributes.position;
   const step = Math.max(1, Math.floor(pos.count / 4500));
@@ -90,57 +81,45 @@ function resolveArchFdiDirections(prepMesh, marginCenter, axis, fdi) {
   }
   if (nSamples > 0) archCenter.divideScalar(nSamples);
 
-  // Vector from arch center -> tooth points outward (facial / buccal) on any horseshoe arch!
+  // Outward facial/buccal vector from horseshoe arch centroid -> prepared tooth
   let blDir = marginCenter.clone().sub(archCenter);
   blDir.addScaledVector(axis, -blDir.dot(axis));
 
   if (blDir.lengthSq() > 4.0) {
     blDir.normalize();
   } else {
-    // Fallback for single-die / quadrant scans where archCenter ≈ marginCenter
     blDir.copy(t2);
   }
 
-  let mdDir = new THREE.Vector3().crossVectors(axis, blDir).normalize();
+  const outwardBl = blDir.clone();
+  let mdDir = new THREE.Vector3().crossVectors(axis, outwardBl).normalize();
 
-  // Ensure consistent mesial sign from FDI quadrant:
-  // Upper Right (1x) & Lower Left (3x) vs Upper Left (2x) & Lower Right (4x)
   const num = Number(fdi) || 16;
   const quad = Math.floor(num / 10);
   const isRightSide = quad === 1 || quad === 4;
   if (!isRightSide) mdDir.negate();
 
-  // Re-orthogonalize cleanly
+  // Re-orthogonalize while STRICTLY preserving outward facial/buccal orientation
   blDir.crossVectors(mdDir, axis).normalize();
+  if (blDir.dot(outwardBl) < 0) blDir.negate();
+
   return { mdDir, blDir };
 }
 
-/**
- * Clinical FDI anterior aesthetic height offset (mm) relative to the line
- * connecting the two adjacent healthy teeth.
- */
 function getFdiHeightOffsetMm(fdi) {
   const num = Number(fdi) || 16;
   const quad = Math.floor(num / 10);
   const digit = num % 10;
   const isUpper = quad === 1 || quad === 2;
 
-  if (digit === 2) return isUpper ? -0.55 : -0.10; // Lateral incisor sits slightly shorter than central-canine line
-  if (digit === 3) return isUpper ? +0.40 : +0.25; // Canine cusp rises slightly for canine guidance
+  if (digit === 2) return isUpper ? -0.55 : -0.10;
+  if (digit === 3) return isUpper ? +0.40 : +0.25;
   if (digit === 1) return isUpper ? +0.15 : 0.0;
-  return 0.0; // Premolars & Molars follow the Curve of Spee average cleanly
+  return 0.0;
 }
 
-/**
- * Main Neighbour Extractor:
- * 1. Isolates Mesial & Distal neighbour triangle submeshes (`mesialTriMesh`, `distalTriMesh`)
- *    for direct use in DentCraft Rust/WASM `adapt_contacts` (C1 KernelTree + 13-step bisection).
- * 2. Computes facing proximal gap width (DQ Dental CAD `minFacingCos` + 45%-90% contact band).
- * 3. Computes smart occlusal height target by averaging healthy neighbour peaks relative to `maxDieH`
- *    (automatically excluding adjacent prepared stumps!).
- */
 export function extractMesialDistalNeighbours(fdiOverride = null) {
-  const prepMesh = getPrepMesh() || DESIGN_STATE.prepMesh;
+  const prepMesh = DESIGN_STATE.prepMesh;
   const fdi = fdiOverride || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   const entry = fdi ? MARGIN_STATE.savedMargins.get(fdi) : null;
   const marginPts = entry?.denseMarginPolyline?.length >= 6
@@ -168,7 +147,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
 
   const { mdDir, blDir } = resolveArchFdiDirections(prepMesh, marginCenter, axis, fdi);
 
-  // Compute margin bounding extents in (mdDir, blDir, axis)
   let minMarginH = Infinity, maxMarginH = -Infinity;
   let minMarginMD = Infinity, maxMarginMD = -Infinity;
   let minMarginBL = Infinity, maxMarginBL = -Infinity;
@@ -177,7 +155,7 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
   const polyV = new Float64Array(denseMargin.length);
   const grownU = new Float64Array(denseMargin.length);
   const grownV = new Float64Array(denseMargin.length);
-  const growWorld = 0.80 * mm; // DentCraft `MARGIN_GROW_MM`
+  const growWorld = 0.80 * mm;
 
   for (let i = 0; i < denseMargin.length; i++) {
     const rel = denseMargin[i].clone().sub(marginCenter);
@@ -221,7 +199,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
   const e2 = new THREE.Vector3();
   const fNorm = new THREE.Vector3();
 
-  // Submesh builders for Mesial (+md) and Distal (-md)
   const makeSubmeshBuilder = () => ({ remap: new Map(), pos: [], idx: [] });
   const mBuild = makeSubmeshBuilder();
   const dBuild = makeSubmeshBuilder();
@@ -266,13 +243,11 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
     if (Math.abs(md) > mdMaxReach || Math.abs(bl) > blCorridorHalf) continue;
     if (h < minMarginH - 1.5 * mm || h > maxNbrH) continue;
 
-    // Track exact stump peak elevation (`maxDieH`) inside the un-grown margin polygon
     if (h >= minMarginH - 0.4 * mm && pointInPoly2D(md, bl, polyU, polyV)) {
       if (h > maxDieH) maxDieH = h;
       continue;
     }
 
-    // Exclude die cuff (+0.80mm) and deep gingiva
     if (h < minNbrH) continue;
     if (pointInPoly2D(md, bl, grownU, grownV)) continue;
 
@@ -287,7 +262,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
     const distFromMarginEdge = isMesialSide ? (md - maxMarginMD) : (minMarginMD - md);
     if (distFromMarginEdge < 0.35 * mm || distFromMarginEdge > 6.8 * mm) continue;
 
-    // DQ Dental CAD facing-normal filter: keep triangles facing the prep OR occlusal cusps
     const facingCos = isMesialSide ? -fNorm.dot(mdDir) : fNorm.dot(mdDir);
     const upCos = fNorm.dot(axis);
     if (facingCos < 0.06 && upCos < 0.30) continue;
@@ -308,19 +282,16 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
     }
   }
 
-  // Evaluate each side's occlusal peak (97th percentile = immune to scan noise spikes)
   const hasMesialMesh = mBuild.idx.length >= 24;
   const hasDistalMesh = dBuild.idx.length >= 24;
 
   const mesialPeakH = hasMesialMesh ? percentileSorted(mesialAllH, 0.97) : null;
   const distalPeakH = hasDistalMesh ? percentileSorted(distalAllH, 0.97) : null;
 
-  // Clinical Stump Filter: an adjacent prepared die is typically near or below `maxDieH + 0.85mm`
   const healthyThresholdH = maxDieH + 0.85 * mm;
   const mesialHealthy = mesialPeakH !== null && mesialPeakH >= healthyThresholdH;
   const distalHealthy = distalPeakH !== null && distalPeakH >= healthyThresholdH;
 
-  // Compute Smart Target Occlusal Elevation (average of healthy neighbour peaks + FDI aesthetic offset)
   const fdiOffsetMm = getFdiHeightOffsetMm(fdi);
   const minOccThickMm = Math.max(0.95, Number(DESIGN_STATE.params.occlusalMinThickness ?? 1.00));
   const safetyFloorH = maxDieH + minOccThickMm * mm;
@@ -343,7 +314,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
   const smartTargetTopH = Math.max(safetyFloorH, rawTargetTopH);
   const smartTargetTopMm = smartTargetTopH / mm;
 
-  // Compute Mesial-Distal gap width & horizontal center offset (10th percentile of facing walls)
   const mesialWallMD = mesialFacingMD.length >= 8
     ? percentileSorted(mesialFacingMD, 0.12)
     : (hasMesialMesh ? maxMarginMD + 2.2 * mm : null);
@@ -362,7 +332,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
     gapWidthWorld = Math.max(gapWidthWorld, 2.0 * Math.abs(distalWallMD));
   }
 
-  // Estimate bucco-lingual arch width from neighbours (clamped safely)
   let blWidthMm = (maxMarginBL - minMarginBL) / mm + 1.4;
   if (nbrBLValues.length >= 20) {
     const p10 = percentileSorted(nbrBLValues, 0.08);
@@ -373,7 +342,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
     }
   }
 
-  // Optional gentle MD tilt vector along the line connecting both healthy neighbour peaks
   let mdTiltRad = 0;
   if (mesialHealthy && distalHealthy && mesialWallMD !== null && distalWallMD !== null) {
     const spanMD = Math.max(4.0 * mm, (mesialWallMD - distalWallMD) + 3.0 * mm);
@@ -431,10 +399,6 @@ export function extractMesialDistalNeighbours(fdiOverride = null) {
   return result;
 }
 
-/**
- * Briefly highlights extracted Mesial (Cyan) & Distal (Violet) neighbour surfaces
- * so the designer can visually verify neighbour isolation.
- */
 export function flashNeighbourPreview(nbr, durationMs = 1800) {
   clearNeighbourPreview();
   if (!nbr || (!nbr.mesialTriMesh && !nbr.distalTriMesh)) return;
