@@ -1,200 +1,428 @@
 /* ==========================================================================
-   Step 7: Final QC Summary & Winding-Safe Manufacturing Exporter (v65.1)
+   Step 7: Rust/WASM Structural QC Gates, Solo View & 1:1 mm Export (v69)
+   - Runs real DentCraft Rust/WASM `qc_check_mesh` (Watertight, Manifold,
+     Consistent Orientation, Open Loops, Signed Volume mm³ & Min Thickness)
+   - Auto-merges hollow watertight solid before STL/GLB export if needed
+   - Exports exact 1:1 millimeter binary STL, GLB & Lab Order JSON w/ QC report
    ========================================================================== */
 
 import * as THREE from 'three';
+import { STLExporter } from 'three/addons/exporters/STLExporter.js';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
-import { DESIGN_STATE, getActiveLibrary, showHintBanner, showToast } from '../core/state.js';
-import { getMaterialPreset } from '../core/materials.js';
-import { restorationsRoot } from '../core/camera.js';
+import {
+  DESIGN_STATE,
+  getActiveLibrary,
+  showHintBanner,
+  showToast
+} from '../core/state.js';
+import {
+  scene,
+  restorationsRoot,
+  axisAnalysisRoot,
+  requestRender
+} from '../core/camera.js';
+import { getPrepMesh, getAntagonistMeshes } from '../core/loader.js';
 import { MARGIN_STATE } from './margin.js';
+import {
+  getActiveCrownMesh,
+  getAllCrownMeshes,
+  enforceMinimumCrownThickness,
+  mergeHollowCrownWithIntaglio,
+  detachCrownGizmo
+} from './crown.js';
+import {
+  qcCheckMeshWasm,
+  getWasmRuntimeMode
+} from '../wasm/wasm_client.js';
 
-const gltfExporter = new GLTFExporter();
+let isSoloMode = false;
+let lastQcReport = null; // { fdi, pass, is_closed, is_oriented, non_manifold_edges, open_boundary_loops, signed_volume_mm3, triangles, ... }
+let qcReqSeq = 0;
 
 function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 1500);
 }
 
-function buildSafeBaseFilename() {
-  const safeCase = (DESIGN_STATE.caseName || 'DentalCAD').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const fdiNum = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 16;
-  return `${safeCase}_FDI_${fdiNum}_${DESIGN_STATE.materialId}`;
+function getSafeCaseName() {
+  const raw = document.getElementById('db-case-name')?.value || DESIGN_STATE.caseName || 'Case_001';
+  return raw.trim().replace(/[^\w\-]+/g, '_') || 'Case_001';
 }
 
-export function refreshExportQcSummary() {
-  const el = document.getElementById('export-qc-summary');
-  if (!el) return;
+function countTotalTriangles(meshes) {
+  let total = 0;
+  for (let i = 0; i < meshes.length; i++) {
+    const geo = meshes[i]?.geometry;
+    if (!geo) continue;
+    total += geo.index
+      ? Math.floor(geo.index.count / 3)
+      : Math.floor((geo.attributes?.position?.count || 0) / 3);
+  }
+  return total;
+}
 
-  let tris = 0;
-  let meshCount = 0;
-  let adaptedCount = 0;
-  let thickCount = 0;
-  let hollowCount = 0;
-
-  restorationsRoot.traverse(obj => {
-    if (obj.isMesh && obj.geometry?.attributes?.position) {
-      meshCount++;
-      const g = obj.geometry;
-      tris += g.index ? Math.floor(g.index.count / 3) : Math.floor(g.attributes.position.count / 3);
-      if (obj.userData?.adapted) adaptedCount++;
-      if (obj.userData?.thicknessChecked) thickCount++;
-      if (obj.userData?.hollowMerged) hollowCount++;
-    }
-  });
-
-  if (meshCount === 0) {
-    el.innerHTML = '⚠️ No restoration placed yet. Go back to <b>Anatomy</b> step to place and adapt your tooth.';
-    return;
+/**
+ * Runs exact Rust/WASM structural QC gates on the active crown mesh and updates
+ * both the top `#qc-status-bar` and Step 7 `#export-qc-summary`.
+ */
+export async function runExportQCCheck(showBanner = false) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh) {
+    lastQcReport = null;
+    updateExportQCSummary();
+    return null;
   }
 
-  const mat = getMaterialPreset(DESIGN_STATE.materialId);
-  const lib = getActiveLibrary();
-  const badges = [
-    adaptedCount > 0 ? '✅ Margin' : '⚠️ Margin',
-    thickCount > 0 ? '🛡️ Min Thick' : '○ Thick',
-    hollowCount > 0 ? '✨ Hollow Merged' : '○ Solid Shell'
-  ].join(' • ');
+  const token = ++qcReqSeq;
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
 
-  el.innerHTML =
-    `<b>Units Ready:</b> ${meshCount} mesh(es) • <b>${tris.toLocaleString()} Triangles</b><br/>` +
-    `<b>QC Checks:</b> ${badges}<br/>` +
-    `<b>Material:</b> ${mat.name} (Gap ${Math.round(DESIGN_STATE.params.cementGap * 1000)}µm • Seal ${DESIGN_STATE.params.borderWidth.toFixed(2)}mm • ${lib.name.split('(')[0].trim()})`;
-}
+  try {
+    const qc = await qcCheckMeshWasm(mesh, mm);
+    if (token !== qcReqSeq) return lastQcReport;
 
-export function exportRestorationSTL() {
-  if (restorationsRoot.children.length === 0) {
-    showHintBanner('⚠️ Place a restoration before exporting STL!', true, 2400);
-    return;
-  }
+    if (qc?.ok) {
+      lastQcReport = {
+        ...qc,
+        fdi: mesh.userData?.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi,
+        wasmSolid: Boolean(mesh.userData?.wasmSolidReady),
+        minThicknessMm: Number.isFinite(mesh.userData?.wasmMeta?.min_thickness)
+          ? Number(mesh.userData.wasmMeta.min_thickness)
+          : null
+      };
+      updateExportQCSummary();
 
-  let totalTriangles = 0;
-  const meshList = [];
-  restorationsRoot.updateMatrixWorld(true);
-  restorationsRoot.traverse(obj => {
-    if (obj.isMesh && obj.geometry?.attributes?.position) {
-      const g = obj.geometry;
-      totalTriangles += g.index ? Math.floor(g.index.count / 3) : Math.floor(g.attributes.position.count / 3);
-      meshList.push(obj);
-    }
-  });
-
-  const arrayBuffer = new ArrayBuffer(84 + totalTriangles * 50);
-  const view = new DataView(arrayBuffer);
-
-  const headerStr = `DentalCAD ${DESIGN_STATE.materialId.toUpperCase()} - ${DESIGN_STATE.caseName}`;
-  for (let i = 0; i < 80; i++) view.setUint8(i, i < headerStr.length ? headerStr.charCodeAt(i) : 0);
-  view.setUint32(80, totalTriangles, true);
-
-  let offset = 84;
-  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
-  const cb = new THREE.Vector3(), ab = new THREE.Vector3();
-
-  meshList.forEach(mesh => {
-    const g = mesh.geometry;
-    const pos = g.attributes.position;
-    const idx = g.index;
-    const matWorld = mesh.matrixWorld;
-    const flipWinding = matWorld.determinant() < 0;
-    const count = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
-
-    for (let t = 0; t < count; t++) {
-      const i0 = idx ? idx.getX(t * 3) : t * 3;
-      const i1 = idx ? idx.getX(t * 3 + (flipWinding ? 2 : 1)) : t * 3 + (flipWinding ? 2 : 1);
-      const i2 = idx ? idx.getX(t * 3 + (flipWinding ? 1 : 2)) : t * 3 + (flipWinding ? 1 : 2);
-
-      vA.fromBufferAttribute(pos, i0).applyMatrix4(matWorld);
-      vB.fromBufferAttribute(pos, i1).applyMatrix4(matWorld);
-      vC.fromBufferAttribute(pos, i2).applyMatrix4(matWorld);
-
-      cb.subVectors(vC, vB);
-      ab.subVectors(vA, vB);
-      cb.cross(ab).normalize();
-
-      view.setFloat32(offset, cb.x, true); offset += 4;
-      view.setFloat32(offset, cb.y, true); offset += 4;
-      view.setFloat32(offset, cb.z, true); offset += 4;
-
-      view.setFloat32(offset, vA.x, true); offset += 4;
-      view.setFloat32(offset, vA.y, true); offset += 4;
-      view.setFloat32(offset, vA.z, true); offset += 4;
-
-      view.setFloat32(offset, vB.x, true); offset += 4;
-      view.setFloat32(offset, vB.y, true); offset += 4;
-      view.setFloat32(offset, vB.z, true); offset += 4;
-
-      view.setFloat32(offset, vC.x, true); offset += 4;
-      view.setFloat32(offset, vC.y, true); offset += 4;
-      view.setFloat32(offset, vC.z, true); offset += 4;
-
-      view.setUint16(offset, 0, true); offset += 2;
-    }
-  });
-
-  const filename = `${buildSafeBaseFilename()}.stl`;
-  triggerBlobDownload(new Blob([arrayBuffer], { type: 'application/octet-stream' }), filename);
-  showHintBanner(`💾 <b>${filename}</b> (${totalTriangles.toLocaleString()} Tris) exported!`, true, 3400);
-}
-
-export function exportRestorationGLB() {
-  if (restorationsRoot.children.length === 0) {
-    showHintBanner('⚠️ Place a restoration before exporting GLB!', true, 2400);
-    return;
-  }
-
-  const expGroup = new THREE.Group();
-  restorationsRoot.updateMatrixWorld(true);
-  restorationsRoot.traverse(obj => {
-    if (obj.isMesh && obj.geometry) {
-      const clonedGeo = obj.geometry.clone();
-      clonedGeo.applyMatrix4(obj.matrixWorld);
-      if (obj.matrixWorld.determinant() < 0 && clonedGeo.index) {
-        const arr = clonedGeo.index.array;
-        for (let i = 0; i < arr.length; i += 3) {
-          const tmp = arr[i + 1]; arr[i + 1] = arr[i + 2]; arr[i + 2] = tmp;
+      if (showBanner) {
+        if (lastQcReport.pass) {
+          showHintBanner(
+            `✅ <b>QC PASS (Watertight &amp; Manifold)</b> — Vol ${lastQcReport.signed_volume_mm3.toFixed(1)} mm³ • ${lastQcReport.triangles.toLocaleString()} tris`,
+            true,
+            3400
+          );
+        } else {
+          showHintBanner(
+            `⚠️ <b>QC Warning:</b> Open loops: ${lastQcReport.open_boundary_loops}, Non-manifold: ${lastQcReport.non_manifold_edges} — tap <b>Merge Hollow</b>`,
+            true,
+            3600
+          );
         }
       }
-      expGroup.add(new THREE.Mesh(clonedGeo, new THREE.MeshStandardMaterial()));
+      return lastQcReport;
+    }
+  } catch (err) {
+    console.warn('[QC WASM] Check failed:', err);
+  }
+
+  updateExportQCSummary();
+  return null;
+}
+
+export function updateExportQCSummary() {
+  const meshes = getAllCrownMeshes();
+  const active = getActiveCrownMesh();
+  const summaryEl = document.getElementById('export-qc-summary');
+  const qcBarEl = document.getElementById('qc-status-bar');
+
+  const fdi = active?.userData?.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const hasMargin = Boolean(
+    (fdi && MARGIN_STATE.savedMargins.get(fdi)?.controlPoints?.length >= 3) ||
+    MARGIN_STATE.controlPoints?.length >= 3
+  );
+  const isThickOk = Boolean(active?.userData?.thicknessChecked);
+  const isHollow = Boolean(active?.userData?.hollowMerged);
+  const qcMatches = Boolean(lastQcReport && lastQcReport.fdi === fdi && active);
+  const isWatertight = qcMatches ? Boolean(lastQcReport.is_closed && lastQcReport.open_boundary_loops === 0) : false;
+  const isManifold = qcMatches ? Boolean(lastQcReport.non_manifold_edges === 0 && lastQcReport.is_oriented) : false;
+
+  const minThickVal = qcMatches && lastQcReport.minThicknessMm !== null
+    ? ` (${lastQcReport.minThicknessMm.toFixed(2)}mm)`
+    : '';
+
+  if (qcBarEl) {
+    const engineMode = getWasmRuntimeMode();
+    const engineTag = engineMode === 'worker' || engineMode === 'direct' ? '🦀 WASM' : 'JS';
+    const wtBadge = isHollow
+      ? (qcMatches ? (isWatertight && isManifold ? '✅ Watertight' : '⚠️ Check Shell') : '⏳ QC')
+      : '○ Hollow';
+    qcBarEl.innerHTML =
+      `<span>${hasMargin ? '✅' : '○'} Margin</span>` +
+      `<span>${isThickOk ? '✅' : '○'} Thick${minThickVal}</span>` +
+      `<span>${wtBadge}</span>` +
+      `<span style="opacity:0.85;">${engineTag}</span>`;
+  }
+
+  if (!summaryEl) return;
+
+  if (meshes.length === 0) {
+    summaryEl.innerHTML = 'No restorations built yet — place a tooth in <b>Step 4 (Anatomy)</b> and tap <b>Merge Hollow</b>.';
+    return;
+  }
+
+  const tris = countTotalTriangles(meshes);
+  const lib = getActiveLibrary();
+  const gapUm = Math.round((Number(DESIGN_STATE.params?.cementGap ?? 0.05)) * 1000);
+  const sealMm = Number(DESIGN_STATE.params?.borderWidth ?? 1.00).toFixed(2);
+  const matName = DESIGN_STATE.materialName || DESIGN_STATE.selectedMaterial || 'Zirconia Multilayer';
+
+  const solidBadge = isHollow
+    ? (qcMatches
+      ? (lastQcReport.pass
+        ? `✅ Watertight (${lastQcReport.signed_volume_mm3.toFixed(0)}mm³)`
+        : `⚠️ Open(${lastQcReport.open_boundary_loops})/NM(${lastQcReport.non_manifold_edges})`)
+      : '✅ Solid Shell')
+    : '○ Solid Shell';
+
+  const engineSuffix = active?.userData?.wasmSolidReady ? ' • 🦀 Rust/WASM' : '';
+
+  summaryEl.innerHTML =
+    `<div><b>Units Ready:</b> ${meshes.length} mesh(es) • ${tris.toLocaleString()} Triangles${engineSuffix}</div>` +
+    `<div><b>QC Checks:</b> ${hasMargin ? '✅' : '○'} Margin • ${isThickOk ? '✅' : '○'} Thick${minThickVal} • ${solidBadge}</div>` +
+    `<div><b>Material:</b> ${matName} (Gap ${gapUm}µm • Seal ${sealMm}mm • ${lib?.name?.split('(')[0]?.trim() || 'Library'})</div>`;
+}
+
+/**
+ * Toggles Solo Restoration inspection mode (hides Prep, Antagonist & margin guides
+ * so the designer can inspect the intaglio cavity and emergence collar from underneath).
+ */
+export function toggleSoloCrownView(forceState = null) {
+  isSoloMode = forceState !== null ? Boolean(forceState) : !isSoloMode;
+
+  const prep = getPrepMesh() || DESIGN_STATE.prepMesh;
+  if (prep) prep.visible = !isSoloMode;
+
+  const antags = getAntagonistMeshes() || [];
+  antags.forEach(m => { if (m) m.visible = !isSoloMode; });
+  if (DESIGN_STATE.antagMesh) DESIGN_STATE.antagMesh.visible = !isSoloMode;
+
+  if (axisAnalysisRoot) axisAnalysisRoot.visible = !isSoloMode;
+
+  // Hide margin lines / helper groups while keeping lights & restorationsRoot visible
+  scene.children.forEach((child) => {
+    if (!child || child === restorationsRoot || child.isLight || child.isCamera) return;
+    if (child.name && /margin|guide|probe|neighbour|preview/i.test(child.name)) {
+      child.visible = !isSoloMode;
     }
   });
 
-  gltfExporter.parse(
-    expGroup,
-    (result) => {
-      const filename = `${buildSafeBaseFilename()}.glb`;
-      triggerBlobDownload(new Blob([result], { type: 'model/gltf-binary' }), filename);
-      showToast(`📦 Exported ${filename}`);
-    },
-    () => showToast('❌ GLB export failed'),
-    { binary: true }
-  );
+  if (isSoloMode) {
+    detachCrownGizmo();
+  }
+
+  const btnStep7 = document.getElementById('btn-solo-crown');
+  if (btnStep7) {
+    btnStep7.classList.toggle('active', isSoloMode);
+    btnStep7.textContent = isSoloMode ? '🦷 Show Scene' : '👑 Solo View';
+  }
+  const btnLayer = document.getElementById('layer-solo-crown');
+  if (btnLayer) {
+    btnLayer.classList.toggle('active', isSoloMode);
+    btnLayer.textContent = isSoloMode
+      ? '🦷 Show All Scans & Margin'
+      : '👑 Solo Restoration (Hide All Scans)';
+  }
+
+  requestRender();
+  return isSoloMode;
 }
 
-export function exportCaseJSON() {
+function buildNormalizedExportGroup(meshes) {
+  const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+  const inv = 1.0 / (mm || 1.0);
+  const group = new THREE.Group();
+  const disposables = [];
+
+  for (let i = 0; i < meshes.length; i++) {
+    const src = meshes[i];
+    if (!src?.geometry?.attributes?.position) continue;
+    src.updateMatrixWorld(true);
+
+    const g = src.geometry.clone();
+    g.applyMatrix4(src.matrixWorld);
+    if (Math.abs(inv - 1.0) > 1e-4) {
+      g.scale(inv, inv, inv);
+    }
+    if (g.attributes.color) g.deleteAttribute('color');
+    g.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({ color: 0xf4f1ea, roughness: 0.35 });
+    const clone = new THREE.Mesh(g, mat);
+    clone.name = src.name || `Restoration_${i + 1}`;
+    group.add(clone);
+    disposables.push(g, mat);
+  }
+
+  return {
+    group,
+    dispose: () => disposables.forEach(d => d?.dispose?.())
+  };
+}
+
+export async function exportAllRestorationsSTL() {
+  const meshes = getAllCrownMeshes();
+  if (meshes.length === 0) {
+    showHintBanner('⚠️ No crown built yet — design a crown first!', true, 2400);
+    return false;
+  }
+
+  const active = getActiveCrownMesh();
+  if (active && !active.userData?.hollowMerged) {
+    showHintBanner('⏳ Merging watertight hollow crown (Rust/WASM) before STL export...', true, 2500);
+    await mergeHollowCrownWithIntaglio(false);
+  }
+
+  const qc = await runExportQCCheck(false);
+  const { group, dispose } = buildNormalizedExportGroup(getAllCrownMeshes());
+
+  try {
+    const exporter = new STLExporter();
+    const binary = exporter.parse(group, { binary: true });
+    const blob = new Blob([binary], { type: 'application/octet-stream' });
+    const fdi = active?.userData?.fdi || 'ALL';
+    const fname = `${getSafeCaseName()}_#${fdi}_Crown.stl`;
+    triggerBlobDownload(blob, fname);
+
+    if (qc?.ok && !qc.pass) {
+      showHintBanner(
+        `💾 Exported <b>${fname}</b> (⚠️ Open loops: ${qc.open_boundary_loops}, NM: ${qc.non_manifold_edges})`,
+        true,
+        4000
+      );
+    } else {
+      const volTxt = qc?.ok ? ` • Watertight ${qc.signed_volume_mm3.toFixed(1)}mm³` : '';
+      showToast(`💾 Exported ${fname}${volTxt}`);
+    }
+    return true;
+  } catch (err) {
+    console.error('[Export STL] Error:', err);
+    showHintBanner(`❌ STL Export failed: ${err?.message || err}`, true, 3200);
+    return false;
+  } finally {
+    dispose();
+  }
+}
+
+export async function exportAllRestorationsGLB() {
+  const meshes = getAllCrownMeshes();
+  if (meshes.length === 0) {
+    showHintBanner('⚠️ No crown built yet — design a crown first!', true, 2400);
+    return false;
+  }
+
+  const active = getActiveCrownMesh();
+  if (active && !active.userData?.hollowMerged) {
+    await mergeHollowCrownWithIntaglio(false);
+    await runExportQCCheck(false);
+  }
+
+  const { group, dispose } = buildNormalizedExportGroup(getAllCrownMeshes());
+  const exporter = new GLTFExporter();
+
+  return new Promise((resolve) => {
+    exporter.parse(
+      group,
+      (glb) => {
+        try {
+          const blob = new Blob([glb], { type: 'model/gltf-binary' });
+          const fdi = active?.userData?.fdi || 'ALL';
+          const fname = `${getSafeCaseName()}_#${fdi}_Crown.glb`;
+          triggerBlobDownload(blob, fname);
+          showToast(`📦 Exported ${fname}`);
+          resolve(true);
+        } finally {
+          dispose();
+        }
+      },
+      (err) => {
+        dispose();
+        console.error('[Export GLB] Error:', err);
+        showHintBanner(`❌ GLB Export failed: ${err?.message || err}`, true, 3200);
+        resolve(false);
+      },
+      { binary: true }
+    );
+  });
+}
+
+export async function exportLabOrderJSON() {
+  const active = getActiveCrownMesh();
+  if (active && !lastQcReport) {
+    await runExportQCCheck(false);
+  }
+
+  const lib = getActiveLibrary();
   const payload = {
-    caseName: DESIGN_STATE.caseName,
-    timestamp: new Date().toISOString(),
-    restorationMode: DESIGN_STATE.restorationMode,
-    materialId: DESIGN_STATE.materialId,
-    libraryId: DESIGN_STATE.selectedLibId,
-    orderTeeth: DESIGN_STATE.orderTeeth,
-    bridgeLinks: Array.from(DESIGN_STATE.bridgeLinks),
-    parameters: DESIGN_STATE.params
+    schema: 'DentalCAD.LabOrder.v69',
+    exportedAt: new Date().toISOString(),
+    caseName: getSafeCaseName(),
+    engine: {
+      geometryCore: 'DentCraft Rust/WASM (f64 CDT + C1 Kernels)',
+      runtimeMode: getWasmRuntimeMode()
+    },
+    orderTeeth: DESIGN_STATE.orderTeeth || {},
+    library: lib ? { id: lib.id, name: lib.name } : null,
+    clinicalParams: { ...(DESIGN_STATE.params || {}) },
+    qcReport: lastQcReport || null
   };
 
-  const filename = `${buildSafeBaseFilename()}_Order.json`;
-  triggerBlobDownload(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), filename);
-  showToast(`🧾 Exported ${filename}`);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const fname = `${getSafeCaseName()}_LabOrder.json`;
+  triggerBlobDownload(blob, fname);
+  showToast(`🧾 Exported ${fname}`);
+  return true;
 }
 
 export function bindExportControls() {
-  document.getElementById('btn-export-stl-all')?.addEventListener('click', exportRestorationSTL);
-  document.getElementById('btn-export-glb')?.addEventListener('click', exportRestorationGLB);
-  document.getElementById('btn-export-json')?.addEventListener('click', exportCaseJSON);
+  document.getElementById('btn-enforce-thickness')?.addEventListener('click', async () => {
+    enforceMinimumCrownThickness(true);
+    await runExportQCCheck(false);
+  });
+
+  document.getElementById('btn-merge-hollow')?.addEventListener('click', async () => {
+    const ok = await mergeHollowCrownWithIntaglio(true);
+    if (ok) {
+      await runExportQCCheck(true);
+    } else {
+      updateExportQCSummary();
+    }
+  });
+
+  document.getElementById('btn-solo-crown')?.addEventListener('click', () => {
+    toggleSoloCrownView();
+  });
+
+  document.getElementById('layer-solo-crown')?.addEventListener('click', () => {
+    toggleSoloCrownView();
+  });
+
+  document.getElementById('btn-export-stl-all')?.addEventListener('click', () => {
+    exportAllRestorationsSTL();
+  });
+
+  document.getElementById('btn-export-glb')?.addEventListener('click', () => {
+    exportAllRestorationsGLB();
+  });
+
+  document.getElementById('btn-export-json')?.addEventListener('click', () => {
+    exportLabOrderJSON();
+  });
+
+  updateExportQCSummary();
 }
+
+// Compatibility aliases so existing `main.js` imports never break
+export const bindExporterControls = bindExportControls;
+export const refreshExportSummary = updateExportQCSummary;
+export const updateQCBar = updateExportQCSummary;
+export const exportAllSTL = exportAllRestorationsSTL;
+export const exportSTL = exportAllRestorationsSTL;
+export const exportGLB = exportAllRestorationsGLB;
+export const exportOrderJSON = exportLabOrderJSON;
+export const setSoloCrownView = toggleSoloCrownView;
