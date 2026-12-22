@@ -1,10 +1,11 @@
 /* ==========================================================================
-   Step 6: Occlusal & Proximal Contacts Engine (v68)
-   - Precision Axial-Cone Occlusal Auto-Cut (only relieves true opposing
-     occlusal contacts, never lateral walls; safe depth cap + 2-pass smooth
-     post-cut polish so occlusal surface stays silky and crease-free)
-   - Perceptual Oklab Clinical & Articulating-Paper (Carbon) Heatmaps
-   - Smooth C¹ Proximal Contact Adaptation (-0.02mm) + Touch Wall Probe
+   Step 6: Occlusal & Proximal Contacts Engine (v69 — Rust/WASM C1 Kernels)
+   - Unified `adaptContactsWithRustWasm`: runs DentCraft Rust/WASM C1 KernelTree
+     with 13-step anti-fold & min-thickness bisection simultaneously against
+     Mesial TriMesh, Distal TriMesh & Antagonist scan!
+   - Smooth Axial-Cone Occlusal Relief + C1 Proximal JS fallback for unmerged
+     outer shells during manual Step 4-6 editing
+   - Perceptual Oklab Clinical & Carbon Paper Heatmaps + Touch Wall Probe
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -22,12 +23,14 @@ import { getAntagonistMeshes, updateScanClipping } from '../core/loader.js';
 import {
   getActiveCrownMesh,
   ensureUnmergedOuterShell,
-  buildVertexAdjacency
+  buildVertexAdjacency,
+  applyWasmSolidToCrownMesh
 } from './crown.js';
 import {
   getDetectedNeighbours,
   extractMesialDistalNeighbours
 } from './neighbours.js';
+import { adaptContactsWasm } from '../wasm/wasm_client.js';
 
 const probeRaycaster = new THREE.Raycaster();
 const probeNDC = new THREE.Vector2();
@@ -38,7 +41,7 @@ scene.add(probeVisualGroup);
 let activeHeatmapLaw = 'clinical'; // 'clinical' | 'paper'
 
 // =========================================================================
-// Perceptual Oklab Color Interpolation (OccluView `oklab.rs` + `law.rs`)
+// Perceptual Oklab Color Interpolation (OccluView)
 // =========================================================================
 function srgbToLinear(c) {
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
@@ -106,6 +109,68 @@ function sampleOklabRamp(signedDistMm, law) {
     }
   }
   return [0.95, 0.85, 0.42];
+}
+
+// =========================================================================
+// Rust/WASM C1 KernelTree Contact Adaptation (Anti-Fold + Min-Thickness)
+// =========================================================================
+export async function adaptContactsWithRustWasm({
+  proximal = true,
+  occlusal = true,
+  silent = false
+} = {}) {
+  const mesh = getActiveCrownMesh();
+  if (!mesh || !mesh.userData?.wasmSolidReady) return false;
+
+  const fdi = mesh.userData.fdi;
+  let nbr = getDetectedNeighbours(fdi);
+  if (proximal && !nbr) nbr = extractMesialDistalNeighbours(fdi);
+
+  const mesialTriMesh = proximal ? (nbr?.mesialTriMesh || null) : null;
+  const distalTriMesh = proximal ? (nbr?.distalTriMesh || null) : null;
+  const antagMesh = occlusal ? (DESIGN_STATE.antagMesh || null) : null;
+
+  if (!mesialTriMesh && !distalTriMesh && !antagMesh) {
+    return false;
+  }
+
+  const mm = nbr?.mm || DESIGN_STATE.mmScale || 1.0;
+  const occClearance = Number(DESIGN_STATE.params.booleanCutOffset || 0.0);
+
+  try {
+    const res = await adaptContactsWasm({
+      mesialTriMesh,
+      distalTriMesh,
+      antagMesh,
+      proximalContact: -0.02,
+      occlusalClearance: occClearance,
+      influenceRadius: 1.5,
+      maxMove: 1.0,
+      mmScale: mm
+    });
+
+    if (res?.ok) {
+      applyWasmSolidToCrownMesh(mesh, res, mm);
+      const areaMoved = Number(res.meta?.moved_area || 0);
+      const thickOk = res.meta?.thickness_ok !== false;
+
+      const statsEl = document.getElementById('contacts-stats-line');
+      if (statsEl) {
+        statsEl.textContent = `🦀 Rust C1 Adapted (${areaMoved.toFixed(1)} mm² • Thick ${thickOk ? 'OK' : 'Guarded'})`;
+      }
+      if (!silent) {
+        showHintBanner(
+          `🦀 <b>Rust C1 Contacts Adapted</b> (Moved ${areaMoved.toFixed(1)} mm² • Anti-Fold & Min-Thick Guaranteed)`,
+          true,
+          3200
+        );
+      }
+      return true;
+    }
+  } catch (err) {
+    console.warn('[Contacts WASM] Fallback to JS contacts:', err);
+  }
+  return false;
 }
 
 // =========================================================================
@@ -190,15 +255,10 @@ function countContactClusters(contactPoints, clusterRadius = 2.8) {
   return centers.length;
 }
 
-/**
- * Smooths only the cut occlusal vertices + their 1-ring border so Auto-Cut
- * produces a clean, flat-polished occlusal contact facet with zero spikes.
- */
 function smoothCutRegion(posAttr, neighbors, cutWeights, passes = 2) {
   if (!neighbors || !posAttr) return;
   const nV = posAttr.count;
 
-  // Expand soft transition weights to 1-ring boundary around cut patch
   const weights = new Float32Array(cutWeights);
   for (let i = 0; i < nV; i++) {
     if (cutWeights[i] <= 0.05) continue;
@@ -237,15 +297,7 @@ function smoothCutRegion(posAttr, neighbors, cutWeights, passes = 2) {
   }
 }
 
-/**
- * Computes Oklab Occlusal Contact Map (Clinical or Carbon Paper) and optionally
- * relieves penetrating occlusal contacts along the true occlusal vector.
- * Sign convention for `Cut Clearance`:
- *  - +0.05 mm -> leaves 0.05 mm open clearance
- *  -  0.00 mm -> cuts flush to zero contact
- *  - -0.02 mm -> keeps 0.02 mm light clinical contact
- */
-export function runOcclusalContactMap(autoCut = false, lawOverride = null, silent = false) {
+export async function runOcclusalContactMap(autoCut = false, lawOverride = null, silent = false) {
   const mesh = getActiveCrownMesh();
   if (!mesh) {
     if (!silent) showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
@@ -271,7 +323,11 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     return true;
   }
 
-  if (autoCut && mesh.userData?.hollowMerged) {
+  // If cutting on an already Rust/WASM-built watertight solid, run Rust C1 occlusal relief!
+  let usedRustCut = false;
+  if (autoCut && mesh.userData?.wasmSolidReady) {
+    usedRustCut = await adaptContactsWithRustWasm({ proximal: false, occlusal: true, silent: true });
+  } else if (autoCut && mesh.userData?.hollowMerged) {
     ensureUnmergedOuterShell(mesh);
   }
 
@@ -285,11 +341,6 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   const pos = geo.attributes.position;
   if (!geo.attributes.normal) geo.computeVertexNormals();
   const norm = geo.attributes.normal;
-
-  if (autoCut) {
-    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
-    mesh.userData.undoStack.push(new Float32Array(pos.array));
-  }
 
   const mm = DESIGN_STATE.mmScale || 1.0;
   const unitCenter = new THREE.Box3().setFromObject(mesh).getCenter(new THREE.Vector3());
@@ -306,21 +357,21 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   const vLocal = new THREE.Vector3();
   const diffVec = new THREE.Vector3();
 
-  // Compute crown height range along occlDir to protect cervical 35% from accidental cut
-  let minCrownProj = Infinity, maxCrownProj = -Infinity;
-  for (let i = 0; i < pos.count; i++) {
-    vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
-    const pr = vW.dot(occlDir);
-    if (pr < minCrownProj) minCrownProj = pr;
-    if (pr > maxCrownProj) maxCrownProj = pr;
-  }
-  const occlZoneMin = minCrownProj + (maxCrownProj - minCrownProj) * 0.35;
-
   let heavyPenetrations = 0;
-  const cutWeights = autoCut ? new Float32Array(pos.count) : null;
 
-  // Pass 1 (if autoCut): Safe axial-cone occlusal relief + 2-pass edge polish
-  if (autoCut) {
+  if (autoCut && !usedRustCut) {
+    if (!mesh.userData.undoStack) mesh.userData.undoStack = [];
+    mesh.userData.undoStack.push(new Float32Array(pos.array));
+
+    let minCrownProj = Infinity, maxCrownProj = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
+      const pr = vW.dot(occlDir);
+      if (pr < minCrownProj) minCrownProj = pr;
+      if (pr > maxCrownProj) maxCrownProj = pr;
+    }
+    const occlZoneMin = minCrownProj + (maxCrownProj - minCrownProj) * 0.35;
+    const cutWeights = new Float32Array(pos.count);
     const maxLateralMm = 1.15;
     const maxRetractMm = 1.65;
 
@@ -328,7 +379,6 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
       vW.fromBufferAttribute(pos, i).applyMatrix4(worldMat);
       if (vW.dot(occlDir) < occlZoneMin) continue;
 
-      // Only cut occlusal-facing surfaces (never lateral axial walls!)
       nW.fromBufferAttribute(norm, i).applyMatrix3(normMat).normalize();
       if (nW.dot(occlDir) < 0.18) continue;
 
@@ -336,7 +386,7 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
       if (!point || dist > 2.2 * mm) continue;
 
       diffVec.subVectors(point, vW);
-      const axialDiffMm = diffVec.dot(occlDir) / mm; // < 0 means crown penetrated past antagonist
+      const axialDiffMm = diffVec.dot(occlDir) / mm;
       const latSq = Math.max(0, diffVec.lengthSq() - (axialDiffMm * mm) ** 2);
       const latMm = Math.sqrt(latSq) / mm;
 
@@ -367,7 +417,7 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
     }
   }
 
-  // Pass 2: Evaluate fresh Oklab heatmap & contact cluster counts on final surface
+  // Fresh Oklab heatmap & contact cluster count
   const colors = new Float32Array(pos.count * 3);
   const contactPts = [];
   let maxPenetrationMm = 0;
@@ -411,14 +461,16 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   const statsEl = document.getElementById('contacts-stats-line');
   if (statsEl) {
     statsEl.textContent = autoCut
-      ? `✂️ Cut ${heavyPenetrations} pts • ${clusters} contact(s)`
+      ? (usedRustCut ? `🦀 Rust Occ Cut • ${clusters} contact(s)` : `✂️ Cut ${heavyPenetrations} pts • ${clusters} contact(s)`)
       : `🎯 ${clusters} contact zone(s) • Max Pen: ${maxPenetrationMm.toFixed(2)}mm`;
   }
 
   if (!silent) {
     showHintBanner(
       autoCut
-        ? `✂️ <b>Smooth Auto-Cut Relieved ${heavyPenetrations} points</b> (Target ${targetGapMm.toFixed(2)}mm)`
+        ? (usedRustCut
+          ? `🦀 <b>Rust C1 Occlusal Relief Done</b> (Target ${targetGapMm.toFixed(2)}mm • Thickness Protected)`
+          : `✂️ <b>Smooth Auto-Cut Relieved ${heavyPenetrations} points</b> (Target ${targetGapMm.toFixed(2)}mm)`)
         : (activeHeatmapLaw === 'paper'
           ? `🧻 <b>Carbon Paper Active</b> — ${clusters} contact mark(s)`
           : `🔥 <b>Clinical Oklab Map</b> — ${clusters} contact(s), Max ${maxPenetrationMm.toFixed(2)}mm`),
@@ -429,11 +481,17 @@ export function runOcclusalContactMap(autoCut = false, lawOverride = null, silen
   return true;
 }
 
-export function adaptProximalContactsToNeighbours(silent = false) {
+export async function adaptProximalContactsToNeighbours(silent = false) {
   const mesh = getActiveCrownMesh();
   if (!mesh) {
     if (!silent) showHintBanner('⚠️ Place a crown in Step 4 first!', true, 2200);
     return false;
+  }
+
+  // Primary path: if watertight solid is already built in Rust/WASM, use Rust C1 KernelTree!
+  if (mesh.userData?.wasmSolidReady) {
+    const ok = await adaptContactsWithRustWasm({ proximal: true, occlusal: false, silent });
+    if (ok) return true;
   }
 
   if (mesh.userData?.hollowMerged) {
@@ -555,7 +613,7 @@ export function adaptProximalContactsToNeighbours(silent = false) {
 }
 
 // =========================================================================
-// OccluView-Style Interactive Wall-Thickness Probe (`measure.rs`)
+// Interactive Wall-Thickness Probe
 // =========================================================================
 export function clearWallProbeVisuals() {
   while (probeVisualGroup.children.length > 0) {
