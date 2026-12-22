@@ -1,5 +1,7 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v70 — Rust/WASM Solid Assembly + DQ Smart Placement)
+   Step 4 & Step 7 Core (v71 — Rust/WASM Solid Assembly + DQ Smart Placement)
+   - Includes legacy compatibility exports (`buildCrownUnitGeometry`,
+     `getCrownMeshForUnit`, `generateCrownForActiveUnit`) for bridge/inlay/implant
    - Fixed async/await chain in `enforceMinimumCrownThickness` & JS fallback
      so Step 7 Rust QC never runs prematurely on an unmerged open shell
    - Manual Mode: 1:1 Real Library Size, Independent MD/BL/OC Sliders (Free),
@@ -1821,3 +1823,46 @@ export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
   bindMmControl('size-bl-slider', 'size-bl-mm', 'z');
   bindMmControl('size-oc-slider', 'size-oc-mm', 'y');
 }
+
+/* ==========================================================================
+   Legacy Compatibility Exports (for bridge.js / inlay.js / implant.js)
+   ========================================================================== */
+export function buildCrownUnitGeometry(arg1 = 16, arg2 = null) {
+  let fdi = 16;
+  let opts = {};
+
+  if (typeof arg1 === 'object' && arg1 !== null) {
+    opts = arg1;
+    fdi = Number(opts.fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 16);
+  } else {
+    fdi = Number(arg1 || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi || 16);
+    if (typeof arg2 === 'object' && arg2 !== null) opts = arg2;
+  }
+
+  const geo = createProceduralFallbackCrown(fdi);
+  const mm = Number(opts.mmScale || MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0);
+  if (Math.abs(mm - 1.0) > 0.02) {
+    geo.scale(mm, mm, mm);
+  }
+
+  geo.computeBoundingBox();
+  const sz = geo.boundingBox.getSize(new THREE.Vector3());
+  const sx = opts.widthMm ? (opts.widthMm * mm) / Math.max(0.1, sz.x) : 1;
+  const sy = opts.heightMm ? (opts.heightMm * mm) / Math.max(0.1, sz.y) : 1;
+  const szScale = opts.depthMm ? (opts.depthMm * mm) / Math.max(0.1, sz.z) : 1;
+  if (sx !== 1 || sy !== 1 || szScale !== 1) {
+    geo.scale(sx, sy, szScale);
+    geo.computeBoundingBox();
+    geo.translate(0, -geo.boundingBox.min.y, 0);
+  }
+
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  return geo;
+}
+
+export function getCrownMeshForUnit(fdi) {
+  return (fdi ? unitCrownMeshes.get(String(fdi)) || unitCrownMeshes.get(Number(fdi)) : null) || getActiveCrownMesh();
+}
+
+export const generateCrownForActiveUnit = placeLibraryToothForActiveUnit;
