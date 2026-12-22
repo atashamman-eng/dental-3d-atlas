@@ -1,776 +1,649 @@
 /* ==========================================================================
-   Design CAD Main Entry Point — Exocad Step-by-Step Dynamic Wizard (v67)
-   Free-by-Default Placement + Live Margin Lock + Auto-Seal on Next -> Sculpt
+   3D Dental CAD Designer — Main Wizard Orchestrator (v70 — Rust/WASM + DQ)
+   - Safe namespace imports for sibling UI pages (zero export-mismatch risk)
+   - Full Exocad 7-Step Wizard (Margin -> Axis -> Bottoms -> Anatomy ->
+     [Bridge/Inlay/Implant] -> Sculpt -> Contacts -> Export)
+   - One-Tap `⚡ Auto Crown` Pipeline:
+     Rust Axis -> Rust CDT Intaglio -> 1:1 GLB -> DQ Healthy-Peak Fit ->
+     Rust Watertight Solid -> Rust C1 Contacts -> Rust Structural QC
    ========================================================================== */
 
 import * as THREE from 'three';
 import {
   DESIGN_STATE,
   showHintBanner,
-  showToast,
-  setLoading
+  showToast
 } from './core/state.js';
-import { buildCrownShaderMaterial } from './core/materials.js';
-import { syncAllCadSliders } from './core/params.js';
+import * as CameraMod from './core/camera.js';
+import * as LibraryMod from './core/library.js';
+import * as LoaderMod from './core/loader.js';
+import * as OrderPageMod from './pages/order_page.js';
+import * as ScansPageMod from './pages/scans_page.js';
+import * as MarginMod from './modules/margin.js';
+import * as BridgeMod from './modules/bridge.js';
+import * as InlayMod from './modules/inlay.js';
+import * as ImplantMod from './modules/implant.js';
+
 import {
-  camera,
-  controls,
-  scansRoot,
-  marginRoot,
   axisAnalysisRoot,
-  restorationsRoot,
-  requestRender,
-  resizeViewport,
-  fitCameraToActiveScene,
-  fitCameraToMeshes
-} from './core/camera.js';
-import { loadToothManifest } from './core/library.js';
-import {
-  getPrepMesh,
-  setScanOpacity,
-  updateScanMaterials
-} from './core/loader.js';
-import {
-  initOrderPage,
-  openBottomSheet,
-  closeBottomSheet,
-  populateLibraryDropdown,
-  updateOrderCardsUI
-} from './pages/order_page.js';
-import {
-  initScansPage,
-  renderScanPageSummary
-} from './pages/scans_page.js';
-import {
-  MARGIN_STATE,
-  initMarginModule,
-  armMarginIfEmpty,
-  syncUnitChipsAndLabels,
-  syncAimUI,
-  clearAllMargins,
-  saveCurrentMarginEntry
-} from './modules/margin.js';
-import {
   clearAxisAndBottomsVisuals,
   computeInsertionAxisForActiveUnit,
   renderAxisAndUndercutPreview,
   bindAxisStepControls
 } from './modules/axis.js';
-import { clearNeighbourCache } from './modules/neighbours.js';
 import {
+  buildCrownBottomsSurfaceDataWasm,
   renderCrownBottomsPreview,
+  clearCachedInnerSurface,
   bindCrownBottomsControls
 } from './modules/crown_bottoms.js';
+import { clearNeighbourCache } from './modules/neighbours.js';
 import {
   getActiveCrownMesh,
-  clearAllCrownMeshes,
-  ensureUnmergedOuterShell,
   placeLibraryToothForActiveUnit,
-  adaptActiveCrownToMargin,
-  enforceMinimumCrownThickness,
+  fitActiveCrownToNeighbourGap,
   attachCrownGizmoToActiveUnit,
   detachCrownGizmo,
   mergeHollowCrownWithIntaglio,
-  refreshAllCrownMaterials,
-  syncLiveMarginLockUI,
   bindCrownAnatomyControls
 } from './modules/crown.js';
 import {
   initSculptModule,
   setMassBrushActive,
-  getSculptAimStatus,
-  applyManualMassAtCenterAim
+  applyManualMassAtCenterAim,
+  getSculptAimStatus
 } from './modules/sculpt.js';
 import {
-  applyClippingPlane,
-  runOcclusalContactMap,
-  adaptProximalContactsToNeighbours,
+  adaptContactsWithRustWasm,
   setWallProbeActive,
-  clearWallProbeVisuals,
   bindOcclusionAndSlicerControls
 } from './modules/occlusion.js';
 import {
-  refreshExportQcSummary,
-  bindExportControls
+  bindExportControls,
+  updateExportQCSummary,
+  runExportQCCheck,
+  exportAllRestorationsSTL,
+  toggleSoloCrownView
 } from './modules/exporter.js';
-import { runIcpScanbodyRegistration } from './modules/scanbody_icp.js';
-import { buildInlayUnitGeometry, bindInlayTabControls } from './modules/inlay.js';
+import { initDentCraftWasm } from './wasm/wasm_client.js';
 
-// Telegram WebApp Bootstrap
-const tg = window.Telegram?.WebApp;
-if (tg) {
-  tg.ready();
-  tg.expand();
-  if (typeof tg.disableVerticalSwipes === 'function') tg.disableVerticalSwipes();
-  if (tg.setHeaderColor) tg.setHeaderColor('#08090f');
-  if (tg.setBackgroundColor) tg.setBackgroundColor('#08090f');
+const { MARGIN_STATE } = MarginMod;
+
+let wizardSteps = [];
+let autoCrownBusy = false;
+
+function invokeFirst(mod, names, ...args) {
+  if (!mod) return undefined;
+  for (let i = 0; i < names.length; i++) {
+    const fn = mod[names[i]];
+    if (typeof fn === 'function') return fn(...args);
+  }
+  return undefined;
 }
 
-DESIGN_STATE.params.adaptHeight = DESIGN_STATE.params.adaptHeight || 2.2;
-DESIGN_STATE.currentWizardStep = 'margin';
-DESIGN_STATE.soloCrownActive = false;
-DESIGN_STATE.wallProbeActive = false;
-
-const WIZARD_FLOWS = {
-  single: [
-    { id: 'margin',   label: '1. Margin' },
-    { id: 'axis',     label: '2. Axis' },
-    { id: 'bottoms',  label: '3. Bottoms' },
-    { id: 'anatomy',  label: '4. Anatomy' },
-    { id: 'sculpt',   label: '5. Sculpt' },
-    { id: 'contacts', label: '6. Contacts' },
-    { id: 'export',   label: '7. Export' }
-  ],
-  multi: [
-    { id: 'margin',   label: '1. Margin' },
-    { id: 'axis',     label: '2. Axis' },
-    { id: 'bottoms',  label: '3. Bottoms' },
-    { id: 'anatomy',  label: '4. Anatomy' },
-    { id: 'bridge',   label: '5. Bridge' },
-    { id: 'sculpt',   label: '6. Sculpt' },
-    { id: 'contacts', label: '7. Contacts' },
-    { id: 'export',   label: '8. Export' }
-  ],
-  inlay: [
-    { id: 'margin',   label: '1. Margin' },
-    { id: 'axis',     label: '2. Axis' },
-    { id: 'inlay',    label: '3. Inlay' },
-    { id: 'sculpt',   label: '4. Sculpt' },
-    { id: 'contacts', label: '5. Contacts' },
-    { id: 'export',   label: '6. Export' }
-  ],
-  implant: [
-    { id: 'margin',   label: '1. Margin' },
-    { id: 'implant',  label: '2. Implant' },
-    { id: 'anatomy',  label: '3. Anatomy' },
-    { id: 'sculpt',   label: '4. Sculpt' },
-    { id: 'contacts', label: '5. Contacts' },
-    { id: 'export',   label: '6. Export' }
-  ]
-};
-
-let activeSteps = WIZARD_FLOWS.single;
-let activeStepIdx = 0;
-let soloCrownActive = false;
-let lastPrepMeshRef = null;
-let antagUserEnabled = true;
-
-// =========================================================================
-// DentCraft `auto_hidden_arch`: Auto-hide Antagonist when looking from behind
-// =========================================================================
-const _tmpPrepBox = new THREE.Box3();
-const _tmpAntagBox = new THREE.Box3();
-const _tmpPrepC = new THREE.Vector3();
-const _tmpAntagC = new THREE.Vector3();
-const _tmpAxis = new THREE.Vector3();
-const _tmpCamDir = new THREE.Vector3();
-
-function updateSmartAntagonistBackHide() {
-  const prep = DESIGN_STATE.prepMesh;
-  const antag = DESIGN_STATE.antagMesh;
-  if (!prep || !antag || soloCrownActive || !scansRoot.visible) return;
-  if (!antagUserEnabled || DESIGN_STATE.antagOpacity <= 0.01) {
-    antag.visible = false;
-    return;
-  }
-
-  const stepId = DESIGN_STATE.currentWizardStep;
-  if (stepId === 'margin' || stepId === 'axis' || stepId === 'bottoms') {
-    _tmpPrepBox.setFromObject(prep).getCenter(_tmpPrepC);
-    _tmpAntagBox.setFromObject(antag).getCenter(_tmpAntagC);
-    _tmpAxis.subVectors(_tmpAntagC, _tmpPrepC);
-    if (_tmpAxis.lengthSq() > 1.0) {
-      _tmpAxis.normalize();
-      _tmpCamDir.subVectors(camera.position, _tmpPrepC).normalize();
-      antag.visible = _tmpCamDir.dot(_tmpAxis) <= 0.52;
-      return;
-    }
-  }
-  antag.visible = true;
-}
-
-controls.addEventListener('change', () => {
-  updateSmartAntagonistBackHide();
-});
-
-// =========================================================================
-// One-Click Auto Crown Pipeline
-// =========================================================================
-async function runOneClickAutoCrown() {
-  saveCurrentMarginEntry();
-  const hasMargin = MARGIN_STATE.controlPoints.length >= 3 || MARGIN_STATE.savedMargins.size > 0;
-  if (!hasMargin) {
-    showHintBanner('⚠️ Trace at least 3 margin points first, then tap ⚡ Auto Crown!', true, 3000);
-    return;
-  }
-
-  if (soloCrownActive) setSoloCrownMode(false);
-
-  if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
-    MARGIN_STATE.isClosed = true;
-    MARGIN_STATE.isLocked = true;
-    saveCurrentMarginEntry();
-    syncUnitChipsAndLabels();
-  }
-  document.getElementById('margin-dpad-panel')?.classList.remove('visible');
-
-  setLoading(true, '⚡ Auto Crown: Computing Axis & Neighbours...');
-  await new Promise(r => setTimeout(r, 40));
-
-  try {
-    computeInsertionAxisForActiveUnit(false);
-
-    setLoading(true, '⚡ Auto Crown: Placing 1:1 Anatomy...');
-    const mesh = await placeLibraryToothForActiveUnit(false);
-    if (!mesh) {
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true, '⚡ Auto Crown: Locking Cervical Margin...');
-    await new Promise(r => setTimeout(r, 30));
-    adaptActiveCrownToMargin(true);
-
-    setLoading(true, '⚡ Auto Crown: Adjusting Contacts & Thickness...');
-    await new Promise(r => setTimeout(r, 30));
-    adaptProximalContactsToNeighbours(true);
-    if (DESIGN_STATE.antagMesh) {
-      runOcclusalContactMap(true, 'clinical', true);
-      DESIGN_STATE.heatmapEnabled = false;
-      document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
-      document.getElementById('btn-heatmap-paper')?.classList.remove('active');
-    }
-
-    enforceMinimumCrownThickness(false);
-
-    setLoading(true, '⚡ Auto Crown: Merging Watertight Hollow Crown...');
-    await new Promise(r => setTimeout(r, 30));
-    mergeHollowCrownWithIntaglio(false);
-
-    const exportIdx = activeSteps.findIndex(s => s.id === 'export');
-    if (exportIdx !== -1) {
-      await activateWizardStepByIndex(exportIdx);
-    }
-    refreshExportQcSummary();
-    setLoading(false);
-    showHintBanner('⚡ <b>Auto Crown Complete!</b> Tap <b>👑 Solo View</b> to inspect inside or <b>← Back</b> to Sculpt.', true, 4200);
-  } catch (err) {
-    setLoading(false);
-    showHintBanner(`⚠️ Auto Crown stopped: ${err?.message || err}`, true, 3500);
+function setLoadingMask(visible, text = 'Processing...') {
+  const mask = document.getElementById('loading-mask');
+  const txt = document.getElementById('loading-text');
+  if (txt) txt.textContent = text;
+  if (mask) {
+    mask.classList.toggle('active', Boolean(visible));
+    mask.classList.toggle('show', Boolean(visible));
+    mask.style.display = visible ? 'flex' : 'none';
   }
 }
 
 // =========================================================================
-// Wizard Step Bar & Footer Navigation
+// Screen Navigation & Bottom Sheets
 // =========================================================================
-function rebuildWizardStepsBar() {
-  const mode = DESIGN_STATE.restorationMode || 'single';
-  activeSteps = WIZARD_FLOWS[mode] || WIZARD_FLOWS.single;
-  if (activeStepIdx >= activeSteps.length) activeStepIdx = 0;
+function goToScreen(screenName) {
+  DESIGN_STATE.currentScreen = screenName;
 
+  ['order', 'scans', 'cad'].forEach((id) => {
+    document.getElementById(`screen-${id}`)?.classList.toggle('active', id === screenName);
+  });
+
+  const fnav = document.getElementById('floating-nav');
+  if (fnav) fnav.style.display = screenName === 'cad' ? 'none' : '';
+
+  document.querySelectorAll('.fnav-btn[data-go]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.go === screenName);
+  });
+
+  if (screenName === 'scans') {
+    invokeFirst(ScansPageMod, ['refreshScansPage', 'updateScansSummary', 'syncScansPageUI']);
+  } else if (screenName === 'cad') {
+    ensureActiveFdiSelected();
+    renderCadUnitChips();
+    rebuildWizardSteps();
+    setWizardStep(DESIGN_STATE.currentWizardStep || 'margin');
+    setTimeout(() => {
+      window.dispatchEvent(new Event('resize'));
+      invokeFirst(CameraMod, ['resizeRenderer', 'handleResize', 'requestRender']);
+    }, 60);
+  }
+}
+
+function openBottomSheet(sheetKey) {
+  const backdrop = document.getElementById('sheet-backdrop');
+  if (!backdrop) return;
+
+  const titles = {
+    restoration: '👑 Restoration & Bridge',
+    material: '💎 Clinical Material',
+    library: '🦷 Tooth Library',
+    params: '⚙️ Clinical Parameters',
+    color: '🎨 Scan & Model Colors',
+    layers: '👁 Layers & Antagonist'
+  };
+  const titleEl = document.getElementById('sheet-title');
+  if (titleEl && titles[sheetKey]) titleEl.textContent = titles[sheetKey];
+
+  document.querySelectorAll('.sheet-view').forEach((v) => {
+    const isTarget = v.id === `sheet-${sheetKey}`;
+    v.classList.toggle('active', isTarget);
+    v.style.display = isTarget ? 'block' : 'none';
+  });
+
+  backdrop.classList.add('active', 'open');
+  backdrop.style.display = 'flex';
+  if (sheetKey === 'layers') syncLayersSheetUI();
+}
+
+function closeBottomSheet() {
+  const backdrop = document.getElementById('sheet-backdrop');
+  if (!backdrop) return;
+  backdrop.classList.remove('active', 'open');
+  backdrop.style.display = '';
+}
+
+// =========================================================================
+// Active FDI Unit Chips & Dynamic Exocad Wizard Steps
+// =========================================================================
+function ensureActiveFdiSelected() {
+  const keys = Object.keys(DESIGN_STATE.orderTeeth || {});
+  if (keys.length === 0) return null;
+  if (!DESIGN_STATE.activeFdi || !DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi]) {
+    DESIGN_STATE.activeFdi = keys[0];
+  }
+  if (!MARGIN_STATE.selectedFdi || !DESIGN_STATE.orderTeeth[MARGIN_STATE.selectedFdi]) {
+    MARGIN_STATE.selectedFdi = DESIGN_STATE.activeFdi;
+  }
+  const lbl = document.getElementById('margin-unit-label');
+  if (lbl) lbl.textContent = `#${DESIGN_STATE.activeFdi} (${(DESIGN_STATE.orderTeeth[DESIGN_STATE.activeFdi] || 'crown').toUpperCase()})`;
+  return DESIGN_STATE.activeFdi;
+}
+
+function renderCadUnitChips() {
+  const container = document.getElementById('unit-chips-container');
+  if (!container) return;
+
+  const entries = Object.entries(DESIGN_STATE.orderTeeth || {});
+  container.innerHTML = '';
+
+  const shortTag = { crown: 'CRN', pontic: 'PON', bridge: 'BRG', inlay: 'INL', onlay: 'ONL', veneer: 'VEN', coping: 'COP', implant: 'IMP' };
+
+  entries.forEach(([fdi, rtype]) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `unit-chip ${String(DESIGN_STATE.activeFdi) === String(fdi) ? 'active' : ''}`;
+    const hasMargin = MARGIN_STATE.savedMargins?.get(fdi)?.controlPoints?.length >= 3;
+    btn.innerHTML = `<span class="dot"></span> #${fdi} ${shortTag[rtype] || 'CRN'} ${hasMargin ? '🔒' : ''}`;
+    btn.addEventListener('click', () => {
+      invokeFirst(MarginMod, ['saveCurrentMarginEntry']);
+      DESIGN_STATE.activeFdi = fdi;
+      MARGIN_STATE.selectedFdi = fdi;
+      invokeFirst(MarginMod, ['loadMarginEntryForUnit', 'selectMarginUnit', 'switchMarginUnit'], fdi);
+      renderCadUnitChips();
+      rebuildWizardSteps();
+      if (DESIGN_STATE.currentWizardStep === 'anatomy') attachCrownGizmoToActiveUnit();
+      else if (DESIGN_STATE.currentWizardStep === 'axis') renderAxisAndUndercutPreview();
+      else if (DESIGN_STATE.currentWizardStep === 'bottoms') renderCrownBottomsPreview();
+      updateExportQCSummary();
+    });
+    container.appendChild(btn);
+  });
+}
+
+function rebuildWizardSteps() {
+  const teethTypes = Object.values(DESIGN_STATE.orderTeeth || {});
+  const activeType = DESIGN_STATE.orderTeeth?.[DESIGN_STATE.activeFdi] || 'crown';
+
+  const hasBridge = teethTypes.includes('pontic') || teethTypes.includes('bridge') || teethTypes.length >= 3;
+  const hasInlay = activeType === 'inlay' || activeType === 'onlay';
+  const hasImplant = activeType === 'implant';
+
+  const steps = [
+    { id: 'margin', label: 'Margin' },
+    { id: 'axis', label: 'Axis' },
+    { id: 'bottoms', label: 'Bottoms' },
+    { id: 'anatomy', label: 'Anatomy' }
+  ];
+  if (hasBridge) steps.push({ id: 'bridge', label: 'Bridge' });
+  if (hasInlay) steps.push({ id: 'inlay', label: 'Inlay' });
+  if (hasImplant) steps.push({ id: 'implant', label: 'Implant' });
+  steps.push(
+    { id: 'sculpt', label: 'Sculpt' },
+    { id: 'contacts', label: 'Contacts' },
+    { id: 'export', label: 'Export' }
+  );
+
+  wizardSteps = steps;
   const bar = document.getElementById('wizard-steps-bar');
   if (!bar) return;
   bar.innerHTML = '';
 
-  activeSteps.forEach((step, idx) => {
+  steps.forEach((st, idx) => {
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `step-tab ${idx === activeStepIdx ? 'active' : ''}`;
-    btn.dataset.step = step.id;
-    btn.textContent = step.label;
-    btn.addEventListener('click', () => activateWizardStepByIndex(idx));
+    btn.className = `step-tab ${DESIGN_STATE.currentWizardStep === st.id ? 'active' : ''}`;
+    btn.dataset.step = st.id;
+    btn.textContent = `${idx + 1}. ${st.label}`;
+    btn.addEventListener('click', () => setWizardStep(st.id));
     bar.appendChild(btn);
   });
-
-  updateWizardFooterUI();
 }
 
-function updateWizardFooterUI() {
-  const step = activeSteps[activeStepIdx] || activeSteps[0];
-  const backBtn = document.getElementById('btn-wiz-back');
-  const nextBtn = document.getElementById('btn-wiz-next');
-  const labelEl = document.getElementById('wiz-step-indicator');
-  const fillEl = document.getElementById('wiz-progress-fill');
+function setWizardStep(stepId) {
+  if (!wizardSteps.length) rebuildWizardSteps();
+  const idx = wizardSteps.findIndex((s) => s.id === stepId);
+  const safeStep = idx >= 0 ? wizardSteps[idx] : wizardSteps[0];
+  if (!safeStep) return;
 
-  if (backBtn) backBtn.disabled = activeStepIdx === 0;
-  if (nextBtn) {
-    const isLast = activeStepIdx >= activeSteps.length - 1;
-    nextBtn.textContent = isLast ? '💾 Export STL' : 'Next →';
-    nextBtn.classList.toggle('export-ready', isLast);
-    nextBtn.classList.toggle('primary', !isLast);
-  }
-  if (labelEl) {
-    labelEl.textContent = `${activeStepIdx + 1} / ${activeSteps.length} • ${step.label.replace(/^\d+\.\s*/, '')}`;
-  }
-  if (fillEl) {
-    const pct = Math.round(((activeStepIdx + 1) / Math.max(1, activeSteps.length)) * 100);
-    fillEl.style.width = `${pct}%`;
-  }
-}
-
-// =========================================================================
-// Layers Visibility, Synced Antagonist Sliders & Solo Crown Mode
-// =========================================================================
-function syncAntagOpacityControls(pct) {
-  const s1 = document.getElementById('op-antag');
-  const v1 = document.getElementById('op-antag-val');
-  const s2 = document.getElementById('layer-op-antag');
-  const v2 = document.getElementById('val-layer-op-antag');
-  if (s1) s1.value = String(pct);
-  if (v1) v1.textContent = `${pct}%`;
-  if (s2) s2.value = String(pct);
-  if (v2) v2.textContent = `${pct}%`;
-}
-
-function syncLayersUI() {
-  const prepVis = Boolean(DESIGN_STATE.prepMesh?.visible) && scansRoot.visible;
-  const antagLoaded = Boolean(DESIGN_STATE.antagMesh);
-  const antagVis = antagLoaded && antagUserEnabled && DESIGN_STATE.antagOpacity > 0.01 && scansRoot.visible;
-
-  const setToggleBtn = (id, label, on) => {
-    const btn = document.getElementById(id);
-    if (!btn) return;
-    btn.classList.toggle('active', on);
-    btn.textContent = `${label}: ${on ? 'ON' : 'OFF'}`;
-  };
-
-  setToggleBtn('layer-toggle-prep', '🦷 Prep Scan', prepVis);
-  setToggleBtn('layer-toggle-antag', '🔗 Antagonist', antagVis);
-  setToggleBtn('layer-toggle-margin', '🟢 Margin Line', marginRoot.visible);
-  setToggleBtn('layer-toggle-crown', '👑 Restoration', restorationsRoot.visible);
-
-  const soloBtn1 = document.getElementById('layer-solo-crown');
-  const soloBtn2 = document.getElementById('btn-solo-crown');
-  [soloBtn1, soloBtn2].forEach(b => {
-    if (!b) return;
-    b.classList.toggle('active', soloCrownActive);
-  });
-  if (soloBtn2) soloBtn2.textContent = soloCrownActive ? '🦷 Show Scene' : '👑 Solo View';
-
-  const statusTxt = antagLoaded ? (DESIGN_STATE.antagLabel || 'Loaded') : 'Not Loaded';
-  const layerSt = document.getElementById('layer-antag-status');
-  const contactSt = document.getElementById('contacts-antag-badge');
-  if (layerSt) layerSt.textContent = statusTxt;
-  if (contactSt) contactSt.textContent = statusTxt;
-
-  const quickAntag = document.getElementById('btn-toggle-antag-quick');
-  if (quickAntag) quickAntag.classList.toggle('active', antagVis);
-}
-
-function setSoloCrownMode(enable) {
-  const crown = getActiveCrownMesh();
-  if (enable && !crown) {
-    showHintBanner('⚠️ Place a crown first before entering Solo Crown view!', true, 2400);
-    return;
-  }
-
-  soloCrownActive = Boolean(enable);
-  DESIGN_STATE.soloCrownActive = soloCrownActive;
-
-  if (soloCrownActive) {
-    DESIGN_STATE.heatmapEnabled = false;
-    document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
-    document.getElementById('btn-heatmap-paper')?.classList.remove('active');
-
-    scansRoot.visible = false;
-    marginRoot.visible = false;
-    axisAnalysisRoot.visible = false;
-    restorationsRoot.visible = true;
-    detachCrownGizmo();
-    clearWallProbeVisuals();
-    refreshAllCrownMaterials();
-    fitCameraToMeshes([restorationsRoot]);
-    showHintBanner('👑 <b>Solo Crown View</b> — Rotate 360° to inspect outer anatomy & hollow intaglio!', true, 3200);
-  } else {
-    scansRoot.visible = true;
-    marginRoot.visible = true;
-    axisAnalysisRoot.visible = true;
-    restorationsRoot.visible = true;
-    updateSmartAntagonistBackHide();
-    refreshAllCrownMaterials();
-    fitCameraToActiveScene();
-  }
-  syncLayersUI();
-  requestRender();
-}
-
-function toggleAntagonistVisibility() {
-  if (!DESIGN_STATE.antagMesh) {
-    const inAntag = document.getElementById('input-antag-file');
-    if (inAntag) { inAntag.value = ''; inAntag.click(); }
-    return;
-  }
-  if (soloCrownActive) setSoloCrownMode(false);
-  antagUserEnabled = !(antagUserEnabled && DESIGN_STATE.antagOpacity > 0.01);
-  const nextOp = antagUserEnabled ? Math.max(0.55, DESIGN_STATE.antagOpacity || 0.55) : 0;
-  setScanOpacity(true, nextOp);
-  syncAntagOpacityControls(Math.round(nextOp * 100));
-  updateSmartAntagonistBackHide();
-  syncLayersUI();
-}
-
-async function activateWizardStepByIndex(idx) {
-  const clamped = Math.max(0, Math.min(activeSteps.length - 1, idx));
-  const step = activeSteps[clamped];
-
-  if (step.id !== 'margin') {
-    saveCurrentMarginEntry();
-    const hasMargin = MARGIN_STATE.controlPoints.length >= 3 || MARGIN_STATE.savedMargins.size > 0;
-    if (!hasMargin) {
-      showHintBanner('⚠️ First trace a closed margin line on the tooth (Step 1).', true, 3000);
-      return;
-    }
-    if (!MARGIN_STATE.isClosed && MARGIN_STATE.controlPoints.length >= 3) {
-      MARGIN_STATE.isClosed = true;
-      saveCurrentMarginEntry();
-      syncUnitChipsAndLabels();
-    }
-    document.getElementById('margin-dpad-panel')?.classList.remove('visible');
-  }
-
-  if (step.id !== 'export' && soloCrownActive) {
-    setSoloCrownMode(false);
-  }
-  if (step.id !== 'contacts' && DESIGN_STATE.wallProbeActive) {
-    setWallProbeActive(false);
-  }
-
-  activeStepIdx = clamped;
-  DESIGN_STATE.currentWizardStep = step.id;
-
-  document.querySelectorAll('#wizard-steps-bar .step-tab').forEach((b, i) => {
-    b.classList.toggle('active', i === activeStepIdx);
-  });
-  document.querySelectorAll('#cad-dock .tab-pane').forEach(p => {
-    p.classList.toggle('active', p.id === `step-pane-${step.id}`);
-  });
-  document.getElementById('cad-dock')?.classList.remove('collapsed');
-  updateWizardFooterUI();
-
-  if (step.id !== 'sculpt' && DESIGN_STATE.massBrushActive) {
-    setMassBrushActive(false);
-  }
-  if (step.id !== 'anatomy') {
-    detachCrownGizmo();
-  }
-  if (step.id !== 'axis' && step.id !== 'bottoms') {
+  const prevStep = DESIGN_STATE.currentWizardStep;
+  if (prevStep === 'anatomy' && safeStep.id !== 'anatomy') detachCrownGizmo();
+  if (prevStep === 'sculpt' && safeStep.id !== 'sculpt') setMassBrushActive(false);
+  if (prevStep === 'contacts' && safeStep.id !== 'contacts') setWallProbeActive(false);
+  if ((prevStep === 'axis' || prevStep === 'bottoms') && safeStep.id !== 'axis' && safeStep.id !== 'bottoms') {
     clearAxisAndBottomsVisuals();
   }
 
-  if (step.id === 'export' && DESIGN_STATE.heatmapEnabled) {
-    DESIGN_STATE.heatmapEnabled = false;
-    document.getElementById('btn-toggle-heatmap')?.classList.remove('active');
-    document.getElementById('btn-heatmap-paper')?.classList.remove('active');
+  DESIGN_STATE.currentWizardStep = safeStep.id;
+
+  document.querySelectorAll('#cad-dock .tab-pane').forEach((pane) => {
+    pane.classList.toggle('active', pane.id === `step-pane-${safeStep.id}`);
+  });
+  document.querySelectorAll('#wizard-steps-bar .step-tab').forEach((btn) => {
+    const isAct = btn.dataset.step === safeStep.id;
+    btn.classList.toggle('active', isAct);
+    if (isAct) btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+  });
+
+  const stepNum = Math.max(1, wizardSteps.findIndex((s) => s.id === safeStep.id) + 1);
+  const indEl = document.getElementById('wiz-step-indicator');
+  if (indEl) indEl.textContent = `${stepNum} / ${wizardSteps.length} • ${safeStep.label}`;
+  const fillEl = document.getElementById('wiz-progress-fill');
+  if (fillEl) fillEl.style.width = `${Math.round((stepNum / wizardSteps.length) * 100)}%`;
+
+  const backBtn = document.getElementById('btn-wiz-back');
+  if (backBtn) backBtn.disabled = stepNum <= 1;
+
+  const nextBtn = document.getElementById('btn-wiz-next');
+  if (nextBtn) {
+    const isLast = stepNum >= wizardSteps.length;
+    nextBtn.textContent = isLast ? '💾 Export STL' : 'Next →';
+    nextBtn.classList.toggle('success', isLast);
+    nextBtn.classList.toggle('primary', !isLast);
   }
 
-  if (step.id === 'margin') {
-    armMarginIfEmpty();
-  } else if (step.id === 'axis') {
-    if (!MARGIN_STATE.insertionAxis) {
-      computeInsertionAxisForActiveUnit(true);
-    }
-    renderAxisAndUndercutPreview(false);
-  } else if (step.id === 'bottoms') {
-    if (!MARGIN_STATE.insertionAxis) {
-      computeInsertionAxisForActiveUnit(false);
-    }
+  // Step-specific entry hooks
+  if (safeStep.id === 'axis') {
+    renderAxisAndUndercutPreview();
+  } else if (safeStep.id === 'bottoms') {
     renderCrownBottomsPreview();
-    showHintBanner('🟩 <b>Green:</b> No Cement Gap (Margin Seal) • 🟨 <b>Yellow:</b> Cement Gap', true, 3200);
-  } else if (step.id === 'anatomy') {
-    const existing = getActiveCrownMesh();
-    if (!existing) {
-      await placeLibraryToothForActiveUnit(true);
-    } else {
-      if (existing.userData?.hollowMerged) {
-        ensureUnmergedOuterShell(existing);
-        showHintBanner('🔓 Unmerged outer shell for repositioning — re-merge in Step 7', true, 2600);
-      }
-      attachCrownGizmoToActiveUnit();
-    }
-    syncLiveMarginLockUI();
-  } else if (step.id === 'sculpt') {
-    const existing = getActiveCrownMesh();
-    if (existing) {
-      if (existing.userData?.hollowMerged) {
-        ensureUnmergedOuterShell(existing);
-        showHintBanner('🔓 Unmerged outer shell for sculpting — re-merge in Step 7', true, 2600);
-      }
-      // Exocad transition: if user did not lock margin yet in Step 4, auto-seal it before sculpting
-      if (!existing.userData.adapted) {
-        adaptActiveCrownToMargin(true);
-        showHintBanner('🧲 Margin sealed automatically for Free-Form Sculpting', true, 2400);
-      }
-      // Pause live-lock listener so sculpt strokes aren't overwritten if returning to Step 4
-      existing.userData.liveMarginLock = false;
-    }
-    setMassBrushActive(true);
-  } else if (step.id === 'contacts') {
-    syncLayersUI();
-  } else if (step.id === 'export') {
-    refreshExportQcSummary();
+  } else if (safeStep.id === 'anatomy') {
+    const cur = getActiveCrownMesh();
+    if (!cur) placeLibraryToothForActiveUnit(true).then(() => updateExportQCSummary());
+    else attachCrownGizmoToActiveUnit();
+  } else if (safeStep.id === 'contacts') {
+    const badge = document.getElementById('contacts-antag-badge');
+    const hasAntag = Boolean(DESIGN_STATE.antagMesh || (LoaderMod.getAntagonistMeshes?.()?.length > 0));
+    if (badge) badge.textContent = hasAntag ? 'Antag Loaded' : 'Optional';
+  } else if (safeStep.id === 'export') {
+    updateExportQCSummary();
+    runExportQCCheck(false);
   }
 
-  updateSmartAntagonistBackHide();
-  refreshAllCrownMaterials();
-  syncLayersUI();
-  syncAimUI();
-  requestRender();
+  invokeFirst(MarginMod, ['syncAimUI']);
+  CameraMod.requestRender?.();
 }
 
 // =========================================================================
-// Screen Navigation (Page 1: Order <-> Page 2: Scans <-> Page 3: 3D CAD)
+// One-Tap `⚡ Auto Crown` Full Rust/WASM + DQ Smart Pipeline
 // =========================================================================
-function goToScreen(target) {
-  if (target !== 'order' && Object.keys(DESIGN_STATE.orderTeeth).length === 0) {
-    showToast('⚠️ Select at least one tooth on the FDI chart first!', 2800);
+async function runFullAutoCrownPipeline() {
+  if (autoCrownBusy) return;
+  invokeFirst(MarginMod, ['saveCurrentMarginEntry']);
+
+  const fdi = ensureActiveFdiSelected();
+  const entry = fdi ? MARGIN_STATE.savedMargins?.get(fdi) : null;
+  const marginPts = entry?.controlPoints?.length >= 3 ? entry.controlPoints : MARGIN_STATE.controlPoints;
+
+  if (!marginPts || marginPts.length < 3) {
+    showHintBanner('⚠️ First trace & close a margin line in Step 1!', true, 2800);
     return;
   }
 
-  const caseInput = document.getElementById('db-case-name');
-  if (caseInput) DESIGN_STATE.caseName = caseInput.value.trim() || 'DentalCAD_Case';
+  autoCrownBusy = true;
+  try {
+    setLoadingMask(true, '1/6 • Rust/WASM Optimal Insertion Axis...');
+    await computeInsertionAxisForActiveUnit(false);
 
-  DESIGN_STATE.currentScreen = target;
-  document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
-  document.getElementById(`screen-${target}`)?.classList.add('active');
+    setLoadingMask(true, '2/6 • Rust/WASM CDT Intaglio & Blockout...');
+    clearCachedInnerSurface();
+    await buildCrownBottomsSurfaceDataWasm(false, true);
 
-  const fnav = document.getElementById('floating-nav');
-  fnav?.classList.toggle('hidden', target === 'cad');
-  document.querySelectorAll('.fnav-btn[data-go]').forEach(b => {
-    b.classList.toggle('active', b.dataset.go === target);
-  });
+    setLoadingMask(true, '3/6 • Loading 1:1 Library Tooth & Neighbours...');
+    clearNeighbourCache();
+    const mesh = await placeLibraryToothForActiveUnit(false);
+    if (!mesh) throw new Error('Could not load library tooth');
 
-  if (target === 'scans') {
-    renderScanPageSummary();
-  } else if (target === 'cad') {
-    syncUnitChipsAndLabels();
-    rebuildWizardStepsBar();
-    resizeViewport();
-    if (getPrepMesh()) {
-      fitCameraToActiveScene();
-      activateWizardStepByIndex(activeStepIdx);
+    setLoadingMask(true, '4/6 • Smart Peak Elevation & Gap Fitting...');
+    fitActiveCrownToNeighbourGap(false);
+
+    setLoadingMask(true, '5/6 • Rust/WASM Watertight Solid & Thickness...');
+    const merged = await mergeHollowCrownWithIntaglio(false);
+
+    if (merged && mesh.userData?.wasmSolidReady) {
+      setLoadingMask(true, '6/6 • Rust/WASM C1 Contacts & QC Verification...');
+      await adaptContactsWithRustWasm({ proximal: true, occlusal: true, silent: true });
     }
-    syncLayersUI();
-    syncAimUI();
-  } else {
-    detachCrownGizmo();
-    updateOrderCardsUI();
-    syncAimUI();
+
+    setWizardStep('export');
+    const qc = await runExportQCCheck(true);
+    updateExportQCSummary();
+
+    if (!qc) {
+      showHintBanner('⚡ <b>Auto Crown Complete!</b> Inspect in Solo View & Export STL.', true, 3600);
+    }
+  } catch (err) {
+    console.error('[Auto Crown] Error:', err);
+    showHintBanner(`⚠️ Auto Crown stopped: ${err?.message || err}`, true, 3400);
+  } finally {
+    setLoadingMask(false);
+    autoCrownBusy = false;
   }
 }
 
 // =========================================================================
-// Global Shell, Layers Sheet & Secondary Controls
+// Layers, Opacity & Scan Colors Controls
 // =========================================================================
-function bindNavigationAndWizardFooter() {
-  document.querySelectorAll('.fnav-btn[data-go]').forEach(btn => {
+function setMeshOpacity(mesh, pct) {
+  if (!mesh) return;
+  const op = Math.max(0, Math.min(1, pct / 100));
+  mesh.visible = op > 0.02;
+  mesh.traverse?.((c) => {
+    if (c.isMesh && c.material) {
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      mats.forEach((m) => {
+        m.transparent = op < 0.99;
+        m.opacity = op;
+        m.depthWrite = op >= 0.98;
+        m.needsUpdate = true;
+      });
+    }
+  });
+  CameraMod.requestRender?.();
+}
+
+function setAntagonistVisible(visible) {
+  const antags = LoaderMod.getAntagonistMeshes?.() || (DESIGN_STATE.antagMesh ? [DESIGN_STATE.antagMesh] : []);
+  antags.forEach((m) => { if (m) m.visible = visible; });
+  if (DESIGN_STATE.antagMesh) DESIGN_STATE.antagMesh.visible = visible;
+  syncLayersSheetUI();
+  CameraMod.requestRender?.();
+}
+
+function syncLayersSheetUI() {
+  const prep = DESIGN_STATE.prepMesh;
+  const antags = LoaderMod.getAntagonistMeshes?.() || (DESIGN_STATE.antagMesh ? [DESIGN_STATE.antagMesh] : []);
+  const hasAntag = antags.length > 0;
+  const antagVis = hasAntag && antags.some((m) => m.visible);
+
+  const bPrep = document.getElementById('layer-toggle-prep');
+  if (bPrep) {
+    const on = Boolean(prep?.visible);
+    bPrep.classList.toggle('active', on);
+    bPrep.textContent = on ? '🦷 Prep Scan: ON' : '🦷 Prep Scan: OFF';
+  }
+  const bAntag = document.getElementById('layer-toggle-antag');
+  if (bAntag) {
+    bAntag.classList.toggle('active', antagVis);
+    bAntag.textContent = antagVis ? '🔗 Antagonist: ON' : '🔗 Antagonist: OFF';
+  }
+  const statusEl = document.getElementById('layer-antag-status');
+  if (statusEl) statusEl.textContent = hasAntag ? 'Loaded' : 'Not Loaded';
+
+  const bCrown = document.getElementById('layer-toggle-crown');
+  if (bCrown && CameraMod.restorationsRoot) {
+    const on = CameraMod.restorationsRoot.visible;
+    bCrown.classList.toggle('active', on);
+    bCrown.textContent = on ? '👑 Restoration: ON' : '👑 Restoration: OFF';
+  }
+}
+
+function tintScanMesh(mesh, hexColor) {
+  if (!mesh) return;
+  const col = new THREE.Color(hexColor);
+  mesh.traverse?.((c) => {
+    if (c.isMesh && c.material) {
+      const mats = Array.isArray(c.material) ? c.material : [c.material];
+      mats.forEach((m) => {
+        m.vertexColors = false;
+        m.color.copy(col);
+        m.needsUpdate = true;
+      });
+    }
+  });
+  CameraMod.requestRender?.();
+}
+
+function bindGlobalUiControls() {
+  // Navigation between pages
+  document.querySelectorAll('.fnav-btn[data-go]').forEach((btn) => {
     btn.addEventListener('click', () => goToScreen(btn.dataset.go));
   });
-  document.getElementById('fnav-params')?.addEventListener('click', () => openBottomSheet('params'));
-
+  document.getElementById('btn-next-to-scans')?.addEventListener('click', () => goToScreen('scans'));
+  document.getElementById('btn-back-to-order')?.addEventListener('click', () => goToScreen('order'));
+  document.getElementById('btn-enter-3d-cad')?.addEventListener('click', () => goToScreen('cad'));
   document.getElementById('btn-cad-to-order')?.addEventListener('click', () => goToScreen('order'));
   document.getElementById('btn-cad-to-scans')?.addEventListener('click', () => goToScreen('scans'));
+
+  // Sheets
+  document.querySelectorAll('[data-open-sheet]').forEach((btn) => {
+    btn.addEventListener('click', () => openBottomSheet(btn.dataset.openSheet));
+  });
+  document.getElementById('fnav-params')?.addEventListener('click', () => openBottomSheet('params'));
+  document.getElementById('btn-cad-layers')?.addEventListener('click', () => openBottomSheet('layers'));
   document.getElementById('btn-cad-color')?.addEventListener('click', () => openBottomSheet('color'));
-  document.getElementById('btn-cad-layers')?.addEventListener('click', () => {
-    syncLayersUI();
-    openBottomSheet('layers');
-    const t = document.getElementById('sheet-title');
-    if (t) t.textContent = '👁 Layers & Antagonist Jaw';
+  document.getElementById('btn-close-sheet')?.addEventListener('click', closeBottomSheet);
+  document.getElementById('btn-sheet-params-done')?.addEventListener('click', () => {
+    closeBottomSheet();
+    showToast('✅ Clinical parameters saved');
   });
+  document.getElementById('sheet-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) closeBottomSheet();
+  });
+
+  // Top bar utilities
   document.getElementById('btn-fit-scene')?.addEventListener('click', () => {
-    if (soloCrownActive) fitCameraToMeshes([restorationsRoot]);
-    else fitCameraToActiveScene();
+    invokeFirst(CameraMod, ['fitCameraToScene', 'fitSceneToView', 'resetCameraView', 'frameObject'], DESIGN_STATE.prepMesh || CameraMod.restorationsRoot);
   });
-
   document.getElementById('btn-collapse-dock')?.addEventListener('click', () => {
-    const dock = document.getElementById('cad-dock');
-    const collapsed = dock?.classList.toggle('collapsed');
-    const btn = document.getElementById('btn-collapse-dock');
-    if (btn) btn.textContent = collapsed ? '▴' : '▾';
+    document.getElementById('cad-dock')?.classList.toggle('collapsed');
   });
 
+  // Wizard Back / Next footer
   document.getElementById('btn-wiz-back')?.addEventListener('click', () => {
-    if (activeStepIdx > 0) activateWizardStepByIndex(activeStepIdx - 1);
+    const idx = wizardSteps.findIndex((s) => s.id === DESIGN_STATE.currentWizardStep);
+    if (idx > 0) setWizardStep(wizardSteps[idx - 1].id);
   });
-
   document.getElementById('btn-wiz-next')?.addEventListener('click', () => {
-    if (activeStepIdx < activeSteps.length - 1) {
-      activateWizardStepByIndex(activeStepIdx + 1);
+    const idx = wizardSteps.findIndex((s) => s.id === DESIGN_STATE.currentWizardStep);
+    if (idx >= 0 && idx < wizardSteps.length - 1) {
+      setWizardStep(wizardSteps[idx + 1].id);
     } else {
-      document.getElementById('btn-export-stl-all')?.click();
+      exportAllRestorationsSTL();
     }
   });
 
-  document.getElementById('btn-auto-crown-quick')?.addEventListener('click', runOneClickAutoCrown);
-
-  document.getElementById('op-antag')?.addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    antagUserEnabled = v > 0;
-    syncAntagOpacityControls(v);
-    updateSmartAntagonistBackHide();
-    syncLayersUI();
+  // Quick Auto Crown button (Step 1)
+  document.getElementById('btn-auto-crown-quick')?.addEventListener('click', () => {
+    runFullAutoCrownPipeline();
   });
 
-  document.getElementById('btn-toggle-antag-quick')?.addEventListener('click', toggleAntagonistVisibility);
-  document.getElementById('btn-contacts-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
-  document.getElementById('btn-contacts-load-antag')?.addEventListener('click', () => {
-    const inAntag = document.getElementById('input-antag-file');
-    if (inAntag) { inAntag.value = ''; inAntag.click(); }
+  // Opacity & layer toggles
+  document.getElementById('op-prep')?.addEventListener('input', (e) => {
+    const v = parseInt(e.target.value, 10);
+    const lbl = document.getElementById('op-prep-val');
+    if (lbl) lbl.textContent = `${v}%`;
+    setMeshOpacity(DESIGN_STATE.prepMesh, v);
   });
 
-  // Layers Bottom Sheet Controls
+  const handleAntagOpacity = (v) => {
+    ['op-antag', 'layer-op-antag'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(v);
+    });
+    ['op-antag-val', 'val-layer-op-antag'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.textContent = `${v}%`;
+    });
+    const antags = LoaderMod.getAntagonistMeshes?.() || (DESIGN_STATE.antagMesh ? [DESIGN_STATE.antagMesh] : []);
+    antags.forEach((m) => setMeshOpacity(m, v));
+  };
+  document.getElementById('op-antag')?.addEventListener('input', (e) => handleAntagOpacity(parseInt(e.target.value, 10)));
+  document.getElementById('layer-op-antag')?.addEventListener('input', (e) => handleAntagOpacity(parseInt(e.target.value, 10)));
+
   document.getElementById('layer-toggle-prep')?.addEventListener('click', () => {
-    if (soloCrownActive) setSoloCrownMode(false);
     if (DESIGN_STATE.prepMesh) {
       DESIGN_STATE.prepMesh.visible = !DESIGN_STATE.prepMesh.visible;
-      syncLayersUI();
-      requestRender();
+      syncLayersSheetUI();
+      CameraMod.requestRender?.();
     }
   });
-  document.getElementById('layer-toggle-antag')?.addEventListener('click', toggleAntagonistVisibility);
-  document.getElementById('layer-toggle-margin')?.addEventListener('click', () => {
-    marginRoot.visible = !marginRoot.visible;
-    syncLayersUI();
-    requestRender();
-  });
-  document.getElementById('layer-toggle-crown')?.addEventListener('click', () => {
-    restorationsRoot.visible = !restorationsRoot.visible;
-    syncLayersUI();
-    requestRender();
-  });
-  document.getElementById('layer-solo-crown')?.addEventListener('click', () => {
-    setSoloCrownMode(!soloCrownActive);
-    closeBottomSheet();
-  });
-  document.getElementById('layer-op-antag')?.addEventListener('input', (e) => {
-    const v = Number(e.target.value);
-    antagUserEnabled = v > 0;
-    setScanOpacity(true, v / 100);
-    syncAntagOpacityControls(v);
-    updateSmartAntagonistBackHide();
-    syncLayersUI();
-  });
-  document.getElementById('layer-btn-load-antag')?.addEventListener('click', () => {
-    closeBottomSheet();
-    const inAntag = document.getElementById('input-antag-file');
-    if (inAntag) { inAntag.value = ''; inAntag.click(); }
-  });
 
-  // Step 7: Enforce Min Thickness, Merge Hollow Crown & Solo Crown Only
-  document.getElementById('btn-enforce-thickness')?.addEventListener('click', () => {
-    enforceMinimumCrownThickness(true);
-    refreshExportQcSummary();
-  });
-  document.getElementById('btn-merge-hollow')?.addEventListener('click', () => {
-    const ok = mergeHollowCrownWithIntaglio(true);
-    if (ok) {
-      refreshExportQcSummary();
-      setSoloCrownMode(true);
+  const toggleAntag = () => {
+    const antags = LoaderMod.getAntagonistMeshes?.() || (DESIGN_STATE.antagMesh ? [DESIGN_STATE.antagMesh] : []);
+    if (antags.length === 0) {
+      document.getElementById('input-antag-file')?.click();
+      return;
     }
-  });
-  document.getElementById('btn-solo-crown')?.addEventListener('click', () => {
-    setSoloCrownMode(!soloCrownActive);
-  });
-
-  document.getElementById('btn-icp-scanbody-match')?.addEventListener('click', () => {
-    runIcpScanbodyRegistration();
-  });
-
-  const rebuildInlayOnly = () => {
-    const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
-    const entry = fdi ? MARGIN_STATE.savedMargins.get(fdi) : null;
-    if (!entry || entry.controlPoints.length < 3) return;
-    clearAllCrownMeshes();
-    const res = buildInlayUnitGeometry(entry);
-    if (res?.geometry) {
-      const m = new THREE.Mesh(res.geometry, buildCrownShaderMaterial(DESIGN_STATE, true));
-      m.name = `Inlay_${fdi}`;
-      restorationsRoot.add(m);
-      DESIGN_STATE.crownMeshes = [m];
-      DESIGN_STATE.isGenerated = true;
-      applyClippingPlane();
-      requestRender();
-    }
+    const currentlyVisible = antags.some((m) => m.visible);
+    setAntagonistVisible(!currentlyVisible);
   };
-  document.getElementById('btn-build-inlay')?.addEventListener('click', rebuildInlayOnly);
-  bindInlayTabControls(rebuildInlayOnly);
+  document.getElementById('layer-toggle-antag')?.addEventListener('click', toggleAntag);
+  document.getElementById('btn-toggle-antag-quick')?.addEventListener('click', toggleAntag);
+  document.getElementById('btn-contacts-toggle-antag')?.addEventListener('click', toggleAntag);
+
+  const pickAntag = () => document.getElementById('input-antag-file')?.click();
+  document.getElementById('btn-contacts-load-antag')?.addEventListener('click', pickAntag);
+  document.getElementById('layer-btn-load-antag')?.addEventListener('click', pickAntag);
+
+  document.getElementById('layer-toggle-crown')?.addEventListener('click', () => {
+    if (CameraMod.restorationsRoot) {
+      CameraMod.restorationsRoot.visible = !CameraMod.restorationsRoot.visible;
+      syncLayersSheetUI();
+      CameraMod.requestRender?.();
+    }
+  });
+
+  document.getElementById('layer-toggle-margin')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
+    const next = !btn.classList.contains('active');
+    btn.classList.toggle('active', next);
+    btn.textContent = next ? '🟢 Margin Line: ON' : '🟢 Margin Line: OFF';
+    invokeFirst(MarginMod, ['setMarginVisibility', 'toggleMarginVisibility'], next);
+    CameraMod.requestRender?.();
+  });
+
+  // Scan colors
+  document.querySelectorAll('[data-exocolor]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-exocolor]').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const hex = btn.dataset.exocolor;
+      tintScanMesh(DESIGN_STATE.prepMesh, hex);
+      const inp = document.getElementById('input-prep-color');
+      if (inp) inp.value = hex;
+    });
+  });
+  document.getElementById('input-prep-color')?.addEventListener('input', (e) => tintScanMesh(DESIGN_STATE.prepMesh, e.target.value));
+  document.getElementById('input-antag-color')?.addEventListener('input', (e) => {
+    const antags = LoaderMod.getAntagonistMeshes?.() || (DESIGN_STATE.antagMesh ? [DESIGN_STATE.antagMesh] : []);
+    antags.forEach((m) => tintScanMesh(m, e.target.value));
+  });
+  document.getElementById('btn-scan-color-natural')?.addEventListener('click', () => {
+    invokeFirst(LoaderMod, ['restoreOriginalScanColors', 'restoreNaturalColors']);
+    showToast('🎨 Restored original scan colors');
+  });
+
+  // Crosshair Aim confirm hook for Step 5 Sculpt
+  document.getElementById('btn-confirm-aim')?.addEventListener('click', (e) => {
+    if (getSculptAimStatus().active) {
+      applyManualMassAtCenterAim();
+      e.stopImmediatePropagation();
+    }
+  }, true);
 }
 
 // =========================================================================
-// Boot
+// Boot Application
 // =========================================================================
-async function bootDesignApp() {
-  bindNavigationAndWizardFooter();
+async function bootDentalCadApp() {
+  try {
+    window.Telegram?.WebApp?.ready?.();
+    window.Telegram?.WebApp?.expand?.();
+  } catch (_) {}
 
-  initOrderPage({
-    onGoToScreen: goToScreen,
+  // Pre-warm Rust/WASM Worker in background + update QC bar once ready
+  initDentCraftWasm().then(() => updateExportQCSummary()).catch(() => {});
+
+  // Initialize library manifest, 3D camera, pages & step modules safely
+  await invokeFirst(LibraryMod, ['initLibraryManifest', 'loadLibraryManifest', 'initToothLibraries']);
+  invokeFirst(CameraMod, ['initCamera', 'initThreeScene', 'startRenderLoop']);
+
+  invokeFirst(OrderPageMod, ['initOrderPage', 'bindOrderPage'], {
     onOrderChanged: () => {
-      activeStepIdx = 0;
-      syncUnitChipsAndLabels();
-      rebuildWizardStepsBar();
+      ensureActiveFdiSelected();
+      renderCadUnitChips();
+      rebuildWizardSteps();
     },
-    onParamsChanged: () => {
-      syncAllCadSliders(DESIGN_STATE);
-      refreshAllCrownMaterials();
-    },
-    onScanColorChanged: () => updateScanMaterials()
+    onNextToScans: () => goToScreen('scans'),
+    openSheet: openBottomSheet
   });
 
-  initScansPage({
-    onGoToScreen: goToScreen,
+  invokeFirst(ScansPageMod, ['initScansPage', 'bindScansPage'], {
+    onEnterCad: () => goToScreen('cad'),
     onScansLoaded: () => {
-      if (DESIGN_STATE.prepMesh !== lastPrepMeshRef) {
-        lastPrepMeshRef = DESIGN_STATE.prepMesh;
-        clearAllMargins();
-        clearNeighbourCache();
-        clearAxisAndBottomsVisuals();
-        clearAllCrownMeshes();
-        clearWallProbeVisuals();
-        soloCrownActive = false;
-        DESIGN_STATE.soloCrownActive = false;
-        scansRoot.visible = true;
-        marginRoot.visible = true;
-        axisAnalysisRoot.visible = true;
-        activeStepIdx = 0;
-        rebuildWizardStepsBar();
-      }
-      if (DESIGN_STATE.antagMesh) {
-        antagUserEnabled = true;
-        syncAntagOpacityControls(Math.round((DESIGN_STATE.antagOpacity || 0.55) * 100));
-      }
-      updateSmartAntagonistBackHide();
-      syncLayersUI();
+      clearCachedInnerSurface();
+      clearNeighbourCache();
+      toggleSoloCrownView(false);
+      syncLayersSheetUI();
     }
   });
 
-  initMarginModule({
-    onMarginLocked: () => {
-      const nextIdx = activeSteps.findIndex(s => s.id === 'axis');
-      if (nextIdx !== -1) activateWizardStepByIndex(nextIdx);
-      else if (activeStepIdx < activeSteps.length - 1) activateWizardStepByIndex(activeStepIdx + 1);
-    },
-    onMarginUpdated: () => {
+  invokeFirst(MarginMod, ['initMarginModule', 'bindMarginControls'], {
+    onMarginChanged: () => {
+      clearCachedInnerSurface();
       clearNeighbourCache();
-      if (DESIGN_STATE.currentWizardStep === 'bottoms') renderCrownBottomsPreview();
-    },
-    getSculptAimStatus,
-    onSculptAimConfirm: applyManualMassAtCenterAim
+      renderCadUnitChips();
+      updateExportQCSummary();
+    }
   });
 
   bindAxisStepControls();
-  bindCrownBottomsControls({ onParamsChanged: () => refreshAllCrownMaterials() });
-  bindCrownAnatomyControls({ onCrownChanged: () => applyClippingPlane() });
+  bindCrownBottomsControls({ onParamsChanged: updateExportQCSummary });
+  bindCrownAnatomyControls({ onCrownChanged: updateExportQCSummary });
+  invokeFirst(BridgeMod, ['initBridgeModule', 'bindBridgeControls']);
+  invokeFirst(InlayMod, ['initInlayModule', 'bindInlayControls']);
+  invokeFirst(ImplantMod, ['initImplantModule', 'bindImplantControls']);
   initSculptModule();
   bindOcclusionAndSlicerControls();
   bindExportControls();
+  bindGlobalUiControls();
 
-  syncAllCadSliders(DESIGN_STATE);
-  rebuildWizardStepsBar();
-
-  await loadToothManifest();
-  populateLibraryDropdown();
-  updateOrderCardsUI();
-  syncLayersUI();
-  requestRender();
+  rebuildWizardSteps();
+  updateExportQCSummary();
 }
 
-bootDesignApp();
+bootDentalCadApp();
