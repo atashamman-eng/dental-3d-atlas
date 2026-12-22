@@ -1,9 +1,10 @@
 /* ==========================================================================
-   Step 7: Rust/WASM Structural QC Gates, Solo View & 1:1 mm Export (v69)
-   - Runs real DentCraft Rust/WASM `qc_check_mesh` (Watertight, Manifold,
-     Consistent Orientation, Open Loops, Signed Volume mm³ & Min Thickness)
-   - Auto-merges hollow watertight solid before STL/GLB export if needed
-   - Exports exact 1:1 millimeter binary STL, GLB & Lab Order JSON w/ QC report
+   Step 7: Rust/WASM Structural QC Gates, Solo View & 1:1 mm Export (v70)
+   - Zero risky imports (`DESIGN_STATE.prepMesh` + `axisAnalysisRoot` from axis.js)
+   - Proper `await enforceMinimumCrownThickness(true)` before Rust QC check
+   - Bulletproof Solo View: hides ALL non-restoration scene objects (including
+     unnamed margin lines/dots) and restores exact previous visibility on exit
+   - Exact 1:1 millimeter binary STL, GLB & Lab Order JSON w/ Rust QC report
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -18,11 +19,11 @@ import {
 import {
   scene,
   restorationsRoot,
-  axisAnalysisRoot,
   requestRender
 } from '../core/camera.js';
-import { getPrepMesh, getAntagonistMeshes } from '../core/loader.js';
+import { getAntagonistMeshes } from '../core/loader.js';
 import { MARGIN_STATE } from './margin.js';
+import { axisAnalysisRoot } from './axis.js';
 import {
   getActiveCrownMesh,
   getAllCrownMeshes,
@@ -36,7 +37,8 @@ import {
 } from '../wasm/wasm_client.js';
 
 let isSoloMode = false;
-let lastQcReport = null; // { fdi, pass, is_closed, is_oriented, non_manifold_edges, open_boundary_loops, signed_volume_mm3, triangles, ... }
+const soloPrevVisibility = new Map();
+let lastQcReport = null;
 let qcReqSeq = 0;
 
 function triggerBlobDownload(blob, filename) {
@@ -70,10 +72,6 @@ function countTotalTriangles(meshes) {
   return total;
 }
 
-/**
- * Runs exact Rust/WASM structural QC gates on the active crown mesh and updates
- * both the top `#qc-status-bar` and Step 7 `#export-qc-summary`.
- */
 export async function runExportQCCheck(showBanner = false) {
   const mesh = getActiveCrownMesh();
   if (!mesh) {
@@ -188,32 +186,55 @@ export function updateExportQCSummary() {
     `<div><b>Material:</b> ${matName} (Gap ${gapUm}µm • Seal ${sealMm}mm • ${lib?.name?.split('(')[0]?.trim() || 'Library'})</div>`;
 }
 
+function isDescendantOf(obj, ancestor) {
+  let cur = obj;
+  while (cur) {
+    if (cur === ancestor) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
 /**
- * Toggles Solo Restoration inspection mode (hides Prep, Antagonist & margin guides
- * so the designer can inspect the intaglio cavity and emergence collar from underneath).
+ * Bulletproof Solo Restoration Mode:
+ * Hides every top-level scene object EXCEPT `restorationsRoot`, lights & cameras
+ * (so even unnamed margin groups, scan groups, probes & guides disappear cleanly),
+ * and restores exact original visibility states when toggled back OFF.
  */
 export function toggleSoloCrownView(forceState = null) {
-  isSoloMode = forceState !== null ? Boolean(forceState) : !isSoloMode;
-
-  const prep = getPrepMesh() || DESIGN_STATE.prepMesh;
-  if (prep) prep.visible = !isSoloMode;
-
-  const antags = getAntagonistMeshes() || [];
-  antags.forEach(m => { if (m) m.visible = !isSoloMode; });
-  if (DESIGN_STATE.antagMesh) DESIGN_STATE.antagMesh.visible = !isSoloMode;
-
-  if (axisAnalysisRoot) axisAnalysisRoot.visible = !isSoloMode;
-
-  // Hide margin lines / helper groups while keeping lights & restorationsRoot visible
-  scene.children.forEach((child) => {
-    if (!child || child === restorationsRoot || child.isLight || child.isCamera) return;
-    if (child.name && /margin|guide|probe|neighbour|preview/i.test(child.name)) {
-      child.visible = !isSoloMode;
-    }
-  });
+  const nextSolo = forceState !== null ? Boolean(forceState) : !isSoloMode;
+  if (nextSolo === isSoloMode) return isSoloMode;
+  isSoloMode = nextSolo;
 
   if (isSoloMode) {
+    soloPrevVisibility.clear();
     detachCrownGizmo();
+
+    scene.children.forEach((child) => {
+      if (!child || child === restorationsRoot || child.isLight || child.isCamera || child.isTransformControls) return;
+      if (isDescendantOf(restorationsRoot, child)) return;
+      soloPrevVisibility.set(child, child.visible);
+      child.visible = false;
+    });
+
+    const explicitTargets = [
+      DESIGN_STATE.prepMesh,
+      DESIGN_STATE.antagMesh,
+      axisAnalysisRoot,
+      ...(getAntagonistMeshes() || [])
+    ];
+    explicitTargets.forEach((obj) => {
+      if (!obj || obj === restorationsRoot) return;
+      if (!soloPrevVisibility.has(obj)) soloPrevVisibility.set(obj, obj.visible);
+      obj.visible = false;
+    });
+
+    if (restorationsRoot) restorationsRoot.visible = true;
+  } else {
+    soloPrevVisibility.forEach((wasVisible, obj) => {
+      if (obj) obj.visible = wasVisible;
+    });
+    soloPrevVisibility.clear();
   }
 
   const btnStep7 = document.getElementById('btn-solo-crown');
@@ -359,7 +380,7 @@ export async function exportLabOrderJSON() {
 
   const lib = getActiveLibrary();
   const payload = {
-    schema: 'DentalCAD.LabOrder.v69',
+    schema: 'DentalCAD.LabOrder.v70',
     exportedAt: new Date().toISOString(),
     caseName: getSafeCaseName(),
     engine: {
@@ -381,7 +402,7 @@ export async function exportLabOrderJSON() {
 
 export function bindExportControls() {
   document.getElementById('btn-enforce-thickness')?.addEventListener('click', async () => {
-    enforceMinimumCrownThickness(true);
+    await enforceMinimumCrownThickness(true);
     await runExportQCCheck(false);
   });
 
@@ -417,7 +438,6 @@ export function bindExportControls() {
   updateExportQCSummary();
 }
 
-// Compatibility aliases so existing `main.js` imports never break
 export const bindExporterControls = bindExportControls;
 export const refreshExportSummary = updateExportQCSummary;
 export const updateQCBar = updateExportQCSummary;
