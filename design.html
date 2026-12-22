@@ -6,7 +6,7 @@
   <title>3D Dental CAD Designer</title>
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./css/design.css?v=69" />
+  <link rel="stylesheet" href="./css/design.css?v=70" />
 
   <script type="importmap">
     {
@@ -21,29 +21,29 @@
         "./js/scan/cad/margin_engine.js": "./js/scan/cad/margin_engine.js?v=47",
         "./js/scan/cad/sdf_mc.js": "./js/scan/cad/sdf_mc.js?v=48",
         "./js/scan/cad/crown_engine.js": "./js/scan/cad/crown_engine.js?v=48",
-        "./js/design/wasm/wasm_client.js": "./js/design/wasm/wasm_client.js?v=69",
-        "./js/design/wasm/wasm_worker.js": "./js/design/wasm/wasm_worker.js?v=69",
-        "./js/design/main.js": "./js/design/main.js?v=69",
-        "./js/design/core/state.js": "./js/design/core/state.js?v=69",
-        "./js/design/core/materials.js": "./js/design/core/materials.js?v=69",
-        "./js/design/core/params.js": "./js/design/core/params.js?v=69",
-        "./js/design/core/camera.js": "./js/design/core/camera.js?v=69",
-        "./js/design/core/library.js": "./js/design/core/library.js?v=69",
-        "./js/design/core/loader.js": "./js/design/core/loader.js?v=69",
-        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=69",
-        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=69",
-        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=69",
-        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=69",
-        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=69",
-        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=69",
-        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=69",
-        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=69",
-        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=69",
-        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=69",
-        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=69",
-        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=69",
-        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=69",
-        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=69"
+        "./js/design/wasm/wasm_client.js": "./js/design/wasm/wasm_client.js?v=70",
+        "./js/design/wasm/wasm_worker.js": "./js/design/wasm/wasm_worker.js?v=70",
+        "./js/design/main.js": "./js/design/main.js?v=70",
+        "./js/design/core/state.js": "./js/design/core/state.js?v=70",
+        "./js/design/core/materials.js": "./js/design/core/materials.js?v=70",
+        "./js/design/core/params.js": "./js/design/core/params.js?v=70",
+        "./js/design/core/camera.js": "./js/design/core/camera.js?v=70",
+        "./js/design/core/library.js": "./js/design/core/library.js?v=70",
+        "./js/design/core/loader.js": "./js/design/core/loader.js?v=70",
+        "./js/design/pages/order_page.js": "./js/design/pages/order_page.js?v=70",
+        "./js/design/pages/scans_page.js": "./js/design/pages/scans_page.js?v=70",
+        "./js/design/modules/margin.js": "./js/design/modules/margin.js?v=70",
+        "./js/design/modules/axis.js": "./js/design/modules/axis.js?v=70",
+        "./js/design/modules/neighbours.js": "./js/design/modules/neighbours.js?v=70",
+        "./js/design/modules/crown_bottoms.js": "./js/design/modules/crown_bottoms.js?v=70",
+        "./js/design/modules/crown.js": "./js/design/modules/crown.js?v=70",
+        "./js/design/modules/bridge.js": "./js/design/modules/bridge.js?v=70",
+        "./js/design/modules/inlay.js": "./js/design/modules/inlay.js?v=70",
+        "./js/design/modules/scanbody_icp.js": "./js/design/modules/scanbody_icp.js?v=70",
+        "./js/design/modules/implant.js": "./js/design/modules/implant.js?v=70",
+        "./js/design/modules/sculpt.js": "./js/design/modules/sculpt.js?v=70",
+        "./js/design/modules/occlusion.js": "./js/design/modules/occlusion.js?v=70",
+        "./js/design/modules/exporter.js": "./js/design/modules/exporter.js?v=70"
       }
     }
   </script>
@@ -861,9 +861,8 @@
       if (String(e.message || '').includes('OrbitControls')) return;
       showBootErr(e.message + ' @ ' + e.filename);
     });
-    // Pre-warm Rust/WASM Worker silently in background while user configures order/scans
     import('./js/design/wasm/wasm_client.js').then((m) => m.initDentCraftWasm()).catch(() => {});
-    import('./js/design/main.js?v=69').catch(showBootErr);
+    import('./js/design/main.js?v=70').catch(showBootErr);
   </script>
 </body>
 </html>
