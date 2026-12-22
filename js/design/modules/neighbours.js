@@ -1,440 +1,471 @@
 /* ==========================================================================
-   DentCraft-Grade Jaw Arch Orientation (`orient.rs`) & Neighbour Extractor
-   (`contacts_step.rs`) — v66
-   1. Horseshoe Symmetry `estimateJawArchFrame`: finds true Anterior (+forward)
-      vs open Posterior gap, then applies FDI Quadrant rules (`template_x_hint`)
-      so Facial/Lingual & Mesial/Distal directions never flip randomly.
-   2. Exact Segment-Distance `inside_grown` (+0.8mm) neighbour band extraction
-      for Proximal Contact adaptation & optional "Fit to Gap" sizing.
+   Proximal Neighbour Detection + Smart Peak Elevation Solver (v69)
+   Combines:
+   - Our FDI directional-cylindrical arch search
+   - DentCraft `inside_grown` (+0.8mm) die-exclusion & TriMesh extraction
+     for Rust `contacts.rs` C1 KernelTree contact adaptation
+   - DQ Dental CAD facing-normal filter (`minFacingCos`) + healthy neighbour
+     occlusal peak averaging (filters out adjacent prepared stumps < maxDieH+0.85mm
+     and applies clinical FDI anterior aesthetic offsets!)
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE } from '../core/state.js';
-import { axisAnalysisRoot, requestRender } from '../core/camera.js';
+import { scene, requestRender } from '../core/camera.js';
 import { getPrepMesh } from '../core/loader.js';
 import { MARGIN_STATE } from './margin.js';
 
-const detectedCache = new Map(); // fdi -> NeighbourAnalysisResult
+const neighbourCache = new Map(); // fdi -> NeighbourData
+let previewGroup = null;
+let previewTimer = null;
 
-function pointInPolygon2D(px, py, poly2D) {
+export function clearNeighbourCache() {
+  neighbourCache.clear();
+  clearNeighbourPreview();
+}
+
+export function getDetectedNeighbours(fdiOverride = null) {
+  const fdi = fdiOverride || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  return fdi ? neighbourCache.get(fdi) || null : null;
+}
+
+function clearNeighbourPreview() {
+  if (previewTimer) {
+    clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+  if (previewGroup) {
+    scene.remove(previewGroup);
+    previewGroup.traverse((c) => {
+      c.geometry?.dispose?.();
+      c.material?.dispose?.();
+    });
+    previewGroup = null;
+    requestRender();
+  }
+}
+
+function pointInPoly2D(px, py, polyU, polyV) {
   let inside = false;
-  for (let i = 0, j = poly2D.length - 1; i < poly2D.length; j = i++) {
-    const xi = poly2D[i][0], yi = poly2D[i][1];
-    const xj = poly2D[j][0], yj = poly2D[j][1];
-    if (((yi > py) !== (yj > py)) && (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-12) + xi)) {
-      inside = !inside;
-    }
+  const n = polyU.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = polyU[i], yi = polyV[i];
+    const xj = polyU[j], yj = polyV[j];
+    const intersect = ((yi > py) !== (yj > py)) &&
+      (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
   }
   return inside;
 }
 
-/**
- * Exact DentCraft `inside_grown`: true if point (px, py) lies inside `poly2D`
- * OR within `growDist` of any edge segment of `poly2D`.
- */
-function insideGrownPolygon2D(px, py, poly2D, growDist) {
-  if (pointInPolygon2D(px, py, poly2D)) return true;
-  const gSq = growDist * growDist;
-  const N = poly2D.length;
-  for (let i = 0; i < N; i++) {
-    const j = (i + 1) % N;
-    const ax = poly2D[i][0], ay = poly2D[i][1];
-    const bx = poly2D[j][0], by = poly2D[j][1];
-    const abx = bx - ax, aby = by - ay;
-    const lenSq = abx * abx + aby * aby;
-    let t = 0;
-    if (lenSq > 1e-10) {
-      t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
-    }
-    const dx = px - (ax + abx * t);
-    const dy = py - (ay + aby * t);
-    if (dx * dx + dy * dy <= gSq) return true;
-  }
-  return false;
-}
-
-function percentileSorted(arr, p) {
-  if (!arr || arr.length === 0) return 0;
-  const idx = Math.max(0, Math.min(arr.length - 1, Math.floor((arr.length - 1) * p)));
-  return arr[idx];
+function percentileSorted(arr, pct) {
+  if (!arr || arr.length === 0) return null;
+  const sorted = Float64Array.from(arr).sort();
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * pct)));
+  return sorted[idx];
 }
 
 /**
- * DentCraft `orient.rs -> arch_front`:
- * Projects the jaw scan onto the plane orthogonal to `axis`, tests 36 symmetry
- * directions to locate the horseshoe arch axis where the anterior incisor end
- * is closed near midline (`|v|` small) and the posterior molar end is open
- * (`|v|` wide & split left/right).
+ * Estimates whole-arch orientation (arch front & right vector) from the jaw scan,
+ * then resolves anatomical facial (BL) and mesial-distal (MD) unit directions
+ * from the tooth's FDI quadrant & position.
  */
-export function estimateJawArchFrame(prepMesh, axis, fdi, marginCenter) {
+function resolveArchFdiDirections(prepMesh, marginCenter, axis, fdi) {
   const ref = Math.abs(axis.y) < 0.85 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
   const t1 = new THREE.Vector3().crossVectors(ref, axis).normalize();
   const t2 = new THREE.Vector3().crossVectors(axis, t1).normalize();
 
+  // Compute full-arch centroid in the occlusal plane (horseshoe center lies lingual to every tooth!)
   prepMesh.updateMatrixWorld(true);
-  const posAttr = prepMesh.geometry.attributes.position;
-  const worldMat = prepMesh.matrixWorld;
-  const stride = Math.max(1, Math.floor(posAttr.count / 4500));
+  const pos = prepMesh.geometry.attributes.position;
+  const step = Math.max(1, Math.floor(pos.count / 4500));
+  const v = new THREE.Vector3();
+  const archCenter = new THREE.Vector3();
+  let nSamples = 0;
 
-  const pts2D = [];
-  const p = new THREE.Vector3();
-  let sumU = 0, sumV = 0;
-
-  for (let i = 0; i < posAttr.count; i += stride) {
-    p.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
-    const u = p.dot(t1);
-    const v = p.dot(t2);
-    pts2D.push([u, v]);
-    sumU += u;
-    sumV += v;
+  for (let i = 0; i < pos.count; i += step) {
+    v.fromBufferAttribute(pos, i).applyMatrix4(prepMesh.matrixWorld);
+    archCenter.add(v);
+    nSamples++;
   }
+  if (nSamples > 0) archCenter.divideScalar(nSamples);
 
-  const N = pts2D.length;
-  if (N < 30) {
-    return {
-      forward: t2.clone(),
-      right: t1.clone(),
-      facialDir: t2.clone(),
-      mdDir: t1.clone(),
-      confidence: 0
-    };
-  }
+  // Vector from arch center -> tooth points outward (facial / buccal) on any horseshoe arch!
+  let blDir = marginCenter.clone().sub(archCenter);
+  blDir.addScaledVector(axis, -blDir.dot(axis));
 
-  const cU = sumU / N;
-  const cV = sumV / N;
-  for (let i = 0; i < N; i++) {
-    pts2D[i][0] -= cU;
-    pts2D[i][1] -= cV;
-  }
-
-  // Test 36 horseshoe forward directions around 360°
-  let bestScore = -Infinity;
-  let bestAngle = 0;
-
-  for (let k = 0; k < 36; k++) {
-    const ang = (k * Math.PI * 2) / 36;
-    const ca = Math.cos(ang), sa = Math.sin(ang);
-
-    let minLon = Infinity, maxLon = -Infinity;
-    for (let i = 0; i < N; i++) {
-      const lon = pts2D[i][0] * ca + pts2D[i][1] * sa;
-      if (lon < minLon) minLon = lon;
-      if (lon > maxLon) maxLon = lon;
-    }
-    const span = maxLon - minLon;
-    if (span < 1e-3) continue;
-
-    const frontCut = maxLon - span * 0.24;
-    const backCut = minLon + span * 0.28;
-
-    let frontAbsLat = 0, frontCnt = 0;
-    let backAbsLat = 0, backCnt = 0;
-    let backCenterCnt = 0;
-    let symDiff = 0;
-    let leftCnt = 0, rightCnt = 0;
-
-    for (let i = 0; i < N; i++) {
-      const lon = pts2D[i][0] * ca + pts2D[i][1] * sa;
-      const lat = -pts2D[i][0] * sa + pts2D[i][1] * ca;
-      const aLat = Math.abs(lat);
-      if (lat >= 0) rightCnt++; else leftCnt++;
-
-      if (lon >= frontCut) {
-        frontAbsLat += aLat;
-        frontCnt++;
-      } else if (lon <= backCut) {
-        backAbsLat += aLat;
-        backCnt++;
-        if (aLat < span * 0.14) backCenterCnt++;
-      }
-      symDiff += lat;
-    }
-
-    if (frontCnt < 10 || backCnt < 10) continue;
-    const frontMeanLat = frontAbsLat / frontCnt;
-    const backMeanLat = backAbsLat / backCnt;
-    const balance = 1.0 - Math.abs(leftCnt - rightCnt) / N;
-    const backOpenBonus = 1.0 - (backCenterCnt / backCnt);
-    const symmetryPenalty = Math.abs(symDiff / N) / (span * 0.5);
-
-    // Closed narrow front (small frontMeanLat) + wide open back (large backMeanLat)
-    const score = ((backMeanLat - frontMeanLat) / span) * 2.2 + backOpenBonus * 0.9 + balance * 0.6 - symmetryPenalty * 0.8;
-    if (score > bestScore) {
-      bestScore = score;
-      bestAngle = ang;
-    }
-  }
-
-  let forward = t1.clone().multiplyScalar(Math.cos(bestAngle)).addScaledVector(t2, Math.sin(bestAngle)).normalize();
-  let right = new THREE.Vector3().crossVectors(forward, axis).normalize();
-
-  // For full-arch scans verify forward points outward for anterior teeth (11..13, 21..23, 31..33, 41..43)
-  const quad = Math.floor((Number(fdi) || 16) / 10);
-  const posDigit = (Number(fdi) || 16) % 10;
-  const isRightSide = (quad === 1 || quad === 4);
-
-  // If this is a partial / single-quadrant scan, verify outward facial direction via margin offset from scan center
-  const scanCenterWorld = t1.clone().multiplyScalar(cU).addScaledVector(t2, cV);
-  const relMargin = marginCenter.clone().sub(scanCenterWorld);
-  relMargin.addScaledVector(axis, -relMargin.dot(axis));
-
-  if (bestScore < 0.35 && relMargin.lengthSq() > 4.0) {
-    // Small partial scan fallback: point facial outward from arch interior
-    const outHint = relMargin.clone().normalize();
-    if (posDigit <= 2 && forward.dot(outHint) < 0) {
-      forward.negate();
-      right.negate();
-    }
-  }
-
-  // DentCraft `anatomy_step.rs -> template_x_hint` FDI Quadrant Orientation Rules
-  // Compute facial (buccal/labial) unit vector and mesio-distal tangent for this tooth
-  const cheekOut = isRightSide ? right.clone() : right.clone().negate();
-  let facialDir;
-
-  if (posDigit <= 2) {
-    // Central & Lateral Incisors: facial faces straight forward (+forward)
-    facialDir = forward.clone();
-  } else if (posDigit === 3) {
-    // Canine: 45° corner of the arch
-    facialDir = forward.clone().add(cheekOut).normalize();
+  if (blDir.lengthSq() > 4.0) {
+    blDir.normalize();
   } else {
-    // Premolars & Molars: buccal faces outward toward cheek
-    facialDir = cheekOut.clone();
+    // Fallback for single-die / quadrant scans where archCenter ≈ marginCenter
+    blDir.copy(t2);
   }
 
-  // Right-handed local MD tangent orthogonal to axis & facialDir
-  const mdDir = new THREE.Vector3().crossVectors(axis, facialDir).normalize();
+  let mdDir = new THREE.Vector3().crossVectors(axis, blDir).normalize();
 
-  return {
-    forward,
-    right,
-    facialDir,
-    mdDir,
-    confidence: Math.max(0, Math.min(1, bestScore))
-  };
-}
+  // Ensure consistent mesial sign from FDI quadrant:
+  // Upper Right (1x) & Lower Left (3x) vs Upper Left (2x) & Lower Right (4x)
+  const num = Number(fdi) || 16;
+  const quad = Math.floor(num / 10);
+  const isRightSide = quad === 1 || quad === 4;
+  if (!isRightSide) mdDir.negate();
 
-export function getDetectedNeighbours(fdi) {
-  const key = fdi || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
-  return key ? (detectedCache.get(key) || null) : null;
-}
-
-export function clearNeighbourCache() {
-  detectedCache.clear();
+  // Re-orthogonalize cleanly
+  blDir.crossVectors(mdDir, axis).normalize();
+  return { mdDir, blDir };
 }
 
 /**
- * Extracts Mesial & Distal neighbour teeth using the arch-aligned FDI frame and
- * DentCraft's exact segment-distance `inside_grown` (+0.80mm) filter.
+ * Clinical FDI anterior aesthetic height offset (mm) relative to the line
+ * connecting the two adjacent healthy teeth.
+ */
+function getFdiHeightOffsetMm(fdi) {
+  const num = Number(fdi) || 16;
+  const quad = Math.floor(num / 10);
+  const digit = num % 10;
+  const isUpper = quad === 1 || quad === 2;
+
+  if (digit === 2) return isUpper ? -0.55 : -0.10; // Lateral incisor sits slightly shorter than central-canine line
+  if (digit === 3) return isUpper ? +0.40 : +0.25; // Canine cusp rises slightly for canine guidance
+  if (digit === 1) return isUpper ? +0.15 : 0.0;
+  return 0.0; // Premolars & Molars follow the Curve of Spee average cleanly
+}
+
+/**
+ * Main Neighbour Extractor:
+ * 1. Isolates Mesial & Distal neighbour triangle submeshes (`mesialTriMesh`, `distalTriMesh`)
+ *    for direct use in DentCraft Rust/WASM `adapt_contacts` (C1 KernelTree + 13-step bisection).
+ * 2. Computes facing proximal gap width (DQ Dental CAD `minFacingCos` + 45%-90% contact band).
+ * 3. Computes smart occlusal height target by averaging healthy neighbour peaks relative to `maxDieH`
+ *    (automatically excluding adjacent prepared stumps!).
  */
 export function extractMesialDistalNeighbours(fdiOverride = null) {
-  const prepMesh = getPrepMesh();
+  const prepMesh = getPrepMesh() || DESIGN_STATE.prepMesh;
   const fdi = fdiOverride || MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
-  if (!prepMesh || !fdi) return null;
-
-  const entry = MARGIN_STATE.savedMargins.get(fdi);
+  const entry = fdi ? MARGIN_STATE.savedMargins.get(fdi) : null;
   const marginPts = entry?.denseMarginPolyline?.length >= 6
     ? entry.denseMarginPolyline
     : (entry?.controlPoints?.length >= 3 ? entry.controlPoints : MARGIN_STATE.controlPoints);
 
-  if (!marginPts || marginPts.length < 3) return null;
+  if (!prepMesh?.geometry?.attributes?.position || !marginPts || marginPts.length < 3) {
+    return null;
+  }
 
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const axis = (DESIGN_STATE.customInsertionAxis || entry?.insertionAxis || MARGIN_STATE.insertionAxis || new THREE.Vector3(0, 1, 0)).clone().normalize();
+  const axis = (
+    DESIGN_STATE.customInsertionAxis ||
+    entry?.insertionAxis ||
+    MARGIN_STATE.insertionAxis ||
+    new THREE.Vector3(0, 1, 0)
+  ).clone().normalize();
+
+  const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
+  const denseMargin = curve.getPoints(96);
 
   const marginCenter = new THREE.Vector3();
-  marginPts.forEach(p => marginCenter.add(p));
-  marginCenter.divideScalar(marginPts.length);
+  denseMargin.forEach(p => marginCenter.add(p));
+  marginCenter.divideScalar(denseMargin.length);
 
-  // Step 1: Robust whole-arch FDI orientation (does NOT rely on noisy local neighbour PCA!)
-  const archFrame = estimateJawArchFrame(prepMesh, axis, fdi, marginCenter);
-  const mdDir = archFrame.mdDir.clone().normalize();
-  const blDir = archFrame.facialDir.clone().normalize();
+  const { mdDir, blDir } = resolveArchFdiDirections(prepMesh, marginCenter, axis, fdi);
 
-  // Measure margin 2D polygon in the aligned (mdDir, blDir) frame
-  const poly2D = [];
-  let mMinMD = Infinity, mMaxMD = -Infinity, mMinBL = Infinity, mMaxBL = -Infinity;
-  let minMarginH = Infinity;
+  // Compute margin bounding extents in (mdDir, blDir, axis)
+  let minMarginH = Infinity, maxMarginH = -Infinity;
+  let minMarginMD = Infinity, maxMarginMD = -Infinity;
+  let minMarginBL = Infinity, maxMarginBL = -Infinity;
 
-  for (let i = 0; i < marginPts.length; i++) {
-    const rel = marginPts[i].clone().sub(marginCenter);
-    const lon = rel.dot(mdDir);
-    const lat = rel.dot(blDir);
+  const polyU = new Float64Array(denseMargin.length);
+  const polyV = new Float64Array(denseMargin.length);
+  const grownU = new Float64Array(denseMargin.length);
+  const grownV = new Float64Array(denseMargin.length);
+  const growWorld = 0.80 * mm; // DentCraft `MARGIN_GROW_MM`
+
+  for (let i = 0; i < denseMargin.length; i++) {
+    const rel = denseMargin[i].clone().sub(marginCenter);
+    const md = rel.dot(mdDir);
+    const bl = rel.dot(blDir);
     const h = rel.dot(axis);
-    poly2D.push([lon, lat]);
-    if (lon < mMinMD) mMinMD = lon;
-    if (lon > mMaxMD) mMaxMD = lon;
-    if (lat < mMinBL) mMinBL = lat;
-    if (lat > mMaxBL) mMaxBL = lat;
+
     if (h < minMarginH) minMarginH = h;
-  }
-  const marginMD = Math.max(3.5 * mm, mMaxMD - mMinMD);
-  const marginBL = Math.max(3.5 * mm, mMaxBL - mMinBL);
+    if (h > maxMarginH) maxMarginH = h;
+    if (md < minMarginMD) minMarginMD = md;
+    if (md > maxMarginMD) maxMarginMD = md;
+    if (bl < minMarginBL) minMarginBL = bl;
+    if (bl > maxMarginBL) maxMarginBL = bl;
 
-  // Step 2: Band-extract Mesial & Distal neighbour vertices with exact `inside_grown` (+0.8mm)
+    polyU[i] = md;
+    polyV[i] = bl;
+    const r = Math.hypot(md, bl);
+    const sc = r > 1e-5 ? (r + growWorld) / r : 1.0;
+    grownU[i] = md * sc;
+    grownV[i] = bl * sc;
+  }
+
+  const blHalfSpan = Math.max(2.5 * mm, (maxMarginBL - minMarginBL) * 0.5);
+  const blCorridorHalf = blHalfSpan + 1.8 * mm;
+  const mdMaxReach = Math.max(Math.abs(minMarginMD), Math.abs(maxMarginMD)) + 7.2 * mm;
+  const minNbrH = maxMarginH - 1.2 * mm;
+  const maxNbrH = maxMarginH + 14.0 * mm;
+
   prepMesh.updateMatrixWorld(true);
-  const posAttr = prepMesh.geometry.attributes.position;
   const worldMat = prepMesh.matrixWorld;
-  const step = posAttr.count > 65000 ? Math.ceil(posAttr.count / 65000) : 1;
+  const detNeg = worldMat.determinant() < 0;
+  const posAttr = prepMesh.geometry.attributes.position;
+  const idxAttr = prepMesh.geometry.index;
+  const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
 
-  const growWorld = 0.80 * mm; // DentCraft MARGIN_GROW_MM
-  const belowCutoff = minMarginH - 0.80 * mm; // DentCraft BELOW_MARGIN_MM
-  const halfBL = marginBL * 0.5 + 1.4 * mm;
-  const maxLon = marginMD * 0.5 + 4.8 * mm;
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const cTri = new THREE.Vector3();
+  const e1 = new THREE.Vector3();
+  const e2 = new THREE.Vector3();
+  const fNorm = new THREE.Vector3();
 
-  const sidePosPts = [];
-  const sideNegPts = [];
-  const posLonVals = [];
-  const negLonVals = [];
-  const occHVals = [];
-  const latVals = [];
-  const p = new THREE.Vector3();
+  // Submesh builders for Mesial (+md) and Distal (-md)
+  const makeSubmeshBuilder = () => ({ remap: new Map(), pos: [], idx: [] });
+  const mBuild = makeSubmeshBuilder();
+  const dBuild = makeSubmeshBuilder();
 
-  for (let i = 0; i < posAttr.count; i += step) {
-    p.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
-    const rx = p.x - marginCenter.x;
-    const ry = p.y - marginCenter.y;
-    const rz = p.z - marginCenter.z;
+  const addTriToBuilder = (b, i0, i1, i2, p0, p1, p2) => {
+    const addV = (orig, p) => {
+      let id = b.remap.get(orig);
+      if (id === undefined) {
+        id = b.pos.length / 3;
+        b.remap.set(orig, id);
+        b.pos.push(p.x, p.y, p.z);
+      }
+      return id;
+    };
+    b.idx.push(addV(i0, p0), addV(i1, p1), addV(i2, p2));
+  };
 
-    const lon = rx * mdDir.x + ry * mdDir.y + rz * mdDir.z;
-    if (Math.abs(lon) > maxLon) continue;
+  let maxDieH = maxMarginH;
+  const mesialAllH = [];
+  const distalAllH = [];
+  const mesialFacingMD = [];
+  const distalFacingMD = [];
+  const nbrBLValues = [];
+  const allNeighbourPoints = [];
 
-    const lat = rx * blDir.x + ry * blDir.y + rz * blDir.z;
-    if (Math.abs(lat) > halfBL) continue;
+  for (let t = 0; t < triCount; t++) {
+    let i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+    let i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+    let i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+    if (detNeg) { const tmp = i1; i1 = i2; i2 = tmp; }
 
-    const h = rx * axis.x + ry * axis.y + rz * axis.z;
-    if (h < belowCutoff || h > 13.5 * mm) continue;
+    vA.fromBufferAttribute(posAttr, i0).applyMatrix4(worldMat);
+    vB.fromBufferAttribute(posAttr, i1).applyMatrix4(worldMat);
+    vC.fromBufferAttribute(posAttr, i2).applyMatrix4(worldMat);
 
-    // Exact segment-distance exclusion of the prepared die & margin collar
-    if (insideGrownPolygon2D(lon, lat, poly2D, growWorld)) continue;
+    cTri.copy(vA).add(vB).add(vC).multiplyScalar(1 / 3);
+    const rel = cTri.clone().sub(marginCenter);
+    const md = rel.dot(mdDir);
+    const bl = rel.dot(blDir);
+    const h = rel.dot(axis);
 
-    const ptClone = p.clone();
-    if (lon > 0) {
-      sidePosPts.push(ptClone);
-      if (h > minMarginH + 1.4 * mm) posLonVals.push(lon);
+    if (Math.abs(md) > mdMaxReach || Math.abs(bl) > blCorridorHalf) continue;
+    if (h < minMarginH - 1.5 * mm || h > maxNbrH) continue;
+
+    // Track exact stump peak elevation (`maxDieH`) inside the un-grown margin polygon
+    if (h >= minMarginH - 0.4 * mm && pointInPoly2D(md, bl, polyU, polyV)) {
+      if (h > maxDieH) maxDieH = h;
+      continue;
+    }
+
+    // Exclude die cuff (+0.80mm) and deep gingiva
+    if (h < minNbrH) continue;
+    if (pointInPoly2D(md, bl, grownU, grownV)) continue;
+
+    e1.subVectors(vB, vA);
+    e2.subVectors(vC, vA);
+    fNorm.crossVectors(e1, e2);
+    const len = fNorm.length();
+    if (len < 1e-9) continue;
+    fNorm.divideScalar(len);
+
+    const isMesialSide = md >= 0;
+    const distFromMarginEdge = isMesialSide ? (md - maxMarginMD) : (minMarginMD - md);
+    if (distFromMarginEdge < 0.35 * mm || distFromMarginEdge > 6.8 * mm) continue;
+
+    // DQ Dental CAD facing-normal filter: keep triangles facing the prep OR occlusal cusps
+    const facingCos = isMesialSide ? -fNorm.dot(mdDir) : fNorm.dot(mdDir);
+    const upCos = fNorm.dot(axis);
+    if (facingCos < 0.06 && upCos < 0.30) continue;
+
+    if (isMesialSide) {
+      addTriToBuilder(mBuild, i0, i1, i2, vA, vB, vC);
+      mesialAllH.push(h);
+      if (facingCos >= 0.15) mesialFacingMD.push(md);
     } else {
-      sideNegPts.push(ptClone);
-      if (h > minMarginH + 1.4 * mm) negLonVals.push(lon);
+      addTriToBuilder(dBuild, i0, i1, i2, vA, vB, vC);
+      distalAllH.push(h);
+      if (facingCos >= 0.15) distalFacingMD.push(md);
     }
 
-    if (h > minMarginH + 1.4 * mm) {
-      occHVals.push(h);
-      latVals.push(lat);
-    }
-  }
-
-  posLonVals.sort((a, b) => a - b);
-  negLonVals.sort((a, b) => a - b);
-  occHVals.sort((a, b) => a - b);
-  latVals.sort((a, b) => a - b);
-
-  const hasPos = posLonVals.length >= 15;
-  const hasNeg = negLonVals.length >= 15;
-  const neighbourCount = (hasPos ? 1 : 0) + (hasNeg ? 1 : 0);
-
-  let posWall = hasPos ? percentileSorted(posLonVals, 0.05) : marginMD * 0.56;
-  let negWall = hasNeg ? percentileSorted(negLonVals, 0.95) : -marginMD * 0.56;
-  if (hasPos && !hasNeg) negWall = -Math.max(marginMD * 0.52, posWall);
-  if (hasNeg && !hasPos) posWall = Math.max(marginMD * 0.52, -negWall);
-
-  let gapWidthWorld = posWall - negWall;
-  gapWidthWorld = Math.max(marginMD * 1.02, Math.min(marginMD * 1.55, gapWidthWorld));
-
-  const centerOffsetMD = (hasPos && hasNeg)
-    ? Math.max(-1.4 * mm, Math.min(1.4 * mm, (posWall + negWall) * 0.5))
-    : 0;
-
-  let blWidthWorld = marginBL * 1.08;
-  if (latVals.length >= 24) {
-    const nbrBL = percentileSorted(latVals, 0.92) - percentileSorted(latVals, 0.08);
-    if (nbrBL > marginBL * 0.85 && nbrBL < marginBL * 1.55) {
-      blWidthWorld = marginBL * 0.5 + nbrBL * 0.5;
+    nbrBLValues.push(bl);
+    if (allNeighbourPoints.length < 4000) {
+      allNeighbourPoints.push(cTri.clone());
     }
   }
 
-  let occlusalTopWorld = Math.max(marginMD * 0.88, 6.2 * mm);
-  if (occHVals.length >= 20) {
-    const nbrTop = percentileSorted(occHVals, 0.94);
-    if (nbrTop > 3.2 * mm && nbrTop < 12.8 * mm) {
-      occlusalTopWorld = nbrTop;
+  // Evaluate each side's occlusal peak (97th percentile = immune to scan noise spikes)
+  const hasMesialMesh = mBuild.idx.length >= 24;
+  const hasDistalMesh = dBuild.idx.length >= 24;
+
+  const mesialPeakH = hasMesialMesh ? percentileSorted(mesialAllH, 0.97) : null;
+  const distalPeakH = hasDistalMesh ? percentileSorted(distalAllH, 0.97) : null;
+
+  // Clinical Stump Filter: an adjacent prepared die is typically near or below `maxDieH + 0.85mm`
+  const healthyThresholdH = maxDieH + 0.85 * mm;
+  const mesialHealthy = mesialPeakH !== null && mesialPeakH >= healthyThresholdH;
+  const distalHealthy = distalPeakH !== null && distalPeakH >= healthyThresholdH;
+
+  // Compute Smart Target Occlusal Elevation (average of healthy neighbour peaks + FDI aesthetic offset)
+  const fdiOffsetMm = getFdiHeightOffsetMm(fdi);
+  const minOccThickMm = Math.max(0.95, Number(DESIGN_STATE.params.occlusalMinThickness ?? 1.00));
+  const safetyFloorH = maxDieH + minOccThickMm * mm;
+
+  let rawTargetTopH;
+  let heightSource = 'die_fallback';
+  if (mesialHealthy && distalHealthy) {
+    rawTargetTopH = 0.5 * (mesialPeakH + distalPeakH) + fdiOffsetMm * mm;
+    heightSource = 'both_peaks';
+  } else if (mesialHealthy) {
+    rawTargetTopH = mesialPeakH + fdiOffsetMm * mm;
+    heightSource = 'mesial_peak';
+  } else if (distalHealthy) {
+    rawTargetTopH = distalPeakH + fdiOffsetMm * mm;
+    heightSource = 'distal_peak';
+  } else {
+    rawTargetTopH = maxDieH + 2.0 * mm;
+  }
+
+  const smartTargetTopH = Math.max(safetyFloorH, rawTargetTopH);
+  const smartTargetTopMm = smartTargetTopH / mm;
+
+  // Compute Mesial-Distal gap width & horizontal center offset (10th percentile of facing walls)
+  const mesialWallMD = mesialFacingMD.length >= 8
+    ? percentileSorted(mesialFacingMD, 0.12)
+    : (hasMesialMesh ? maxMarginMD + 2.2 * mm : null);
+  const distalWallMD = distalFacingMD.length >= 8
+    ? percentileSorted(distalFacingMD, 0.88)
+    : (hasDistalMesh ? minMarginMD - 2.2 * mm : null);
+
+  let gapWidthWorld = (maxMarginMD - minMarginMD) + 1.8 * mm;
+  let centerOffsetMD = 0;
+  if (mesialWallMD !== null && distalWallMD !== null && mesialWallMD > distalWallMD + 2.5 * mm) {
+    gapWidthWorld = mesialWallMD - distalWallMD;
+    centerOffsetMD = 0.5 * (mesialWallMD + distalWallMD);
+  } else if (mesialWallMD !== null) {
+    gapWidthWorld = Math.max(gapWidthWorld, 2.0 * Math.abs(mesialWallMD));
+  } else if (distalWallMD !== null) {
+    gapWidthWorld = Math.max(gapWidthWorld, 2.0 * Math.abs(distalWallMD));
+  }
+
+  // Estimate bucco-lingual arch width from neighbours (clamped safely)
+  let blWidthMm = (maxMarginBL - minMarginBL) / mm + 1.4;
+  if (nbrBLValues.length >= 20) {
+    const p10 = percentileSorted(nbrBLValues, 0.08);
+    const p90 = percentileSorted(nbrBLValues, 0.92);
+    const estBL = (p90 - p10) / mm;
+    if (estBL >= 4.5 && estBL <= 13.5) {
+      blWidthMm = estBL;
     }
   }
+
+  // Optional gentle MD tilt vector along the line connecting both healthy neighbour peaks
+  let mdTiltRad = 0;
+  if (mesialHealthy && distalHealthy && mesialWallMD !== null && distalWallMD !== null) {
+    const spanMD = Math.max(4.0 * mm, (mesialWallMD - distalWallMD) + 3.0 * mm);
+    mdTiltRad = Math.max(-0.22, Math.min(0.22, Math.atan2(mesialPeakH - distalPeakH, spanMD)));
+  }
+
+  const neighbourCount = (hasMesialMesh ? 1 : 0) + (hasDistalMesh ? 1 : 0);
+  const healthyCount = (mesialHealthy ? 1 : 0) + (distalHealthy ? 1 : 0);
 
   const result = {
     fdi,
     mm,
-    marginCenter,
-    minMarginH,
     axis,
     mdDir,
     blDir,
-    archConfidence: archFrame.confidence,
-    neighbourCount,
-    hasPos,
-    hasNeg,
-    gapWidthMm: gapWidthWorld / mm,
-    blWidthMm: blWidthWorld / mm,
-    occlusalTopMm: occlusalTopWorld / mm,
+    marginCenter,
+    minMarginH,
+    maxMarginH,
+    maxDieH,
+    gapWidthMm: Math.max(4.5, Math.min(14.0, gapWidthWorld / mm)),
+    blWidthMm: Math.max(4.5, Math.min(13.5, blWidthMm)),
+    occlusalTopMm: smartTargetTopMm,
+    smartTargetTopH,
+    smartTargetTopMm,
+    heightSource,
+    mdTiltRad,
     centerOffsetMD,
-    mesialPoints: sidePosPts,
-    distalPoints: sideNegPts,
-    allNeighbourPoints: sidePosPts.concat(sideNegPts)
+    neighbourCount,
+    healthyCount,
+    mesialHealthy,
+    distalHealthy,
+    mesialPeakH,
+    distalPeakH,
+    mesialTriMesh: hasMesialMesh
+      ? { positions: new Float32Array(mBuild.pos), indices: new Uint32Array(mBuild.idx) }
+      : null,
+    distalTriMesh: hasDistalMesh
+      ? { positions: new Float32Array(dBuild.pos), indices: new Uint32Array(dBuild.idx) }
+      : null,
+    allNeighbourPoints
   };
 
-  detectedCache.set(fdi, result);
-  updateNeighbourBadgeUI(result);
+  neighbourCache.set(fdi, result);
+
+  const badge = document.getElementById('neighbours-status-badge');
+  if (badge) {
+    if (neighbourCount > 0) {
+      const tag = healthyCount === 2 ? '2 Healthy' : (healthyCount === 1 ? '1 Healthy' : `${neighbourCount} Found`);
+      badge.textContent = `${tag} • Gap ${result.gapWidthMm.toFixed(1)}mm`;
+    } else {
+      badge.textContent = 'None (1:1 Mode)';
+    }
+  }
+
   return result;
 }
 
-export function updateNeighbourBadgeUI(res) {
-  const el = document.getElementById('neighbours-status-badge');
-  if (!el) return;
-  if (!res) {
-    el.textContent = 'Ready';
-    return;
-  }
-  if (res.neighbourCount === 2) {
-    el.textContent = `2 Found • Gap ${res.gapWidthMm.toFixed(1)}mm`;
-  } else if (res.neighbourCount === 1) {
-    el.textContent = `1 Found • Span ${res.gapWidthMm.toFixed(1)}mm`;
-  } else {
-    el.textContent = 'Solo Die (1:1 Real)';
-  }
-}
+/**
+ * Briefly highlights extracted Mesial (Cyan) & Distal (Violet) neighbour surfaces
+ * so the designer can visually verify neighbour isolation.
+ */
+export function flashNeighbourPreview(nbr, durationMs = 1800) {
+  clearNeighbourPreview();
+  if (!nbr || (!nbr.mesialTriMesh && !nbr.distalTriMesh)) return;
 
-export function flashNeighbourPreview(result, durationMs = 2200) {
-  if (!result || result.allNeighbourPoints.length < 10) return;
+  previewGroup = new THREE.Group();
+  previewGroup.name = 'NeighbourPreviewFlash';
 
-  const group = new THREE.Group();
-  group.name = 'NeighbourPreviewFlash';
-
-  const makePts = (arr, hex) => {
-    if (!arr || arr.length === 0) return null;
-    const stride = Math.max(1, Math.floor(arr.length / 600));
-    const coords = [];
-    for (let i = 0; i < arr.length; i += stride) {
-      coords.push(arr[i].x, arr[i].y, arr[i].z);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(coords, 3));
-    return new THREE.Points(g, new THREE.PointsMaterial({ color: hex, size: 0.24 * result.mm, sizeAttenuation: true }));
+  const addMesh = (tm, colorHex) => {
+    if (!tm || tm.indices.length < 3) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(tm.positions), 3));
+    geo.setIndex(new THREE.BufferAttribute(new Uint32Array(tm.indices), 1));
+    geo.computeVertexNormals();
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.48,
+      roughness: 0.5,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2
+    });
+    previewGroup.add(new THREE.Mesh(geo, mat));
   };
 
-  const p1 = makePts(result.mesialPoints, 0x38bdf8);
-  const p2 = makePts(result.distalPoints, 0xa855f7);
-  if (p1) group.add(p1);
-  if (p2) group.add(p2);
+  addMesh(nbr.mesialTriMesh, 0x38bdf8);
+  addMesh(nbr.distalTriMesh, 0xa855f7);
 
-  axisAnalysisRoot.add(group);
-  requestRender();
-
-  setTimeout(() => {
-    axisAnalysisRoot.remove(group);
-    group.traverse(c => {
-      c.geometry?.dispose();
-      c.material?.dispose();
-    });
+  if (previewGroup.children.length > 0) {
+    scene.add(previewGroup);
     requestRender();
-  }, durationMs);
+    previewTimer = setTimeout(clearNeighbourPreview, durationMs);
+  }
 }
