@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Step 7: Rust/WASM Structural QC Gates, Solo View & 1:1 mm Export (v70)
-   - Zero risky imports (`DESIGN_STATE.prepMesh` + `axisAnalysisRoot` from axis.js)
-   - Proper `await enforceMinimumCrownThickness(true)` before Rust QC check
-   - Bulletproof Solo View: hides ALL non-restoration scene objects (including
-     unnamed margin lines/dots) and restores exact previous visibility on exit
-   - Exact 1:1 millimeter binary STL, GLB & Lab Order JSON w/ Rust QC report
+   Step 7: Rust/WASM Structural QC Gates, Exact Solo View & 1:1 mm Export (v70)
+   - Zero `getPrepMesh` or `camera.axisAnalysisRoot` boot-error risks
+   - Properly awaits `enforceMinimumCrownThickness` before running Rust QC
+   - Bulletproof Solo View: hides all non-restoration scene objects (including
+     unnamed margin lines/control spheres) and restores exact prior visibility
+   - Exports exact 1:1 millimeter binary STL, GLB & Lab Order JSON w/ QC report
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -21,7 +21,6 @@ import {
   restorationsRoot,
   requestRender
 } from '../core/camera.js';
-import { getAntagonistMeshes } from '../core/loader.js';
 import { MARGIN_STATE } from './margin.js';
 import { axisAnalysisRoot } from './axis.js';
 import {
@@ -37,7 +36,7 @@ import {
 } from '../wasm/wasm_client.js';
 
 let isSoloMode = false;
-const soloPrevVisibility = new Map();
+const soloSavedVisibility = new Map();
 let lastQcReport = null;
 let qcReqSeq = 0;
 
@@ -186,20 +185,10 @@ export function updateExportQCSummary() {
     `<div><b>Material:</b> ${matName} (Gap ${gapUm}µm • Seal ${sealMm}mm • ${lib?.name?.split('(')[0]?.trim() || 'Library'})</div>`;
 }
 
-function isDescendantOf(obj, ancestor) {
-  let cur = obj;
-  while (cur) {
-    if (cur === ancestor) return true;
-    cur = cur.parent;
-  }
-  return false;
-}
-
 /**
  * Bulletproof Solo Restoration Mode:
- * Hides every top-level scene object EXCEPT `restorationsRoot`, lights & cameras
- * (so even unnamed margin groups, scan groups, probes & guides disappear cleanly),
- * and restores exact original visibility states when toggled back OFF.
+ * Hides every non-restoration object in `scene` (Prep, Antagonist, margin lines,
+ * control points, axis/bottoms previews) and restores their exact prior state on exit.
  */
 export function toggleSoloCrownView(forceState = null) {
   const nextSolo = forceState !== null ? Boolean(forceState) : !isSoloMode;
@@ -207,34 +196,21 @@ export function toggleSoloCrownView(forceState = null) {
   isSoloMode = nextSolo;
 
   if (isSoloMode) {
-    soloPrevVisibility.clear();
-    detachCrownGizmo();
-
+    soloSavedVisibility.clear();
     scene.children.forEach((child) => {
-      if (!child || child === restorationsRoot || child.isLight || child.isCamera || child.isTransformControls) return;
-      if (isDescendantOf(restorationsRoot, child)) return;
-      soloPrevVisibility.set(child, child.visible);
+      if (!child || child === restorationsRoot || child.isLight || child.isCamera) return;
+      soloSavedVisibility.set(child, child.visible);
       child.visible = false;
     });
-
-    const explicitTargets = [
-      DESIGN_STATE.prepMesh,
-      DESIGN_STATE.antagMesh,
-      axisAnalysisRoot,
-      ...(getAntagonistMeshes() || [])
-    ];
-    explicitTargets.forEach((obj) => {
-      if (!obj || obj === restorationsRoot) return;
-      if (!soloPrevVisibility.has(obj)) soloPrevVisibility.set(obj, obj.visible);
-      obj.visible = false;
-    });
-
+    if (axisAnalysisRoot) axisAnalysisRoot.visible = false;
     if (restorationsRoot) restorationsRoot.visible = true;
+    detachCrownGizmo();
   } else {
-    soloPrevVisibility.forEach((wasVisible, obj) => {
-      if (obj) obj.visible = wasVisible;
+    soloSavedVisibility.forEach((wasVisible, child) => {
+      if (child) child.visible = wasVisible;
     });
-    soloPrevVisibility.clear();
+    soloSavedVisibility.clear();
+    if (axisAnalysisRoot) axisAnalysisRoot.visible = true;
   }
 
   const btnStep7 = document.getElementById('btn-solo-crown');
