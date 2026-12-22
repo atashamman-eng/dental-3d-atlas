@@ -1188,4 +1188,636 @@ export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false)
 
   const ring1Ang = rings[0].map((pt, k) => ({
     pt,
-    angle: -Math.PI + (
+    angle: -Math.PI + (k / N_LOFT) * Math.PI * 2
+  }));
+  const nT = topRim.length;
+  let ti = 0, ri = 0;
+  for (let step = 0; step < nT + N_LOFT; step++) {
+    const tCur = topRim[ti % nT];
+    const tNext = topRim[(ti + 1) % nT];
+    const rCur = ring1Ang[ri % N_LOFT];
+    const rNext = ring1Ang[(ri + 1) % N_LOFT];
+
+    const angT = ti + 1 < nT ? tNext.angle : tNext.angle + Math.PI * 2;
+    const angR = ri + 1 < N_LOFT ? rNext.angle : rNext.angle + Math.PI * 2;
+
+    if (ti < nT && (ri >= N_LOFT || angT <= angR)) {
+      pushOutwardLoftTri(tCur.pt, tNext.pt, rCur.pt);
+      ti++;
+    } else if (ri < N_LOFT) {
+      pushOutwardLoftTri(tCur.pt, rNext.pt, rCur.pt);
+      ri++;
+    }
+  }
+
+  for (let r = 0; r < rings.length - 1; r++) {
+    const upper = rings[r];
+    const lower = rings[r + 1];
+    for (let k = 0; k < N_LOFT; k++) {
+      const kNext = (k + 1) % N_LOFT;
+      pushOutwardLoftTri(upper[k], lower[k], lower[kNext]);
+      pushOutwardLoftTri(upper[k], lower[kNext], upper[kNext]);
+    }
+  }
+
+  const totalFloats = keptTris.length + loftTris.length;
+  const localArr = new Float32Array(totalFloats);
+  const tmpV = new THREE.Vector3();
+
+  for (let i = 0; i < keptTris.length; i += 3) {
+    tmpV.set(keptTris[i], keptTris[i + 1], keptTris[i + 2]).applyMatrix4(invWorldMat);
+    localArr[i] = tmpV.x; localArr[i + 1] = tmpV.y; localArr[i + 2] = tmpV.z;
+  }
+  const off = keptTris.length;
+  for (let i = 0; i < loftTris.length; i += 3) {
+    tmpV.set(loftTris[i], loftTris[i + 1], loftTris[i + 2]).applyMatrix4(invWorldMat);
+    localArr[off + i] = tmpV.x; localArr[off + i + 1] = tmpV.y; localArr[off + i + 2] = tmpV.z;
+  }
+
+  const rawGeo = new THREE.BufferGeometry();
+  rawGeo.setAttribute('position', new THREE.BufferAttribute(localArr, 3));
+  const weldedGeo = BufferGeometryUtils.mergeVertices(rawGeo, 1e-4);
+  rawGeo.dispose();
+
+  const nbrs = buildVertexAdjacency(weldedGeo);
+  if (!fastMode && nbrs) {
+    const wPosAttr = weldedGeo.attributes.position;
+    const seamWeights = new Float32Array(wPosAttr.count);
+    for (let i = 0; i < wPosAttr.count; i++) {
+      tmpV.fromBufferAttribute(wPosAttr, i).applyMatrix4(worldMat);
+      const rx = tmpV.x - mCenter.x, ry = tmpV.y - mCenter.y, rz = tmpV.z - mCenter.z;
+      const h = rx * axis.x + ry * axis.y + rz * axis.z;
+      const b = angleToBin(Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z), BINS);
+      const hAboveMargin = (h - binH[b]) / mm;
+      if (hAboveMargin > 0.25 && hAboveMargin < (emergenceBand / mm) + 0.45) {
+        const mid = (emergenceBand / mm) * 0.75;
+        const d = Math.abs(hAboveMargin - mid) / Math.max(0.4, mid);
+        seamWeights[i] = Math.max(0, 1.0 - d) * 0.55;
+      }
+    }
+    taubinSmoothMasked(wPosAttr, nbrs, seamWeights, 2);
+  }
+
+  weldedGeo.computeVertexNormals();
+  weldedGeo.computeBoundingBox();
+
+  mesh.geometry?.dispose();
+  mesh.geometry = weldedGeo;
+  mesh.userData.neighbors = nbrs;
+  mesh.userData.adaptedBasePositions = new Float32Array(weldedGeo.attributes.position.array);
+  mesh.userData.undoStack = [];
+  mesh.userData.adapted = true;
+  mesh.userData.trimmedToMargin = true;
+  mesh.userData.thicknessChecked = false;
+  mesh.userData.wasmSolidReady = false;
+
+  requestRender();
+  return true;
+}
+
+export function toggleLiveMarginLockForActiveUnit() {
+  const mesh = getActiveCrownMesh();
+  if (!mesh) {
+    showHintBanner('⚠️ Place a library tooth first!', true, 2200);
+    return false;
+  }
+
+  ensureUnmergedOuterShell(mesh);
+
+  const nextLock = !Boolean(mesh.userData.liveMarginLock);
+  mesh.userData.liveMarginLock = nextLock;
+
+  if (nextLock) {
+    const ok = applyLiveMarginLockToMesh(mesh, false, false);
+    if (!ok) {
+      mesh.userData.liveMarginLock = false;
+    } else {
+      showHintBanner('🔒 <b>Margin Locked & Trimmed!</b> Sub-gingival skirt cut & emergence profile sealed.', true, 3200);
+    }
+  } else {
+    if (mesh.userData.freeOuterGeo) {
+      mesh.geometry?.dispose();
+      mesh.geometry = mesh.userData.freeOuterGeo.clone();
+      mesh.geometry.computeVertexNormals();
+      mesh.geometry.computeBoundingBox();
+      mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
+    }
+    mesh.userData.adapted = false;
+    mesh.userData.trimmedToMargin = false;
+    mesh.userData.adaptedBasePositions = null;
+    requestRender();
+    showHintBanner('🔓 <b>Margin Unlocked</b> — Full library tooth restored for free positioning.', true, 2400);
+  }
+
+  syncLiveMarginLockUI();
+  return mesh.userData.liveMarginLock;
+}
+
+export function adaptActiveCrownToMargin(silent = false) {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+  if (!mesh) {
+    if (!silent) showHintBanner('⚠️ Place a library tooth first!', true, 2200);
+    return false;
+  }
+
+  ensureUnmergedOuterShell(mesh);
+  const ok = applyLiveMarginLockToMesh(mesh, silent, false);
+  if (ok && !silent) {
+    showHintBanner(`✂️ <b>Sub-Margin Trimmed & Sealed #${fdi}</b> (Smooth Emergence Profile)`, true, 2800);
+  }
+  return ok;
+}
+
+export async function enforceMinimumCrownThickness(showBanner = true) {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+  if (!mesh) {
+    if (showBanner) showHintBanner('⚠️ Place a crown first!', true, 2200);
+    return { fixedCount: 0, minFoundMm: 0 };
+  }
+
+  const wasMerged = ensureUnmergedOuterShell(mesh);
+  const intaglio = buildCrownBottomsSurfaceData(false);
+  if (!intaglio?.geometry) {
+    if (showBanner) showHintBanner('⚠️ No prepared die intaglio found.', true, 2200);
+    return { fixedCount: 0, minFoundMm: 0 };
+  }
+
+  const inPos = intaglio.geometry.attributes.position;
+  const cellSize = 1.2 * intaglio.mm;
+  const grid = new Map();
+  for (let i = 0; i < inPos.count; i++) {
+    const x = inPos.getX(i), y = inPos.getY(i), z = inPos.getZ(i);
+    const key = `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)},${Math.floor(z / cellSize)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(x, y, z);
+  }
+
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld.clone();
+  const invWorldMat = worldMat.clone().invert();
+  const normMat = new THREE.Matrix3().getNormalMatrix(worldMat);
+
+  const posAttr = mesh.geometry.attributes.position;
+  const normAttr = mesh.geometry.attributes.normal;
+  mesh.userData.undoStack.push(new Float32Array(posAttr.array));
+  if (mesh.userData.undoStack.length > 14) mesh.userData.undoStack.shift();
+
+  const mm = intaglio.mm;
+  const axis = intaglio.axis;
+  const mCenter = intaglio.center;
+  const dieSpanH = Math.max(1.5 * mm, intaglio.maxDieH - intaglio.minDieH);
+
+  const wallMin = Math.max(0.35, DESIGN_STATE.params.minThickness || 0.60);
+  const occMin = Math.max(wallMin, DESIGN_STATE.params.occlusalMinThickness || 1.00);
+
+  const vW = new THREE.Vector3();
+  const nW = new THREE.Vector3();
+  const nearPt = new THREE.Vector3();
+  const pushDir = new THREE.Vector3();
+  const smoothWeights = new Float32Array(posAttr.count);
+
+  let fixedCount = 0;
+  let minObservedMm = Infinity;
+
+  for (let i = 0; i < posAttr.count; i++) {
+    vW.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
+    const relH = vW.clone().sub(mCenter).dot(axis);
+    if (relH < intaglio.minDieH + 0.35 * mm) continue;
+
+    const gx = Math.floor(vW.x / cellSize);
+    const gy = Math.floor(vW.y / cellSize);
+    const gz = Math.floor(vW.z / cellSize);
+
+    let bestSq = Infinity;
+    let found = false;
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k += 3) {
+            const dSq = (vW.x - bucket[k]) ** 2 + (vW.y - bucket[k + 1]) ** 2 + (vW.z - bucket[k + 2]) ** 2;
+            if (dSq < bestSq) {
+              bestSq = dSq;
+              nearPt.set(bucket[k], bucket[k + 1], bucket[k + 2]);
+              found = true;
+            }
+          }
+        }
+      }
+    }
+
+    if (!found) continue;
+    const distMm = Math.sqrt(bestSq) / mm;
+    if (distMm < minObservedMm) minObservedMm = distMm;
+
+    const hFromMarginMm = Math.max(0, (relH - intaglio.minDieH) / mm);
+    const marginRamp = smoothstep(0.25, 1.35, hFromMarginMm);
+    const occRamp = smoothstep(0.60, 0.90, (relH - intaglio.minDieH) / dieSpanH);
+    const requiredMm = 0.08 + marginRamp * ((wallMin + occRamp * (occMin - wallMin)) - 0.08);
+
+    nW.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+    pushDir.subVectors(vW, nearPt);
+    const isInsideDie = pushDir.dot(nW) < 0;
+
+    if (isInsideDie || distMm < requiredMm) {
+      const targetDir = (pushDir.lengthSq() > 1e-6 && !isInsideDie)
+        ? pushDir.normalize().multiplyScalar(0.55).addScaledVector(nW, 0.45).normalize()
+        : nW.clone();
+      const neededPushMm = isInsideDie ? (distMm + requiredMm) : (requiredMm - distMm);
+      vW.addScaledVector(targetDir, Math.min(2.2, neededPushMm) * mm);
+      vW.applyMatrix4(invWorldMat);
+      posAttr.setXYZ(i, vW.x, vW.y, vW.z);
+      smoothWeights[i] = 0.80;
+      fixedCount++;
+    }
+  }
+
+  if (fixedCount > 0) {
+    if (!mesh.userData.neighbors && mesh.geometry.index) {
+      mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
+    }
+    taubinSmoothMasked(posAttr, mesh.userData.neighbors, smoothWeights, 2);
+    posAttr.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingBox();
+  }
+
+  intaglio.geometry.dispose();
+  mesh.userData.thicknessChecked = true;
+
+  if (wasMerged) {
+    await mergeHollowCrownWithIntaglio(false);
+  }
+  requestRender();
+
+  if (showBanner) {
+    showHintBanner(
+      fixedCount > 0
+        ? `🛡️ <b>Min Thickness Enforced</b> — Thickened ${fixedCount} thin areas (Wall ≥ ${wallMin.toFixed(2)}mm, Occ ≥ ${occMin.toFixed(2)}mm)`
+        : `✅ <b>Wall Thickness OK</b> (Min ${minObservedMm < 50 ? minObservedMm.toFixed(2) : wallMin.toFixed(2)}mm)`,
+      true,
+      3200
+    );
+  }
+  return { fixedCount, minFoundMm: minObservedMm };
+}
+
+function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
+  const outTris = [];
+  const nO = outerRim.length;
+  const nI = innerRim.length;
+  if (nO < 3 || nI < 3) return outTris;
+
+  const pushOrientedTri = (a, b, c) => {
+    const e1 = new THREE.Vector3().subVectors(b, a);
+    const e2 = new THREE.Vector3().subVectors(c, a);
+    const fn = new THREE.Vector3().crossVectors(e1, e2);
+    if (fn.dot(axis) > 0) {
+      outTris.push(a.x, a.y, a.z, c.x, c.y, c.z, b.x, b.y, b.z);
+    } else {
+      outTris.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+    }
+  };
+
+  let i = 0, j = 0;
+  const totalSteps = nO + nI;
+  for (let step = 0; step < totalSteps; step++) {
+    const oCur = outerRim[i % nO];
+    const oNext = outerRim[(i + 1) % nO];
+    const iCur = innerRim[j % nI];
+    const iNext = innerRim[(j + 1) % nI];
+
+    const angO = i + 1 < nO ? oNext.angle : oNext.angle + Math.PI * 2;
+    const angI = j + 1 < nI ? iNext.angle : iNext.angle + Math.PI * 2;
+
+    if (i < nO && (j >= nI || angO <= angI)) {
+      pushOrientedTri(oCur.pt, oNext.pt, iCur.pt);
+      i++;
+    } else if (j < nI) {
+      pushOrientedTri(oCur.pt, iNext.pt, iCur.pt);
+      j++;
+    }
+  }
+  return outTris;
+}
+
+export async function mergeHollowCrownWithIntaglio(showBanner = true) {
+  const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
+  const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
+  if (!mesh) {
+    if (showBanner) showHintBanner('⚠️ Place a crown in Step 4 (Anatomy) first!', true, 2400);
+    return false;
+  }
+
+  ensureUnmergedOuterShell(mesh);
+
+  mesh.userData.preMergeOuterGeo?.dispose();
+  mesh.userData.preMergeOuterGeo = mesh.geometry.clone();
+  mesh.userData.preMergeTransform = {
+    pos: mesh.position.clone(),
+    quat: mesh.quaternion.clone(),
+    scale: mesh.scale.clone()
+  };
+
+  try {
+    const innerData = await buildCrownBottomsSurfaceDataWasm(false, false);
+    if (innerData?.wasmReady) {
+      const mm = innerData.mm || MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
+      const p = DESIGN_STATE.params;
+      const rtype = DESIGN_STATE.orderTeeth[fdi] || 'crown';
+      const marginThick = rtype === 'coping' ? 0.05 : Math.max(0.08, Number(p.marginThickness || 0.16) * 0.5);
+      const minWall = Math.max(0.35, Number(p.minThickness || 0.60));
+      const minOcc = Math.max(minWall, Number(p.occlusalMinThickness || 1.00));
+
+      const hasSculptEdits = Boolean(mesh.userData.undoStack?.length > 0);
+      let sourceMeshForWasm = mesh;
+      let tempMesh = null;
+
+      if (!hasSculptEdits && mesh.userData.freeOuterGeo) {
+        tempMesh = new THREE.Mesh(mesh.userData.freeOuterGeo);
+        tempMesh.position.copy(mesh.position);
+        tempMesh.quaternion.copy(mesh.quaternion);
+        tempMesh.scale.copy(mesh.scale);
+        tempMesh.updateMatrixWorld(true);
+        sourceMeshForWasm = tempMesh;
+      }
+
+      const mesialHint = mesh.userData.mesialDir || getDetectedNeighbours(fdi)?.mdDir || new THREE.Vector3(1, 0, 0);
+      let wasmRes = await buildCrownSolidWasm({
+        outerMesh: sourceMeshForWasm,
+        mesialHint,
+        marginThickness: marginThick,
+        minWall,
+        minOcclusal: minOcc,
+        thicknessRamp: 1.5,
+        mmScale: mm
+      });
+
+      if (!wasmRes?.ok && tempMesh) {
+        if (!mesh.userData.trimmedToMargin) adaptActiveCrownToMargin(true);
+        wasmRes = await buildCrownSolidWasm({
+          outerMesh: mesh,
+          mesialHint,
+          marginThickness: marginThick,
+          minWall,
+          minOcclusal: minOcc,
+          thicknessRamp: 1.5,
+          mmScale: mm
+        });
+      }
+
+      if (wasmRes?.ok) {
+        applyWasmSolidToCrownMesh(mesh, wasmRes, mm);
+        if (showBanner) {
+          const mt = Number(wasmRes.meta?.min_thickness);
+          const mtTxt = Number.isFinite(mt) ? ` • Min Thick ${mt.toFixed(2)}mm` : '';
+          const wtTxt = wasmRes.meta?.is_closed ? 'Watertight' : 'Open';
+          showHintBanner(
+            `✨ <b>Rust/WASM ${wtTxt} Hollow Crown!</b> (${wasmRes.meta?.triangles || 0} tris${mtTxt})`,
+            true,
+            3800
+          );
+        }
+        return true;
+      } else if (wasmRes?.error) {
+        console.warn('[Crown WASM] Falling back to JS polar stitcher:', wasmRes.error);
+      }
+    }
+  } catch (err) {
+    console.warn('[Crown WASM] Exception — using JS polar stitcher:', err);
+  }
+
+  return await mergeHollowCrownFallbackJs(mesh, showBanner);
+}
+
+async function mergeHollowCrownFallbackJs(mesh, showBanner) {
+  if (!mesh.userData.adapted || !mesh.userData.trimmedToMargin) {
+    adaptActiveCrownToMargin(true);
+  }
+  if (!mesh.userData.thicknessChecked) {
+    await enforceMinimumCrownThickness(false);
+  }
+
+  const intaglioData = buildCrownBottomsSurfaceData(false);
+  if (!intaglioData?.geometry) {
+    if (showBanner) showHintBanner('⚠️ Could not extract prepared die intaglio — check margin loop.', true, 2600);
+    return false;
+  }
+
+  mesh.updateMatrixWorld(true);
+  const worldMat = mesh.matrixWorld.clone();
+  const detNeg = worldMat.determinant() < 0;
+  const { axis, center: mCenter, t1, t2 } = intaglioData;
+
+  const outerGeoWorld = mesh.geometry.clone();
+  outerGeoWorld.applyMatrix4(worldMat);
+
+  if (detNeg && outerGeoWorld.index) {
+    const arr = outerGeoWorld.index.array;
+    for (let k = 0; k < arr.length; k += 3) {
+      const tmp = arr[k + 1]; arr[k + 1] = arr[k + 2]; arr[k + 2] = tmp;
+    }
+  }
+  outerGeoWorld.computeVertexNormals();
+
+  const oPos = outerGeoWorld.attributes.position;
+  const oIdx = outerGeoWorld.index;
+  const triCount = oIdx ? Math.floor(oIdx.count / 3) : Math.floor(oPos.count / 3);
+
+  const keptOuterPositions = [];
+  const vA = new THREE.Vector3(), vB = new THREE.Vector3(), vC = new THREE.Vector3();
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = oIdx ? oIdx.getX(t * 3) : t * 3;
+    const i1 = oIdx ? oIdx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = oIdx ? oIdx.getX(t * 3 + 2) : t * 3 + 2;
+    vA.fromBufferAttribute(oPos, i0);
+    vB.fromBufferAttribute(oPos, i1);
+    vC.fromBufferAttribute(oPos, i2);
+    keptOuterPositions.push(vA.x, vA.y, vA.z, vB.x, vB.y, vB.z, vC.x, vC.y, vC.z);
+  }
+
+  let outerRim = [];
+  if (outerGeoWorld.index) {
+    outerRim = extractOrderedLargestBoundaryRim(
+      outerGeoWorld.attributes.position.array,
+      outerGeoWorld.index.array,
+      mCenter, axis, t1, t2
+    );
+  }
+
+  const inGeo = intaglioData.geometry;
+  const inPos = inGeo.attributes.position;
+  const inIdx = inGeo.index;
+  const inTriCount = inIdx ? Math.floor(inIdx.count / 3) : Math.floor(inPos.count / 3);
+  const keptInnerPositions = [];
+
+  for (let t = 0; t < inTriCount; t++) {
+    const i0 = inIdx ? inIdx.getX(t * 3) : t * 3;
+    const i1 = inIdx ? inIdx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = inIdx ? inIdx.getX(t * 3 + 2) : t * 3 + 2;
+    keptInnerPositions.push(
+      inPos.getX(i0), inPos.getY(i0), inPos.getZ(i0),
+      inPos.getX(i2), inPos.getY(i2), inPos.getZ(i2),
+      inPos.getX(i1), inPos.getY(i1), inPos.getZ(i1)
+    );
+  }
+
+  let innerRim = [];
+  if (intaglioData.boundaryIndices?.length >= 3) {
+    innerRim = intaglioData.boundaryIndices.map(vi => {
+      const x = inPos.getX(vi), y = inPos.getY(vi), z = inPos.getZ(vi);
+      const rx = x - mCenter.x, ry = y - mCenter.y, rz = z - mCenter.z;
+      return {
+        pt: new THREE.Vector3(x, y, z),
+        angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z)
+      };
+    }).sort((a, b) => a.angle - b.angle);
+  } else if (inIdx) {
+    innerRim = extractOrderedLargestBoundaryRim(inPos.array, inIdx.array, mCenter, axis, t1, t2);
+  }
+
+  const stitchPositions = stitchTwoRimsPolarZipper(outerRim, innerRim, axis);
+
+  const combined = new Float32Array(keptOuterPositions.length + keptInnerPositions.length + stitchPositions.length);
+  combined.set(keptOuterPositions, 0);
+  combined.set(keptInnerPositions, keptOuterPositions.length);
+  combined.set(stitchPositions, keptOuterPositions.length + keptInnerPositions.length);
+
+  const rawMerged = new THREE.BufferGeometry();
+  rawMerged.setAttribute('position', new THREE.BufferAttribute(combined, 3));
+  const weldedMerged = BufferGeometryUtils.mergeVertices(rawMerged, 1e-4);
+  rawMerged.dispose();
+  outerGeoWorld.dispose();
+  inGeo.dispose();
+  weldedMerged.computeVertexNormals();
+  weldedMerged.computeBoundingBox();
+
+  detachCrownGizmo();
+  mesh.geometry?.dispose();
+  mesh.geometry = weldedMerged;
+  mesh.position.set(0, 0, 0);
+  mesh.quaternion.identity();
+  mesh.scale.set(1, 1, 1);
+  mesh.userData.neighbors = buildVertexAdjacency(weldedMerged);
+  mesh.userData.hollowMerged = true;
+  mesh.userData.wasmSolidReady = false;
+  mesh.userData.liveMarginLock = false;
+  mesh.userData.adapted = true;
+
+  mesh.material?.dispose();
+  mesh.material = buildCrownShaderMaterial(DESIGN_STATE, false);
+
+  syncLiveMarginLockUI();
+  requestRender();
+  if (showBanner) {
+    showHintBanner(
+      `✨ <b>Hollow Crown Merged (JS Fallback)</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
+      true,
+      3400
+    );
+  }
+  return true;
+}
+
+export function refreshAllCrownMaterials() {
+  unitCrownMeshes.forEach((mesh) => {
+    const hasColors = Boolean(mesh.geometry?.attributes?.color);
+    const useVC = hasColors && DESIGN_STATE.heatmapEnabled;
+    mesh.material?.dispose();
+    mesh.material = buildCrownShaderMaterial(DESIGN_STATE, useVC);
+  });
+  requestRender();
+}
+
+export function bindCrownAnatomyControls({ onCrownChanged } = {}) {
+  document.getElementById('select-library')?.addEventListener('change', (e) => {
+    DESIGN_STATE.selectedLibId = e.target.value;
+    placeLibraryToothForActiveUnit(true).then(() => {
+      if (typeof onCrownChanged === 'function') onCrownChanged();
+    });
+  });
+
+  document.getElementById('btn-place-tooth')?.addEventListener('click', () => {
+    placeLibraryToothForActiveUnit(true).then(() => {
+      if (typeof onCrownChanged === 'function') onCrownChanged();
+    });
+  });
+
+  document.getElementById('btn-fit-gap')?.addEventListener('click', () => {
+    fitActiveCrownToNeighbourGap(true);
+    if (typeof onCrownChanged === 'function') onCrownChanged();
+  });
+
+  document.querySelectorAll('#step-pane-anatomy [data-gizmo]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#step-pane-anatomy [data-gizmo]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentGizmoMode = btn.dataset.gizmo || 'translate';
+      attachCrownGizmoToActiveUnit();
+    });
+  });
+
+  document.getElementById('btn-flip-updown')?.addEventListener('click', () => {
+    const m = getActiveCrownMesh();
+    if (m) { flipCrownUpDownInPlace(m); showToast('↕ Flipped Up / Down (In Place)'); }
+  });
+
+  document.getElementById('btn-flip-frontback')?.addEventListener('click', () => {
+    const m = getActiveCrownMesh();
+    if (m) { flipCrownFrontBackInPlace(m); showToast('🔄 Rotated Front / Back 180°'); }
+  });
+
+  document.getElementById('btn-mirror-tooth')?.addEventListener('click', () => {
+    const m = getActiveCrownMesh();
+    if (m) { mirrorMeshGeometrySafe(m); showToast('⇄ Mirrored Mesial / Distal'); }
+  });
+
+  document.getElementById('btn-live-margin-lock')?.addEventListener('click', () => {
+    toggleLiveMarginLockForActiveUnit();
+    if (typeof onCrownChanged === 'function') onCrownChanged();
+  });
+
+  const btnGhost = document.getElementById('btn-crown-ghost');
+  btnGhost?.addEventListener('click', () => {
+    DESIGN_STATE.isTranslucent = !DESIGN_STATE.isTranslucent;
+    btnGhost.classList.toggle('active', DESIGN_STATE.isTranslucent);
+    refreshAllCrownMaterials();
+  });
+
+  const lockBtn = document.getElementById('btn-lock-ratio');
+  if (lockBtn) {
+    lockBtn.classList.toggle('active', lockAspectRatio);
+    lockBtn.textContent = lockAspectRatio ? '🔗 Locked' : '🔓 Free';
+    lockBtn.addEventListener('click', () => {
+      lockAspectRatio = !lockAspectRatio;
+      lockBtn.classList.toggle('active', lockAspectRatio);
+      lockBtn.textContent = lockAspectRatio ? '🔗 Locked' : '🔓 Free';
+    });
+  }
+
+  document.getElementById('btn-size-minus10')?.addEventListener('click', () => applyUniformPercentStep(0.92));
+  document.getElementById('btn-size-real')?.addEventListener('click', resetCrownToReal1to1Size);
+  document.getElementById('btn-size-plus10')?.addEventListener('click', () => applyUniformPercentStep(1.08));
+
+  const bindMmControl = (sliderId, numId, axisKey) => {
+    const sl = document.getElementById(sliderId);
+    sl?.addEventListener('input', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), true);
+    });
+    sl?.addEventListener('change', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), false);
+    });
+    document.getElementById(numId)?.addEventListener('change', (e) => {
+      applyAxisSizeMm(axisKey, parseFloat(e.target.value), false);
+    });
+  };
+
+  bindMmControl('size-md-slider', 'size-md-mm', 'x');
+  bindMmControl('size-bl-slider', 'size-bl-mm', 'z');
+  bindMmControl('size-oc-slider', 'size-oc-mm', 'y');
+}
