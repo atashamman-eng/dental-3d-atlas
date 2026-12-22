@@ -1,28 +1,31 @@
 /* ==========================================================================
-   Step 2: Insertion Axis & 1µm Undercut Analysis (v69 — Rust/WASM Engine)
-   - Extracts clean margin-bounded Prep Die submesh (isolates die from neighbours)
-   - Runs DentCraft Rust/WASM 96-direction spiral + 5-round local refinement
-   - Computes exact 1µm horizontal undercut depths & margin overhang warnings
-   - Preserves Exocad visual axis arrow + red/amber undercut overlay
+   Step 2: Insertion Axis & 1µm Undercut Analysis (v70 — Rust/WASM Engine)
+   - Self-owned `axisAnalysisRoot` group on `scene` (zero external camera.js dep)
+   - Uses `DESIGN_STATE.prepMesh` directly (zero `getPrepMesh` boot error risk)
+   - DentCraft Rust/WASM 96-direction spiral + 5-round local refinement
+   - Exact 1µm horizontal undercut depths & margin overhang warnings
    ========================================================================== */
 
 import * as THREE from 'three';
 import { DESIGN_STATE, showHintBanner } from '../core/state.js';
 import { bindParamSlider } from '../core/params.js';
 import {
+  scene,
   camera,
-  axisAnalysisRoot,
   requestRender
 } from '../core/camera.js';
-import { getPrepMesh } from '../core/loader.js';
 import { MARGIN_STATE, saveCurrentMarginEntry } from './margin.js';
 import {
   computeBestAxisWasm,
   computeUndercutMapWasm
 } from '../wasm/wasm_client.js';
 
+export const axisAnalysisRoot = new THREE.Group();
+axisAnalysisRoot.name = 'AxisAnalysisRoot';
+scene.add(axisAnalysisRoot);
+
 let showUndercutOverlay = false;
-let lastUndercutData = null; // { fdi, axis, undercutArea, tiltDeg, minDraftDeg, overhangMm, vertices, depths, submesh }
+let lastUndercutData = null;
 
 export function clearAxisAndBottomsVisuals() {
   while (axisAnalysisRoot.children.length > 0) {
@@ -67,12 +70,8 @@ function pointInPoly2D(px, py, polyU, polyV) {
   return inside;
 }
 
-/**
- * Extracts a compact world-space triangle submesh of the prepared die around
- * the closed margin loop. Reused by both `axis.js` (Step 2) and `crown_bottoms.js` (Step 3).
- */
 export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
-  const prepMesh = getPrepMesh() || DESIGN_STATE.prepMesh;
+  const prepMesh = DESIGN_STATE.prepMesh;
   const { fdi, marginPts, axis } = getActiveMarginAndAxis(fdiOverride);
   if (!prepMesh?.geometry?.attributes?.position || !marginPts || marginPts.length < 3) {
     return null;
@@ -175,14 +174,12 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     const m2 = addVert(i2, vC);
     outIdx.push(m0, m1, m2);
 
-    // Strictly track stump height inside the exact (un-grown) margin loop
     if (h >= minMarginH - 0.5 * mm && pointInPoly2D(u, v, polyU, polyV)) {
       if (h < minDieH) minDieH = h;
       if (h > maxDieH) maxDieH = h;
     }
   }
 
-  // Fallback if margin polygon was tilted severely against initial axis
   if (outIdx.length < 45) {
     remap.clear();
     outPos.length = 0;
@@ -254,10 +251,6 @@ function saveAxisToState(fdi, newAxis) {
   if (entry) entry.insertionAxis = normAxis.clone();
 }
 
-/**
- * Computes optimal insertion axis using DentCraft Rust/WASM 96-direction spiral
- * + 5-round refinement (minimizing margin overhang, undercut area & maximizing taper).
- */
 export async function computeInsertionAxisForActiveUnit(showBanner = true) {
   saveCurrentMarginEntry();
   const submesh = extractPrepDieSubmesh(null, 0.35);
@@ -323,7 +316,6 @@ export async function computeInsertionAxisForActiveUnit(showBanner = true) {
     console.warn('[Axis WASM] Fallback to geometric axis:', err);
   }
 
-  // Lightweight JS fallback (keeps app functional if WASM is blocked)
   const fallbackAxis = initialAxis.clone();
   saveAxisToState(submesh.fdi, fallbackAxis);
   updateAxisBadges(0, 0, 0, null);
@@ -333,9 +325,6 @@ export async function computeInsertionAxisForActiveUnit(showBanner = true) {
   return fallbackAxis;
 }
 
-/**
- * Evaluates exact 1µm horizontal undercuts for a user-defined axis (e.g. "Set Axis = View").
- */
 export async function evaluateCurrentAxisUndercuts(showBanner = true) {
   const submesh = extractPrepDieSubmesh(null, 0.35);
   if (!submesh) return null;
@@ -387,9 +376,6 @@ export async function evaluateCurrentAxisUndercuts(showBanner = true) {
   return null;
 }
 
-/**
- * Renders the Exocad insertion axis arrow + exact Rust/WASM undercut map overlay.
- */
 export function renderAxisAndUndercutPreview(forceUndercut = null) {
   if (forceUndercut !== null) showUndercutOverlay = Boolean(forceUndercut);
 
@@ -402,13 +388,11 @@ export function renderAxisAndUndercutPreview(forceUndercut = null) {
   marginPts.forEach(p => center.add(p));
   center.divideScalar(marginPts.length);
 
-  // 1. Insertion Axis Arrow (Exocad Cyan/Gold Vector)
   const arrowLen = 11.5 * mm;
   const arrowOrigin = center.clone().addScaledVector(axis, 1.5 * mm);
   const arrow = new THREE.ArrowHelper(axis, arrowOrigin, arrowLen, 0x38bdf8, 2.2 * mm, 1.15 * mm);
   axisAnalysisRoot.add(arrow);
 
-  // Base orientation ring around margin plane
   const ringGeo = new THREE.RingGeometry(3.2 * mm, 3.45 * mm, 48);
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
@@ -422,7 +406,6 @@ export function renderAxisAndUndercutPreview(forceUndercut = null) {
   ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
   axisAnalysisRoot.add(ring);
 
-  // 2. Exact Rust/WASM Undercut Depth Overlay (if toggled ON)
   if (showUndercutOverlay && lastUndercutData?.fdi === fdi && lastUndercutData?.submesh) {
     const { vertices, depths, submesh } = lastUndercutData;
     const pos = submesh.positions;
@@ -449,7 +432,6 @@ export function renderAxisAndUndercutPreview(forceUndercut = null) {
         for (let k = 0; k < 3; k++) {
           const vi = verts[k];
           ucPos.push(pos[vi * 3], pos[vi * 3 + 1], pos[vi * 3 + 2]);
-          // Deep undercut (>0.25mm) = crimson red; shallow = bright orange/amber
           const severity = Math.min(1.0, ds[k] / 0.25);
           ucCol.push(0.96, 0.45 * (1.0 - severity) + 0.08, 0.10);
         }
@@ -518,3 +500,7 @@ export function bindAxisStepControls() {
 
   bindParamSlider('slider-draft-angle', 'val-draft-angle', DESIGN_STATE.params, 'draftAngle', '°');
 }
+
+export const bindAxisControls = bindAxisStepControls;
+export const updateAxisVisuals = renderAxisAndUndercutPreview;
+export const computeOptimalInsertionAxis = computeInsertionAxisForActiveUnit;
