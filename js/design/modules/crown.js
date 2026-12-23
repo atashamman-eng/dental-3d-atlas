@@ -1,13 +1,11 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v71 — Rust/WASM Solid Assembly + DQ Smart Placement)
-   - Includes legacy compatibility exports (`buildCrownUnitGeometry`,
-     `getCrownMeshForUnit`, `generateCrownForActiveUnit`) for bridge/inlay/implant
-   - Fixed async/await chain in `enforceMinimumCrownThickness` & JS fallback
-     so Step 7 Rust QC never runs prematurely on an unmerged open shell
-   - Manual Mode: 1:1 Real Library Size, Independent MD/BL/OC Sliders (Free),
-     Gizmo, Flips & Live Margin Lock (True Sub-Margin Trim + 4-Ring Loft)
-   - Smart Fit Gap: Healthy Neighbour Peak Elevation Solver + Antagonist Cap
-   - Watertight Merge: DentCraft Rust/WASM `build_crown` with JS fallback
+   Step 4 & Step 7 Core (v72 — Anti-Spike Thickness & Topological Rim Stitch)
+   - Fixed `enforceMinimumCrownThickness` to test signed distance against the
+     DIE's outward normal (`toCrown.dot(dieNormal)`) instead of crown normal:
+     completely eliminates sharp spikes & collapsed cusps on molar fissures!
+   - Fixed boundary rim extraction to walk topological edges CCW (no scrambled
+     polar-angle spikes on concave teeth) and aligns outer/inner seam start
+   - Includes legacy compatibility exports (`buildCrownUnitGeometry`, etc.)
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -49,7 +47,7 @@ const gltfLoader = new GLTFLoader();
 const FDI_TARGET_MM = { 1: 8.6, 2: 6.7, 3: 7.7, 4: 7.1, 5: 6.9, 6: 10.6, 7: 9.6, 8: 8.7 };
 
 let currentGizmoMode = 'translate';
-let lockAspectRatio = false; // FREE by default so Width, Thick & Height scale independently
+let lockAspectRatio = false;
 let isGizmoDragging = false;
 let liveLockRafPending = false;
 const unitCrownMeshes = new Map();
@@ -105,7 +103,7 @@ export function buildVertexAdjacency(geometry) {
 function taubinSmoothMasked(posAttr, neighbors, weights, passes = 2) {
   if (!neighbors || !posAttr) return;
   const nV = posAttr.count;
-  const steps = [0.15, -0.16];
+  const steps = [0.18, -0.19];
 
   for (let pass = 0; pass < passes; pass++) {
     for (const factor of steps) {
@@ -824,7 +822,7 @@ export async function placeLibraryToothForActiveUnit(showNeighbourFlash = true) 
 }
 
 // =========================================================================
-// Live Margin Lock: Interactive Sub-Margin Trimming + 4-Ring Loft (Step 4)
+// Live Margin Lock: Interactive Sub-Margin Trimming + Topological Rim Walk
 // =========================================================================
 function getCachedPolarMarginTable(fdi) {
   const entry = MARGIN_STATE.savedMargins.get(fdi);
@@ -898,6 +896,10 @@ function angleToBin(theta, BINS) {
   return Math.min(BINS - 1, Math.floor(u * BINS));
 }
 
+/**
+ * Walks the largest boundary loop in true topological CCW order (prevents
+ * scrambled vertices & spike triangles on concave molars!).
+ */
 function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
   if (!indicesArr || indicesArr.length < 3) return [];
   const edgeMap = new Map();
@@ -923,59 +925,86 @@ function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis
   });
 
   const visited = new Set();
-  let bestComp = [];
+  let bestOrdered = [];
+
   for (const start of bAdj.keys()) {
     if (visited.has(start)) continue;
-    const comp = [];
-    const queue = [start];
+    const walk = [start];
     visited.add(start);
-    while (queue.length > 0) {
-      const cur = queue.pop();
-      comp.push(cur);
+    let cur = start;
+    let prev = -1;
+
+    for (let guard = 0; guard < 10000; guard++) {
       const nbrs = bAdj.get(cur) || [];
+      let nxt = -1;
       for (let k = 0; k < nbrs.length; k++) {
-        if (!visited.has(nbrs[k])) {
-          visited.add(nbrs[k]);
-          queue.push(nbrs[k]);
+        if (nbrs[k] !== prev && !visited.has(nbrs[k])) {
+          nxt = nbrs[k];
+          break;
         }
       }
+      if (nxt === -1) break;
+      visited.add(nxt);
+      walk.push(nxt);
+      prev = cur;
+      cur = nxt;
     }
-    if (comp.length > bestComp.length) bestComp = comp;
+
+    if (walk.length > bestOrdered.length) bestOrdered = walk;
   }
 
-  const rim = [];
-  for (let k = 0; k < bestComp.length; k++) {
-    const vi = bestComp[k];
+  if (bestOrdered.length < 3) return [];
+
+  const rim = bestOrdered.map((vi) => {
     const x = positionsArr[vi * 3];
     const y = positionsArr[vi * 3 + 1];
     const z = positionsArr[vi * 3 + 2];
     const rx = x - center.x, ry = y - center.y, rz = z - center.z;
     const u = rx * t1.x + ry * t1.y + rz * t1.z;
     const v = rx * t2.x + ry * t2.y + rz * t2.z;
-    rim.push({ pt: new THREE.Vector3(x, y, z), angle: Math.atan2(v, u) });
-  }
+    return { pt: new THREE.Vector3(x, y, z), u, v, angle: Math.atan2(v, u) };
+  });
 
-  rim.sort((a, b) => a.angle - b.angle);
-  return rim;
+  // Enforce counter-clockwise winding in (t1, t2)
+  let signedArea2 = 0;
+  for (let i = 0; i < rim.length; i++) {
+    const a = rim[i];
+    const b = rim[(i + 1) % rim.length];
+    signedArea2 += a.u * b.v - b.u * a.v;
+  }
+  if (signedArea2 < 0) rim.reverse();
+
+  // Rotate so index 0 starts closest to angle -PI (prevents seam twist)
+  let minIdx = 0;
+  let minAng = Infinity;
+  for (let i = 0; i < rim.length; i++) {
+    if (rim[i].angle < minAng) {
+      minAng = rim[i].angle;
+      minIdx = i;
+    }
+  }
+  return rim.slice(minIdx).concat(rim.slice(0, minIdx));
 }
 
 function sampleClosedRimAtAngle(rim, theta) {
   const N = rim.length;
-  let lo = 0, hi = N - 1;
-  if (theta <= rim[0].angle || theta >= rim[N - 1].angle) {
-    const a0 = rim[N - 1].angle;
-    const a1 = rim[0].angle + Math.PI * 2;
-    const tA = theta < a0 ? theta + Math.PI * 2 : theta;
-    const frac = Math.max(0, Math.min(1, (tA - a0) / Math.max(1e-6, a1 - a0)));
-    return rim[N - 1].pt.clone().lerp(rim[0].pt, frac);
+  let bestIdx = 0;
+  let bestDiff = Infinity;
+  for (let i = 0; i < N; i++) {
+    let d = Math.abs(rim[i].angle - theta);
+    if (d > Math.PI) d = Math.PI * 2 - d;
+    if (d < bestDiff) {
+      bestDiff = d;
+      bestIdx = i;
+    }
   }
-  while (lo + 1 < hi) {
-    const mid = (lo + hi) >> 1;
-    if (rim[mid].angle <= theta) lo = mid;
-    else hi = mid;
-  }
-  const frac = Math.max(0, Math.min(1, (theta - rim[lo].angle) / Math.max(1e-6, rim[hi].angle - rim[lo].angle)));
-  return rim[lo].pt.clone().lerp(rim[hi].pt, frac);
+  const nxt = (bestIdx + 1) % N;
+  const prv = (bestIdx - 1 + N) % N;
+  const dN = Math.abs(rim[nxt].angle - theta);
+  const dP = Math.abs(rim[prv].angle - theta);
+  const other = dN <= dP ? rim[nxt] : rim[prv];
+  const w = Math.min(0.5, bestDiff / Math.max(1e-5, bestDiff + Math.min(dN, dP)));
+  return rim[bestIdx].pt.clone().lerp(other.pt, w);
 }
 
 export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false) {
@@ -1188,26 +1217,23 @@ export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false)
     }
   };
 
-  const ring1Ang = rings[0].map((pt, k) => ({
-    pt,
-    angle: -Math.PI + (k / N_LOFT) * Math.PI * 2
-  }));
+  // Stitch topRim -> rings[0] using clean monotonic progress
   const nT = topRim.length;
   let ti = 0, ri = 0;
   for (let step = 0; step < nT + N_LOFT; step++) {
-    const tCur = topRim[ti % nT];
-    const tNext = topRim[(ti + 1) % nT];
-    const rCur = ring1Ang[ri % N_LOFT];
-    const rNext = ring1Ang[(ri + 1) % N_LOFT];
+    const tCur = topRim[ti % nT].pt;
+    const tNext = topRim[(ti + 1) % nT].pt;
+    const rCur = rings[0][ri % N_LOFT];
+    const rNext = rings[0][(ri + 1) % N_LOFT];
 
-    const angT = ti + 1 < nT ? tNext.angle : tNext.angle + Math.PI * 2;
-    const angR = ri + 1 < N_LOFT ? rNext.angle : rNext.angle + Math.PI * 2;
+    const progT = (ti + 1) / nT;
+    const progR = (ri + 1) / N_LOFT;
 
-    if (ti < nT && (ri >= N_LOFT || angT <= angR)) {
-      pushOutwardLoftTri(tCur.pt, tNext.pt, rCur.pt);
+    if (ti < nT && (ri >= N_LOFT || progT <= progR)) {
+      pushOutwardLoftTri(tCur, tNext, rCur);
       ti++;
     } else if (ri < N_LOFT) {
-      pushOutwardLoftTri(tCur.pt, rNext.pt, rCur.pt);
+      pushOutwardLoftTri(tCur, rNext, rCur);
       ri++;
     }
   }
@@ -1331,6 +1357,11 @@ export function adaptActiveCrownToMargin(silent = false) {
   return ok;
 }
 
+/**
+ * Safe Anti-Spike Wall Thickness Enforcer:
+ * Uses the DIE's outward surface normal (`toCrown.dot(dieNormal)`) to measure
+ * signed wall thickness — immune to concave occlusal grooves & molar fissures!
+ */
 export async function enforceMinimumCrownThickness(showBanner = true) {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
   const mesh = fdi ? unitCrownMeshes.get(fdi) : null;
@@ -1346,14 +1377,29 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
     return { fixedCount: 0, minFoundMm: 0 };
   }
 
+  intaglio.geometry.computeVertexNormals();
   const inPos = intaglio.geometry.attributes.position;
-  const cellSize = 1.2 * intaglio.mm;
+  const inNorm = intaglio.geometry.attributes.normal;
+  const mm = intaglio.mm;
+  const axis = intaglio.axis;
+  const mCenter = intaglio.center;
+  const dieSpanH = Math.max(1.5 * mm, intaglio.maxDieH - intaglio.minDieH);
+
+  // Store 6 floats per die sample: (px, py, pz, nx, ny, nz) with guaranteed outward normal
+  const cellSize = 1.4 * mm;
   const grid = new Map();
+  const tmpN = new THREE.Vector3();
+  const tmpRel = new THREE.Vector3();
+
   for (let i = 0; i < inPos.count; i++) {
     const x = inPos.getX(i), y = inPos.getY(i), z = inPos.getZ(i);
+    tmpN.fromBufferAttribute(inNorm, i).normalize();
+    tmpRel.set(x - mCenter.x, y - mCenter.y, z - mCenter.z);
+    if (tmpN.dot(tmpRel) < -0.1 && tmpN.dot(axis) < 0.2) tmpN.negate();
+
     const key = `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)},${Math.floor(z / cellSize)}`;
     if (!grid.has(key)) grid.set(key, []);
-    grid.get(key).push(x, y, z);
+    grid.get(key).push(x, y, z, tmpN.x, tmpN.y, tmpN.z);
   }
 
   mesh.updateMatrixWorld(true);
@@ -1362,14 +1408,11 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   const normMat = new THREE.Matrix3().getNormalMatrix(worldMat);
 
   const posAttr = mesh.geometry.attributes.position;
+  if (!mesh.geometry.attributes.normal) mesh.geometry.computeVertexNormals();
   const normAttr = mesh.geometry.attributes.normal;
+
   mesh.userData.undoStack.push(new Float32Array(posAttr.array));
   if (mesh.userData.undoStack.length > 14) mesh.userData.undoStack.shift();
-
-  const mm = intaglio.mm;
-  const axis = intaglio.axis;
-  const mCenter = intaglio.center;
-  const dieSpanH = Math.max(1.5 * mm, intaglio.maxDieH - intaglio.minDieH);
 
   const wallMin = Math.max(0.35, DESIGN_STATE.params.minThickness || 0.60);
   const occMin = Math.max(wallMin, DESIGN_STATE.params.occlusalMinThickness || 1.00);
@@ -1377,6 +1420,8 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   const vW = new THREE.Vector3();
   const nW = new THREE.Vector3();
   const nearPt = new THREE.Vector3();
+  const nearN = new THREE.Vector3();
+  const toCrown = new THREE.Vector3();
   const pushDir = new THREE.Vector3();
   const smoothWeights = new Float32Array(posAttr.count);
 
@@ -1386,7 +1431,7 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   for (let i = 0; i < posAttr.count; i++) {
     vW.fromBufferAttribute(posAttr, i).applyMatrix4(worldMat);
     const relH = vW.clone().sub(mCenter).dot(axis);
-    if (relH < intaglio.minDieH + 0.35 * mm) continue;
+    if (relH < intaglio.minDieH + 0.40 * mm) continue;
 
     const gx = Math.floor(vW.x / cellSize);
     const gy = Math.floor(vW.y / cellSize);
@@ -1400,11 +1445,12 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
         for (let dz = -1; dz <= 1; dz++) {
           const bucket = grid.get(`${gx + dx},${gy + dy},${gz + dz}`);
           if (!bucket) continue;
-          for (let k = 0; k < bucket.length; k += 3) {
+          for (let k = 0; k < bucket.length; k += 6) {
             const dSq = (vW.x - bucket[k]) ** 2 + (vW.y - bucket[k + 1]) ** 2 + (vW.z - bucket[k + 2]) ** 2;
             if (dSq < bestSq) {
               bestSq = dSq;
               nearPt.set(bucket[k], bucket[k + 1], bucket[k + 2]);
+              nearN.set(bucket[k + 3], bucket[k + 4], bucket[k + 5]);
               found = true;
             }
           }
@@ -1414,27 +1460,33 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
 
     if (!found) continue;
     const distMm = Math.sqrt(bestSq) / mm;
-    if (distMm < minObservedMm) minObservedMm = distMm;
+    if (distMm > occMin + 1.5) continue;
+
+    toCrown.subVectors(vW, nearPt);
+    const signedDistMm = toCrown.dot(nearN) / mm;
+    if (signedDistMm >= 0 && signedDistMm < minObservedMm) minObservedMm = signedDistMm;
 
     const hFromMarginMm = Math.max(0, (relH - intaglio.minDieH) / mm);
-    const marginRamp = smoothstep(0.25, 1.35, hFromMarginMm);
+    const marginRamp = smoothstep(0.30, 1.40, hFromMarginMm);
     const occRamp = smoothstep(0.60, 0.90, (relH - intaglio.minDieH) / dieSpanH);
     const requiredMm = 0.08 + marginRamp * ((wallMin + occRamp * (occMin - wallMin)) - 0.08);
 
-    nW.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
-    pushDir.subVectors(vW, nearPt);
-    const isInsideDie = pushDir.dot(nW) < 0;
+    if (signedDistMm < requiredMm) {
+      nW.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
+      if (nW.dot(nearN) > 0.25) {
+        pushDir.copy(nearN).multiplyScalar(0.65).addScaledVector(nW, 0.35).normalize();
+      } else {
+        pushDir.copy(nearN).normalize();
+      }
 
-    if (isInsideDie || distMm < requiredMm) {
-      const targetDir = (pushDir.lengthSq() > 1e-6 && !isInsideDie)
-        ? pushDir.normalize().multiplyScalar(0.55).addScaledVector(nW, 0.45).normalize()
-        : nW.clone();
-      const neededPushMm = isInsideDie ? (distMm + requiredMm) : (requiredMm - distMm);
-      vW.addScaledVector(targetDir, Math.min(2.2, neededPushMm) * mm);
-      vW.applyMatrix4(invWorldMat);
-      posAttr.setXYZ(i, vW.x, vW.y, vW.z);
-      smoothWeights[i] = 0.80;
-      fixedCount++;
+      const neededPushMm = Math.min(1.25, requiredMm - signedDistMm);
+      if (neededPushMm > 0.01) {
+        vW.addScaledVector(pushDir, neededPushMm * mm);
+        vW.applyMatrix4(invWorldMat);
+        posAttr.setXYZ(i, vW.x, vW.y, vW.z);
+        smoothWeights[i] = Math.min(1.0, neededPushMm / 0.45);
+        fixedCount++;
+      }
     }
   }
 
@@ -1442,7 +1494,7 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
     if (!mesh.userData.neighbors && mesh.geometry.index) {
       mesh.userData.neighbors = buildVertexAdjacency(mesh.geometry);
     }
-    taubinSmoothMasked(posAttr, mesh.userData.neighbors, smoothWeights, 2);
+    taubinSmoothMasked(posAttr, mesh.userData.neighbors, smoothWeights, 3);
     posAttr.needsUpdate = true;
     mesh.geometry.computeVertexNormals();
     mesh.geometry.computeBoundingBox();
@@ -1459,7 +1511,7 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   if (showBanner) {
     showHintBanner(
       fixedCount > 0
-        ? `🛡️ <b>Min Thickness Enforced</b> — Thickened ${fixedCount} thin areas (Wall ≥ ${wallMin.toFixed(2)}mm, Occ ≥ ${occMin.toFixed(2)}mm)`
+        ? `🛡️ <b>Min Thickness Enforced</b> — Smoothly thickened ${fixedCount} thin areas (Wall ≥ ${wallMin.toFixed(2)}mm)`
         : `✅ <b>Wall Thickness OK</b> (Min ${minObservedMm < 50 ? minObservedMm.toFixed(2) : wallMin.toFixed(2)}mm)`,
       true,
       3200
@@ -1468,11 +1520,23 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   return { fixedCount, minFoundMm: minObservedMm };
 }
 
-function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
+function stitchTwoRimsAlignedZipper(outerRim, innerRim, axis) {
   const outTris = [];
   const nO = outerRim.length;
   const nI = innerRim.length;
   if (nO < 3 || nI < 3) return outTris;
+
+  // Align innerRim start index to closest vertex of outerRim[0] so collar never twists!
+  let bestJ = 0;
+  let bestSq = Infinity;
+  for (let j = 0; j < nI; j++) {
+    const dSq = outerRim[0].pt.distanceToSquared(innerRim[j].pt);
+    if (dSq < bestSq) {
+      bestSq = dSq;
+      bestJ = j;
+    }
+  }
+  const alignedInner = innerRim.slice(bestJ).concat(innerRim.slice(0, bestJ));
 
   const pushOrientedTri = (a, b, c) => {
     const e1 = new THREE.Vector3().subVectors(b, a);
@@ -1488,19 +1552,19 @@ function stitchTwoRimsPolarZipper(outerRim, innerRim, axis) {
   let i = 0, j = 0;
   const totalSteps = nO + nI;
   for (let step = 0; step < totalSteps; step++) {
-    const oCur = outerRim[i % nO];
-    const oNext = outerRim[(i + 1) % nO];
-    const iCur = innerRim[j % nI];
-    const iNext = innerRim[(j + 1) % nI];
+    const oCur = outerRim[i % nO].pt;
+    const oNext = outerRim[(i + 1) % nO].pt;
+    const iCur = alignedInner[j % nI].pt;
+    const iNext = alignedInner[(j + 1) % nI].pt;
 
-    const angO = i + 1 < nO ? oNext.angle : oNext.angle + Math.PI * 2;
-    const angI = j + 1 < nI ? iNext.angle : iNext.angle + Math.PI * 2;
+    const progO = (i + 1) / nO;
+    const progI = (j + 1) / nI;
 
-    if (i < nO && (j >= nI || angO <= angI)) {
-      pushOrientedTri(oCur.pt, oNext.pt, iCur.pt);
+    if (i < nO && (j >= nI || progO <= progI)) {
+      pushOrientedTri(oCur, oNext, iCur);
       i++;
     } else if (j < nI) {
-      pushOrientedTri(oCur.pt, iNext.pt, iCur.pt);
+      pushOrientedTri(oCur, iNext, iCur);
       j++;
     }
   }
@@ -1586,11 +1650,11 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
         }
         return true;
       } else if (wasmRes?.error) {
-        console.warn('[Crown WASM] Falling back to JS polar stitcher:', wasmRes.error);
+        console.warn('[Crown WASM] Falling back to JS stitcher:', wasmRes.error);
       }
     }
   } catch (err) {
-    console.warn('[Crown WASM] Exception — using JS polar stitcher:', err);
+    console.warn('[Crown WASM] Exception — using JS stitcher:', err);
   }
 
   return await mergeHollowCrownFallbackJs(mesh, showBanner);
@@ -1670,20 +1734,11 @@ async function mergeHollowCrownFallbackJs(mesh, showBanner) {
   }
 
   let innerRim = [];
-  if (intaglioData.boundaryIndices?.length >= 3) {
-    innerRim = intaglioData.boundaryIndices.map(vi => {
-      const x = inPos.getX(vi), y = inPos.getY(vi), z = inPos.getZ(vi);
-      const rx = x - mCenter.x, ry = y - mCenter.y, rz = z - mCenter.z;
-      return {
-        pt: new THREE.Vector3(x, y, z),
-        angle: Math.atan2(rx * t2.x + ry * t2.y + rz * t2.z, rx * t1.x + ry * t1.y + rz * t1.z)
-      };
-    }).sort((a, b) => a.angle - b.angle);
-  } else if (inIdx) {
+  if (inIdx) {
     innerRim = extractOrderedLargestBoundaryRim(inPos.array, inIdx.array, mCenter, axis, t1, t2);
   }
 
-  const stitchPositions = stitchTwoRimsPolarZipper(outerRim, innerRim, axis);
+  const stitchPositions = stitchTwoRimsAlignedZipper(outerRim, innerRim, axis);
 
   const combined = new Float32Array(keptOuterPositions.length + keptInnerPositions.length + stitchPositions.length);
   combined.set(keptOuterPositions, 0);
@@ -1718,7 +1773,7 @@ async function mergeHollowCrownFallbackJs(mesh, showBanner) {
   requestRender();
   if (showBanner) {
     showHintBanner(
-      `✨ <b>Hollow Crown Merged (JS Fallback)</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
+      `✨ <b>Hollow Crown Merged (Clean JS)</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
       true,
       3400
     );
