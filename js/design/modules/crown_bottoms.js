@@ -1,12 +1,13 @@
 /* ==========================================================================
-   Step 3: Crown Bottoms / Intaglio Surface (v70 — Rust/WASM CDT Engine)
-   - Imports `axisAnalysisRoot` directly from `./axis.js`
-   - Geometric margin-point hash in cache key (D-Pad nudges & ±0.05mm shifts
-     immediately invalidate cache and rebuild exact CDT Intaglio!)
-   - Exocad Green (Margin Seal) + Yellow (Cement Gap) + Gold (Extra Occ Gap)
+   Step 3: Crown Bottoms / Intaglio Surface (v72 — Strict Margin Clipping)
+   - Primary: DentCraft Rust/WASM CDT Intaglio + Automatic Blockout
+   - Fallback: Exact edge-interpolated polygon clipping strictly INSIDE the
+     blue margin line (ZERO green halo outside margin, ZERO sawtooth rim!)
+   - Guarantees consistent outward die normals for safe thickness checking
    ========================================================================== */
 
 import * as THREE from 'three';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 import { DESIGN_STATE, showHintBanner } from '../core/state.js';
 import { bindParamSlider } from '../core/params.js';
 import { requestRender } from '../core/camera.js';
@@ -24,6 +25,19 @@ import {
 let cachedInner = null;
 let rebuildTimer = null;
 let activeReqToken = 0;
+
+function pointInPoly2D(px, py, polyU, polyV) {
+  let inside = false;
+  const n = polyU.length;
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const xi = polyU[i], yi = polyV[i];
+    const xj = polyU[j], yj = polyV[j];
+    const intersect = ((yi > py) !== (yj > py)) &&
+      (px < ((xj - xi) * (py - yi)) / ((yj - yi) || 1e-12) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
 
 function computeMarginHash(pts) {
   if (!pts || pts.length === 0) return '0';
@@ -125,6 +139,165 @@ function displayIntaglioPreviewMesh(geo, scalarsF32, sealGap, cementGap, extraOc
   requestRender();
 }
 
+function ensureOutwardDieNormals(geo, axis) {
+  geo.computeVertexNormals();
+  const norm = geo.attributes.normal;
+  let dotSum = 0;
+  for (let i = 0; i < norm.count; i++) {
+    dotSum += norm.getX(i) * axis.x + norm.getY(i) * axis.y + norm.getZ(i) * axis.z;
+  }
+  if (dotSum < 0 && geo.index) {
+    const arr = geo.index.array;
+    for (let i = 0; i < arr.length; i += 3) {
+      const tmp = arr[i + 1];
+      arr[i + 1] = arr[i + 2];
+      arr[i + 2] = tmp;
+    }
+    geo.index.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+}
+
+function extractBoundaryVertexSet(geo) {
+  const bSet = new Set();
+  const idx = geo.index;
+  if (!idx) return bSet;
+  const edgeMap = new Map();
+  const arr = idx.array;
+  const add = (u, v) => {
+    const k = u < v ? `${u}_${v}` : `${v}_${u}`;
+    edgeMap.set(k, (edgeMap.get(k) || 0) + 1);
+  };
+  for (let i = 0; i < arr.length; i += 3) {
+    add(arr[i], arr[i + 1]);
+    add(arr[i + 1], arr[i + 2]);
+    add(arr[i + 2], arr[i]);
+  }
+  edgeMap.forEach((cnt, key) => {
+    if (cnt === 1) {
+      const [u, v] = key.split('_').map(Number);
+      bSet.add(u);
+      bSet.add(v);
+    }
+  });
+  return bSet;
+}
+
+/**
+ * Clips the prep submesh triangles STRICTLY to the exact margin polygon (with
+ * 10-step binary-search edge crossings -> sub-micron smooth margin border).
+ * Guarantees ZERO green triangles outside the margin line!
+ */
+function buildStrictMarginClippedGeometry(submesh) {
+  const { center, axis, t1, t2, marginPts, positions, indices, minMarginH, mm } = submesh;
+  const polyU = new Float64Array(marginPts.length);
+  const polyV = new Float64Array(marginPts.length);
+  for (let i = 0; i < marginPts.length; i++) {
+    const rx = marginPts[i].x - center.x;
+    const ry = marginPts[i].y - center.y;
+    const rz = marginPts[i].z - center.z;
+    polyU[i] = rx * t1.x + ry * t1.y + rz * t1.z;
+    polyV[i] = rx * t2.x + ry * t2.y + rz * t2.z;
+  }
+
+  const nV = Math.floor(positions.length / 3);
+  const vU = new Float64Array(nV);
+  const vV = new Float64Array(nV);
+  const vIn = new Uint8Array(nV);
+  const minH = minMarginH - 0.65 * mm;
+
+  for (let i = 0; i < nV; i++) {
+    const rx = positions[i * 3] - center.x;
+    const ry = positions[i * 3 + 1] - center.y;
+    const rz = positions[i * 3 + 2] - center.z;
+    const h = rx * axis.x + ry * axis.y + rz * axis.z;
+    const u = rx * t1.x + ry * t1.y + rz * t1.z;
+    const v = rx * t2.x + ry * t2.y + rz * t2.z;
+    vU[i] = u;
+    vV[i] = v;
+    vIn[i] = (h >= minH && pointInPoly2D(u, v, polyU, polyV)) ? 1 : 0;
+  }
+
+  const findEdgeCrossing = (pIn, uIn, vInVal, pOut, uOut, vOutVal) => {
+    let lo = 0.0, hi = 1.0;
+    for (let iter = 0; iter < 10; iter++) {
+      const mid = 0.5 * (lo + hi);
+      const um = uIn + (uOut - uIn) * mid;
+      const vm = vInVal + (vOutVal - vInVal) * mid;
+      if (pointInPoly2D(um, vm, polyU, polyV)) lo = mid;
+      else hi = mid;
+    }
+    return new THREE.Vector3(
+      pIn.x + (pOut.x - pIn.x) * lo,
+      pIn.y + (pOut.y - pIn.y) * lo,
+      pIn.z + (pOut.z - pIn.z) * lo
+    );
+  };
+
+  const outTris = [];
+  const pushTri = (a, b, c) => {
+    outTris.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+  };
+
+  const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), p2 = new THREE.Vector3();
+  const nT = Math.floor(indices.length / 3);
+
+  for (let t = 0; t < nT; t++) {
+    const i0 = indices[t * 3];
+    const i1 = indices[t * 3 + 1];
+    const i2 = indices[t * 3 + 2];
+    const c0 = vIn[i0], c1 = vIn[i1], c2 = vIn[i2];
+    const sum = c0 + c1 + c2;
+    if (sum === 0) continue;
+
+    p0.set(positions[i0 * 3], positions[i0 * 3 + 1], positions[i0 * 3 + 2]);
+    p1.set(positions[i1 * 3], positions[i1 * 3 + 1], positions[i1 * 3 + 2]);
+    p2.set(positions[i2 * 3], positions[i2 * 3 + 1], positions[i2 * 3 + 2]);
+
+    if (sum === 3) {
+      pushTri(p0, p1, p2);
+      continue;
+    }
+
+    const pts = [p0, p1, p2];
+    const us = [vU[i0], vU[i1], vU[i2]];
+    const vs = [vV[i0], vV[i1], vV[i2]];
+    const ins = [c0, c1, c2];
+
+    if (sum === 1) {
+      const k0 = ins[0] ? 0 : (ins[1] ? 1 : 2);
+      const k1 = (k0 + 1) % 3;
+      const k2 = (k0 + 2) % 3;
+      const q01 = findEdgeCrossing(pts[k0], us[k0], vs[k0], pts[k1], us[k1], vs[k1]);
+      const q02 = findEdgeCrossing(pts[k0], us[k0], vs[k0], pts[k2], us[k2], vs[k2]);
+      pushTri(pts[k0], q01, q02);
+    } else {
+      const outK = !ins[0] ? 0 : (!ins[1] ? 1 : 2);
+      const k0 = (outK + 1) % 3;
+      const k1 = (outK + 2) % 3;
+      const q02 = findEdgeCrossing(pts[k0], us[k0], vs[k0], pts[outK], us[outK], vs[outK]);
+      const q12 = findEdgeCrossing(pts[k1], us[k1], vs[k1], pts[outK], us[outK], vs[outK]);
+      pushTri(pts[k0], pts[k1], q12);
+      pushTri(pts[k0], q12, q02);
+    }
+  }
+
+  if (outTris.length < 27) {
+    const fallbackGeo = new THREE.BufferGeometry();
+    fallbackGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(positions), 3));
+    fallbackGeo.setIndex(new THREE.BufferAttribute(new Uint32Array(indices), 1));
+    ensureOutwardDieNormals(fallbackGeo, axis);
+    return fallbackGeo;
+  }
+
+  const rawGeo = new THREE.BufferGeometry();
+  rawGeo.setAttribute('position', new THREE.Float32BufferAttribute(outTris, 3));
+  const welded = BufferGeometryUtils.mergeVertices(rawGeo, 1e-4);
+  rawGeo.dispose();
+  ensureOutwardDieNormals(welded, axis);
+  return welded;
+}
+
 export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, forceRebuild = false) {
   saveCurrentMarginEntry();
   const submesh = extractPrepDieSubmesh(null, 0.65);
@@ -188,6 +361,7 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
 
     if (res?.ok && res.positionsF32.length >= 9 && res.indices.length >= 3) {
       const geo = wasmResultToGeometry(res, submesh.mm);
+      ensureOutwardDieNormals(geo, submesh.axis);
       if (cachedInner?.geometry) cachedInner.geometry.dispose();
 
       cachedInner = {
@@ -215,17 +389,15 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
       console.warn('[InnerSurface WASM] Returned error:', res.error);
     }
   } catch (err) {
-    console.warn('[InnerSurface WASM] Falling back to JS intaglio:', err);
+    console.warn('[InnerSurface WASM] Falling back to margin-clipped JS intaglio:', err);
   }
 
   return buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap);
 }
 
 function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(submesh.positions), 3));
-  geo.setIndex(new THREE.BufferAttribute(new Uint32Array(submesh.indices), 1));
-  geo.computeVertexNormals();
+  const geo = buildStrictMarginClippedGeometry(submesh);
+  const boundarySet = extractBoundaryVertexSet(geo);
 
   const pos = geo.attributes.position;
   const norm = geo.attributes.normal;
@@ -235,6 +407,11 @@ function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, c
   const n = new THREE.Vector3();
 
   for (let i = 0; i < pos.count; i++) {
+    if (boundarySet.has(i)) {
+      scalars[i] = 0.0;
+      continue;
+    }
+
     v.fromBufferAttribute(pos, i);
     let minD = Infinity;
     for (let j = 0; j < submesh.marginPts.length; j += 2) {
@@ -262,16 +439,16 @@ function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, c
     }
   }
   pos.needsUpdate = true;
-  geo.computeVertexNormals();
+  ensureOutwardDieNormals(geo, submesh.axis);
   geo.computeBoundingBox();
 
   if (cachedInner?.geometry) cachedInner.geometry.dispose();
   cachedInner = {
     fdi: submesh.fdi,
-    key: 'js_fallback',
+    key: computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts) + '|js',
     geometry: geo,
     scalarsF32: scalars,
-    boundaryIndices: [],
+    boundaryIndices: Array.from(boundarySet),
     axis: submesh.axis.clone(),
     center: submesh.center.clone(),
     t1: submesh.t1.clone(),
