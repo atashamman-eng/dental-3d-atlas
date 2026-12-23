@@ -1,11 +1,9 @@
 /* ==========================================================================
-   3D Dental CAD Designer — Main Wizard Orchestrator (v70 — Rust/WASM + DQ)
-   - Safe namespace imports for sibling UI pages (zero export-mismatch risk)
-   - Full Exocad 7-Step Wizard (Margin -> Axis -> Bottoms -> Anatomy ->
-     [Bridge/Inlay/Implant] -> Sculpt -> Contacts -> Export)
-   - One-Tap `⚡ Auto Crown` Pipeline:
-     Rust Axis -> Rust CDT Intaglio -> 1:1 GLB -> DQ Healthy-Peak Fit ->
-     Rust Watertight Solid -> Rust C1 Contacts -> Rust Structural QC
+   3D Dental CAD Designer — Main Wizard Orchestrator (v71 — Touch/Orbit Fix)
+   - Disables Telegram vertical swipes & enforces `touch-action: none` on the
+     3D canvas so mobile 1-finger left/right rotation never gets hijacked
+   - Auto-recovers OrbitControls state on `pointercancel` / window blur
+   - Full Exocad 7-Step Wizard + One-Tap `⚡ Auto Crown` Rust/WASM Pipeline
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -25,7 +23,6 @@ import * as InlayMod from './modules/inlay.js';
 import * as ImplantMod from './modules/implant.js';
 
 import {
-  axisAnalysisRoot,
   clearAxisAndBottomsVisuals,
   computeInsertionAxisForActiveUnit,
   renderAxisAndUndercutPreview,
@@ -81,6 +78,30 @@ function invokeFirst(mod, names, ...args) {
   return undefined;
 }
 
+function enforceMobileTouchCameraSafety() {
+  const container = document.getElementById('canvas-container');
+  if (container) container.style.touchAction = 'none';
+
+  const domEl = CameraMod.renderer?.domElement;
+  if (domEl) {
+    domEl.style.touchAction = 'none';
+    domEl.style.userSelect = 'none';
+    domEl.style.webkitUserSelect = 'none';
+  }
+
+  const ctrl = CameraMod.controls;
+  if (ctrl) {
+    ctrl.enabled = true;
+    ctrl.enableRotate = true;
+    ctrl.enableZoom = true;
+    ctrl.enablePan = true;
+    if (ctrl.touches) {
+      ctrl.touches.ONE = THREE.TOUCH.ROTATE;
+      ctrl.touches.TWO = THREE.TOUCH.DOLLY_PAN;
+    }
+  }
+}
+
 function setLoadingMask(visible, text = 'Processing...') {
   const mask = document.getElementById('loading-mask');
   const txt = document.getElementById('loading-text');
@@ -116,6 +137,7 @@ function goToScreen(screenName) {
     renderCadUnitChips();
     rebuildWizardSteps();
     setWizardStep(DESIGN_STATE.currentWizardStep || 'margin');
+    enforceMobileTouchCameraSafety();
     setTimeout(() => {
       window.dispatchEvent(new Event('resize'));
       invokeFirst(CameraMod, ['resizeRenderer', 'handleResize', 'requestRender']);
@@ -285,7 +307,6 @@ function setWizardStep(stepId) {
     nextBtn.classList.toggle('primary', !isLast);
   }
 
-  // Step-specific entry hooks
   if (safeStep.id === 'axis') {
     renderAxisAndUndercutPreview();
   } else if (safeStep.id === 'bottoms') {
@@ -303,6 +324,7 @@ function setWizardStep(stepId) {
     runExportQCCheck(false);
   }
 
+  enforceMobileTouchCameraSafety();
   invokeFirst(MarginMod, ['syncAimUI']);
   CameraMod.requestRender?.();
 }
@@ -438,7 +460,16 @@ function tintScanMesh(mesh, hexColor) {
 }
 
 function bindGlobalUiControls() {
-  // Navigation between pages
+  // Recover OrbitControls if a mobile gesture is cancelled or app loses focus
+  const recoverControls = () => {
+    if (CameraMod.controls && !DESIGN_STATE.massBrushActive) {
+      CameraMod.controls.enabled = true;
+      CameraMod.controls.enableRotate = true;
+    }
+  };
+  window.addEventListener('pointercancel', recoverControls, { passive: true });
+  window.addEventListener('blur', recoverControls);
+
   document.querySelectorAll('.fnav-btn[data-go]').forEach((btn) => {
     btn.addEventListener('click', () => goToScreen(btn.dataset.go));
   });
@@ -448,7 +479,6 @@ function bindGlobalUiControls() {
   document.getElementById('btn-cad-to-order')?.addEventListener('click', () => goToScreen('order'));
   document.getElementById('btn-cad-to-scans')?.addEventListener('click', () => goToScreen('scans'));
 
-  // Sheets
   document.querySelectorAll('[data-open-sheet]').forEach((btn) => {
     btn.addEventListener('click', () => openBottomSheet(btn.dataset.openSheet));
   });
@@ -464,7 +494,6 @@ function bindGlobalUiControls() {
     if (e.target === e.currentTarget) closeBottomSheet();
   });
 
-  // Top bar utilities
   document.getElementById('btn-fit-scene')?.addEventListener('click', () => {
     invokeFirst(CameraMod, ['fitCameraToScene', 'fitSceneToView', 'resetCameraView', 'frameObject'], DESIGN_STATE.prepMesh || CameraMod.restorationsRoot);
   });
@@ -472,7 +501,6 @@ function bindGlobalUiControls() {
     document.getElementById('cad-dock')?.classList.toggle('collapsed');
   });
 
-  // Wizard Back / Next footer
   document.getElementById('btn-wiz-back')?.addEventListener('click', () => {
     const idx = wizardSteps.findIndex((s) => s.id === DESIGN_STATE.currentWizardStep);
     if (idx > 0) setWizardStep(wizardSteps[idx - 1].id);
@@ -486,12 +514,10 @@ function bindGlobalUiControls() {
     }
   });
 
-  // Quick Auto Crown button (Step 1)
   document.getElementById('btn-auto-crown-quick')?.addEventListener('click', () => {
     runFullAutoCrownPipeline();
   });
 
-  // Opacity & layer toggles
   document.getElementById('op-prep')?.addEventListener('input', (e) => {
     const v = parseInt(e.target.value, 10);
     const lbl = document.getElementById('op-prep-val');
@@ -556,7 +582,6 @@ function bindGlobalUiControls() {
     CameraMod.requestRender?.();
   });
 
-  // Scan colors
   document.querySelectorAll('[data-exocolor]').forEach((btn) => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('[data-exocolor]').forEach((b) => b.classList.remove('active'));
@@ -577,7 +602,6 @@ function bindGlobalUiControls() {
     showToast('🎨 Restored original scan colors');
   });
 
-  // Crosshair Aim confirm hook for Step 5 Sculpt
   document.getElementById('btn-confirm-aim')?.addEventListener('click', (e) => {
     if (getSculptAimStatus().active) {
       applyManualMassAtCenterAim();
@@ -593,14 +617,15 @@ async function bootDentalCadApp() {
   try {
     window.Telegram?.WebApp?.ready?.();
     window.Telegram?.WebApp?.expand?.();
+    window.Telegram?.WebApp?.disableVerticalSwipes?.();
   } catch (_) {}
 
-  // Pre-warm Rust/WASM Worker in background + update QC bar once ready
   initDentCraftWasm().then(() => updateExportQCSummary()).catch(() => {});
 
-  // Initialize library manifest, 3D camera, pages & step modules safely
   await invokeFirst(LibraryMod, ['initLibraryManifest', 'loadLibraryManifest', 'initToothLibraries']);
-  invokeFirst(CameraMod, ['initCamera', 'initThreeScene', 'startRenderLoop']);
+  invokeFirst(CameraMod, ['initCamera', 'initThreeScene']);
+  invokeFirst(CameraMod, ['startRenderLoop', 'animate']);
+  enforceMobileTouchCameraSafety();
 
   invokeFirst(OrderPageMod, ['initOrderPage', 'bindOrderPage'], {
     onOrderChanged: () => {
@@ -619,6 +644,7 @@ async function bootDentalCadApp() {
       clearNeighbourCache();
       toggleSoloCrownView(false);
       syncLayersSheetUI();
+      enforceMobileTouchCameraSafety();
     }
   });
 
