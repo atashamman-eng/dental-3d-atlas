@@ -1,5 +1,6 @@
 /* ==========================================================================
-   Step 7: Rust/WASM Structural QC Gates, Exact Solo View & 1:1 mm Export (v70)
+   Step 7: Rust/WASM Structural QC Gates, Exact Solo View & 1:1 mm Export (v72)
+   - Displays exact WASM diagnostic (`getWasmLastError`) in QC box if offline
    - Zero `getPrepMesh` or `camera.axisAnalysisRoot` boot-error risks
    - Properly awaits `enforceMinimumCrownThickness` before running Rust QC
    - Bulletproof Solo View: hides all non-restoration scene objects (including
@@ -32,7 +33,8 @@ import {
 } from './crown.js';
 import {
   qcCheckMeshWasm,
-  getWasmRuntimeMode
+  getWasmRuntimeMode,
+  getWasmLastError
 } from '../wasm/wasm_client.js';
 
 let isSoloMode = false;
@@ -158,8 +160,13 @@ export function updateExportQCSummary() {
 
   if (!summaryEl) return;
 
+  const wErr = getWasmLastError();
+  const wStatus = wErr ? `<div style="color:#f87171;"><b>WASM Note:</b> ${wErr}</div>` : '';
+
   if (meshes.length === 0) {
-    summaryEl.innerHTML = 'No restorations built yet — place a tooth in <b>Step 4 (Anatomy)</b> and tap <b>Merge Hollow</b>.';
+    summaryEl.innerHTML =
+      'No restorations built yet — place a tooth in <b>Step 4 (Anatomy)</b> and tap <b>Merge Hollow</b>.' +
+      wStatus;
     return;
   }
 
@@ -182,7 +189,8 @@ export function updateExportQCSummary() {
   summaryEl.innerHTML =
     `<div><b>Units Ready:</b> ${meshes.length} mesh(es) • ${tris.toLocaleString()} Triangles${engineSuffix}</div>` +
     `<div><b>QC Checks:</b> ${hasMargin ? '✅' : '○'} Margin • ${isThickOk ? '✅' : '○'} Thick${minThickVal} • ${solidBadge}</div>` +
-    `<div><b>Material:</b> ${matName} (Gap ${gapUm}µm • Seal ${sealMm}mm • ${lib?.name?.split('(')[0]?.trim() || 'Library'})</div>`;
+    `<div><b>Material:</b> ${matName} (Gap ${gapUm}µm • Seal ${sealMm}mm • ${lib?.name?.split('(')[0]?.trim() || 'Library'})</div>` +
+    wStatus;
 }
 
 /**
@@ -356,12 +364,13 @@ export async function exportLabOrderJSON() {
 
   const lib = getActiveLibrary();
   const payload = {
-    schema: 'DentalCAD.LabOrder.v70',
+    schema: 'DentalCAD.LabOrder.v72',
     exportedAt: new Date().toISOString(),
     caseName: getSafeCaseName(),
     engine: {
       geometryCore: 'DentCraft Rust/WASM (f64 CDT + C1 Kernels)',
-      runtimeMode: getWasmRuntimeMode()
+      runtimeMode: getWasmRuntimeMode(),
+      wasmError: getWasmLastError() || null
     },
     orderTeeth: DESIGN_STATE.orderTeeth || {},
     library: lib ? { id: lib.id, name: lib.name } : null,
