@@ -1,8 +1,8 @@
 /* ==========================================================================
-   DentCraft Rust/WASM Async Client Bridge (v69)
+   DentCraft Rust/WASM Async Client Bridge (v72)
    - Prefers ES-Module Web Worker (`wasm_worker.js`) for 60fps mobile UI
-   - Automatically falls back to Main-Thread WASM if WebView restricts workers
-   - Normalizes Three.js scene units <-> exact Rust millimeters (`mmScale`)
+   - Fast 3.5s fallback to Main-Thread WASM for restricted mobile WebViews
+   - Tracks `lastWasmError` so Step 7 QC box shows exact diagnostic if offline
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -11,6 +11,7 @@ let worker = null;
 let directEngine = null;
 let bootPromise = null;
 let runtimeMode = 'uninitialized'; // 'worker' | 'direct' | 'failed'
+let lastWasmError = '';
 let reqSeq = 1;
 const pending = new Map();
 
@@ -45,8 +46,8 @@ function sendWorkerRaw(op, payload, transfers = []) {
   });
 }
 
-async function bootWorkerWithTimeout(timeoutMs = 7000) {
-  const w = new Worker(new URL('./wasm_worker.js?v=69', import.meta.url), { type: 'module' });
+async function bootWorkerWithTimeout(timeoutMs = 3500) {
+  const w = new Worker(new URL('./wasm_worker.js?v=72', import.meta.url), { type: 'module' });
   w.onmessage = (event) => {
     const { id, ok, data, error } = event.data || {};
     const slot = pending.get(id);
@@ -66,6 +67,7 @@ async function bootWorkerWithTimeout(timeoutMs = 7000) {
   const timer = new Promise((_, rej) => setTimeout(() => rej(new Error('Worker init timeout')), timeoutMs));
   await Promise.race([ping, timer]);
   runtimeMode = 'worker';
+  lastWasmError = '';
   return true;
 }
 
@@ -74,10 +76,11 @@ async function bootDirectFallback() {
     try { worker.terminate(); } catch (_) {}
     worker = null;
   }
-  const mod = await import('./dentcraft_wasm.js?v=69');
+  const mod = await import('./dentcraft_wasm.js?v=72');
   await mod.default();
   directEngine = new mod.DentCraftEngine();
   runtimeMode = 'direct';
+  lastWasmError = '';
   return true;
 }
 
@@ -91,11 +94,12 @@ export async function initDentCraftWasm() {
       await bootWorkerWithTimeout();
       return true;
     } catch (workerErr) {
-      console.warn('[DentCraft WASM] Worker unavailable, switching to main-thread WASM:', workerErr?.message || workerErr);
+      console.warn('[DentCraft WASM] Worker unavailable, trying main-thread WASM:', workerErr?.message || workerErr);
       try {
         await bootDirectFallback();
         return true;
       } catch (directErr) {
+        lastWasmError = directErr?.message || String(directErr);
         console.error('[DentCraft WASM] Direct WASM init failed:', directErr);
         runtimeMode = 'failed';
         return false;
@@ -110,9 +114,13 @@ export function getWasmRuntimeMode() {
   return runtimeMode;
 }
 
+export function getWasmLastError() {
+  return lastWasmError;
+}
+
 async function runOp(op, payload, transfers = []) {
   const ready = await initDentCraftWasm();
-  if (!ready) return { ok: false, error: 'DentCraft WASM unavailable' };
+  if (!ready) return { ok: false, error: lastWasmError || 'DentCraft WASM unavailable' };
 
   if (runtimeMode === 'worker' && worker) {
     return sendWorkerRaw(op, payload, transfers);
@@ -171,9 +179,6 @@ async function runOp(op, payload, transfers = []) {
   }
 }
 
-// =========================================================================
-// Unit & Buffer Conversion Helpers (Three.js <-> Exact Millimeters f64)
-// =========================================================================
 export function submeshToWasmBuffers(submesh, mmScale = 1.0) {
   const inv = 1.0 / (mmScale || 1.0);
   const posLen = submesh.positions.length;
@@ -269,9 +274,6 @@ export function wasmResultToGeometry(res, mmScale = 1.0) {
   return geo;
 }
 
-// =========================================================================
-// High-Level CAD Operations
-// =========================================================================
 export async function clearWasmEngine() {
   if (runtimeMode === 'worker' || runtimeMode === 'direct') {
     await runOp('clear', {});
@@ -284,37 +286,20 @@ export async function orientJawWasm(mesh, mmScale = 1.0) {
 }
 
 export async function computeBestAxisWasm({
-  submesh,
-  marginPts,
-  initialAxis,
-  maxTiltDeg = 35,
-  minUndercutDepth = 0.03,
-  mmScale = 1.0
+  submesh, marginPts, initialAxis, maxTiltDeg = 35, minUndercutDepth = 0.03, mmScale = 1.0
 }) {
   const { positions, indices, regionTris } = submeshToWasmBuffers(submesh, mmScale);
   const marginBuf = pointsToF64Mm(marginPts, mmScale);
   const initBuf = vec3ToF64(initialAxis);
   return runOp(
     'compute_best_axis',
-    {
-      positions,
-      indices,
-      regionTris,
-      marginPts: marginBuf,
-      initialAxis: initBuf,
-      maxTiltDeg,
-      minUndercutDepth
-    },
+    { positions, indices, regionTris, marginPts: marginBuf, initialAxis: initBuf, maxTiltDeg, minUndercutDepth },
     [positions.buffer, indices.buffer, regionTris.buffer, marginBuf.buffer, initBuf.buffer]
   );
 }
 
 export async function computeUndercutMapWasm({
-  submesh,
-  marginPts,
-  axis,
-  minUndercutDepth = 0.03,
-  mmScale = 1.0
+  submesh, marginPts, axis, minUndercutDepth = 0.03, mmScale = 1.0
 }) {
   const { positions, indices, regionTris } = submeshToWasmBuffers(submesh, mmScale);
   const marginBuf = pointsToF64Mm(marginPts, mmScale);
@@ -327,17 +312,8 @@ export async function computeUndercutMapWasm({
 }
 
 export async function buildInnerSurfaceWasm({
-  submesh,
-  marginPts,
-  axis,
-  cementGap = 0.05,
-  sealGap = 0.0,
-  marginSealWidth = 0.80,
-  transitionWidth = 0.50,
-  extraOcclusalGap = 0.08,
-  gridStep = 0.045,
-  allowMarginUndercut = true,
-  mmScale = 1.0
+  submesh, marginPts, axis, cementGap = 0.05, sealGap = 0.0, marginSealWidth = 0.80,
+  transitionWidth = 0.50, extraOcclusalGap = 0.08, gridStep = 0.045, allowMarginUndercut = true, mmScale = 1.0
 }) {
   const { positions, indices, regionTris } = submeshToWasmBuffers(submesh, mmScale);
   const marginBuf = pointsToF64Mm(marginPts, mmScale);
@@ -345,58 +321,28 @@ export async function buildInnerSurfaceWasm({
   return runOp(
     'build_inner_surface',
     {
-      positions,
-      indices,
-      regionTris,
-      marginPts: marginBuf,
-      axis: axisBuf,
-      cementGap,
-      sealGap,
-      marginSealWidth,
-      transitionWidth,
-      extraOcclusalGap,
-      gridStep,
-      allowMarginUndercut
+      positions, indices, regionTris, marginPts: marginBuf, axis: axisBuf,
+      cementGap, sealGap, marginSealWidth, transitionWidth, extraOcclusalGap, gridStep, allowMarginUndercut
     },
     [positions.buffer, indices.buffer, regionTris.buffer, marginBuf.buffer, axisBuf.buffer]
   );
 }
 
 export async function buildCrownSolidWasm({
-  outerMesh,
-  mesialHint,
-  marginThickness = 0.08,
-  minWall = 0.60,
-  minOcclusal = 1.00,
-  thicknessRamp = 1.5,
-  mmScale = 1.0
+  outerMesh, mesialHint, marginThickness = 0.08, minWall = 0.60, minOcclusal = 1.00, thicknessRamp = 1.5, mmScale = 1.0
 }) {
   const { positions: outerPositions, indices: outerIndices } = threeMeshToWasmBuffers(outerMesh, mmScale);
   const hintBuf = vec3ToF64(mesialHint);
   return runOp(
     'build_crown_from_world_outer',
-    {
-      outerPositions,
-      outerIndices,
-      mesialHint: hintBuf,
-      marginThickness,
-      minWall,
-      minOcclusal,
-      thicknessRamp
-    },
+    { outerPositions, outerIndices, mesialHint: hintBuf, marginThickness, minWall, minOcclusal, thicknessRamp },
     [outerPositions.buffer, outerIndices.buffer, hintBuf.buffer]
   );
 }
 
 export async function adaptContactsWasm({
-  mesialTriMesh,
-  distalTriMesh,
-  antagMesh,
-  proximalContact = -0.02,
-  occlusalClearance = 0.0,
-  influenceRadius = 1.5,
-  maxMove = 1.0,
-  mmScale = 1.0
+  mesialTriMesh, distalTriMesh, antagMesh, proximalContact = -0.02,
+  occlusalClearance = 0.0, influenceRadius = 1.5, maxMove = 1.0, mmScale = 1.0
 }) {
   const inv = 1.0 / (mmScale || 1.0);
   const packRawTriMesh = (tm) => {
@@ -421,16 +367,9 @@ export async function adaptContactsWasm({
   return runOp(
     'adapt_contacts',
     {
-      mesialPos: m.pos,
-      mesialIdx: m.idx,
-      distalPos: d.pos,
-      distalIdx: d.idx,
-      antagPos: a.positions,
-      antagIdx: a.indices,
-      proximalContact,
-      occlusalClearance,
-      influenceRadius,
-      maxMove
+      mesialPos: m.pos, mesialIdx: m.idx, distalPos: d.pos, distalIdx: d.idx,
+      antagPos: a.positions, antagIdx: a.indices,
+      proximalContact, occlusalClearance, influenceRadius, maxMove
     },
     transfers
   );
