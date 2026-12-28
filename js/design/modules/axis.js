@@ -1,9 +1,9 @@
 /* ==========================================================================
-   Step 2: Insertion Axis & 1µm Undercut Analysis (v70 — Rust/WASM Engine)
-   - Self-owned `axisAnalysisRoot` group on `scene` (zero external camera.js dep)
-   - Uses `DESIGN_STATE.prepMesh` directly (zero `getPrepMesh` boot error risk)
-   - DentCraft Rust/WASM 96-direction spiral + 5-round local refinement
-   - Exact 1µm horizontal undercut depths & margin overhang warnings
+   Step 2: Insertion Axis & 1µm Undercut Analysis (v74 — Welded STL & Clean Loop)
+   - Strips duplicate closing vertex from CatmullRomCurve3 closed margin loop
+     (fixes zero-length constraint edge failure in Rust `spade` CDT!)
+   - Welds unwelded STL scan triangles via 0.5µm spatial key and skips
+     degenerate triangles before passing submesh to Rust/WASM
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -78,8 +78,26 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   }
 
   const mm = MARGIN_STATE.mmScale || DESIGN_STATE.mmScale || 1.0;
-  const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
-  const denseMargin = curve.getPoints(Math.min(180, Math.max(72, marginPts.length * 4)));
+
+  // Deduplicate adjacent vertices before building closed spline
+  const cleanCtrl = [];
+  for (let i = 0; i < marginPts.length; i++) {
+    const p = marginPts[i];
+    if (cleanCtrl.length === 0 || p.distanceTo(cleanCtrl[cleanCtrl.length - 1]) > 1e-4) {
+      cleanCtrl.push(p);
+    }
+  }
+  if (cleanCtrl.length > 3 && cleanCtrl[0].distanceTo(cleanCtrl[cleanCtrl.length - 1]) < 1e-4) {
+    cleanCtrl.pop();
+  }
+  if (cleanCtrl.length < 3) return null;
+
+  const curve = new THREE.CatmullRomCurve3(cleanCtrl, true, 'centripetal', 0.5);
+  const denseMargin = curve.getPoints(Math.min(120, Math.max(64, cleanCtrl.length * 4)));
+  // CRITICAL: getPoints(N) on a closed curve duplicates the first point at index N!
+  if (denseMargin.length > 3 && denseMargin[0].distanceTo(denseMargin[denseMargin.length - 1]) < 1e-4) {
+    denseMargin.pop();
+  }
 
   const center = new THREE.Vector3();
   denseMargin.forEach(p => center.add(p));
@@ -132,18 +150,21 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   const vC = new THREE.Vector3();
   const cTri = new THREE.Vector3();
 
-  const remap = new Map();
+  // Weld vertices spatially (0.5µm quantization) so unwelded .STL scans become manifold!
+  const weldMap = new Map();
   const outPos = [];
   const outIdx = [];
+  const qScale = 2000.0 / mm;
 
   let minDieH = Infinity;
   let maxDieH = -Infinity;
 
-  const addVert = (origIdx, vec) => {
-    let mapped = remap.get(origIdx);
+  const addWeldedVert = (vec) => {
+    const key = `${Math.round(vec.x * qScale)}_${Math.round(vec.y * qScale)}_${Math.round(vec.z * qScale)}`;
+    let mapped = weldMap.get(key);
     if (mapped === undefined) {
       mapped = outPos.length / 3;
-      remap.set(origIdx, mapped);
+      weldMap.set(key, mapped);
       outPos.push(vec.x, vec.y, vec.z);
     }
     return mapped;
@@ -169,9 +190,10 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
 
     if (!pointInPoly2D(u, v, grownU, grownV)) continue;
 
-    const m0 = addVert(i0, vA);
-    const m1 = addVert(i1, vB);
-    const m2 = addVert(i2, vC);
+    const m0 = addWeldedVert(vA);
+    const m1 = addWeldedVert(vB);
+    const m2 = addWeldedVert(vC);
+    if (m0 === m1 || m1 === m2 || m2 === m0) continue;
     outIdx.push(m0, m1, m2);
 
     if (h >= minMarginH - 0.5 * mm && pointInPoly2D(u, v, polyU, polyV)) {
@@ -181,7 +203,7 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   }
 
   if (outIdx.length < 45) {
-    remap.clear();
+    weldMap.clear();
     outPos.length = 0;
     outIdx.length = 0;
     const radFallbackSq = (maxMarginR + 1.2 * mm) ** 2;
@@ -201,7 +223,9 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
       const u = cTri.dot(t1), v = cTri.dot(t2);
       if (u * u + v * v > radFallbackSq) continue;
 
-      outIdx.push(addVert(i0, vA), addVert(i1, vB), addVert(i2, vC));
+      const m0 = addWeldedVert(vA), m1 = addWeldedVert(vB), m2 = addWeldedVert(vC);
+      if (m0 === m1 || m1 === m2 || m2 === m0) continue;
+      outIdx.push(m0, m1, m2);
       if (h < minDieH) minDieH = h;
       if (h > maxDieH) maxDieH = h;
     }
