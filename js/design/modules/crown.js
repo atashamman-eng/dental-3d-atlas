@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Step 4 & Step 7 Core (v72 — Anti-Spike Thickness & Topological Rim Stitch)
-   - Fixed `enforceMinimumCrownThickness` to test signed distance against the
-     DIE's outward normal (`toCrown.dot(dieNormal)`) instead of crown normal:
-     completely eliminates sharp spikes & collapsed cusps on molar fissures!
-   - Fixed boundary rim extraction to walk topological edges CCW (no scrambled
-     polar-angle spikes on concave teeth) and aligns outer/inner seam start
+   Step 4 & Step 7 Core (v74 — Guaranteed Sub-Margin Cut + Arc-Length Stitch)
+   - Always trims sub-gingival skirt along the scalloped blue margin line
+     BEFORE solid assembly (both Rust/WASM and JS fallback paths)
+   - Uses normalized arc-length rim zippering (zero collar twist)
+   - Anti-spike thickness check using DIE outward normals (immune to molar
+     occlusal fissures)
    - Includes legacy compatibility exports (`buildCrownUnitGeometry`, etc.)
    ========================================================================== */
 
@@ -40,7 +40,8 @@ import {
 } from './neighbours.js';
 import {
   buildCrownSolidWasm,
-  wasmResultToGeometry
+  wasmResultToGeometry,
+  setWasmLastError
 } from '../wasm/wasm_client.js';
 
 const gltfLoader = new GLTFLoader();
@@ -845,6 +846,9 @@ function getCachedPolarMarginTable(fdi) {
 
   const curve = new THREE.CatmullRomCurve3(marginPts, true, 'centripetal', 0.5);
   const rawSamples = curve.getPoints(180);
+  if (rawSamples.length > 3 && rawSamples[0].distanceTo(rawSamples[rawSamples.length - 1]) < 1e-4) {
+    rawSamples.pop();
+  }
   const center = new THREE.Vector3();
   rawSamples.forEach(p => center.add(p));
   center.divideScalar(rawSamples.length);
@@ -896,10 +900,6 @@ function angleToBin(theta, BINS) {
   return Math.min(BINS - 1, Math.floor(u * BINS));
 }
 
-/**
- * Walks the largest boundary loop in true topological CCW order (prevents
- * scrambled vertices & spike triangles on concave molars!).
- */
 function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis, t1, t2) {
   if (!indicesArr || indicesArr.length < 3) return [];
   const edgeMap = new Map();
@@ -965,7 +965,6 @@ function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis
     return { pt: new THREE.Vector3(x, y, z), u, v, angle: Math.atan2(v, u) };
   });
 
-  // Enforce counter-clockwise winding in (t1, t2)
   let signedArea2 = 0;
   for (let i = 0; i < rim.length; i++) {
     const a = rim[i];
@@ -974,7 +973,6 @@ function extractOrderedLargestBoundaryRim(positionsArr, indicesArr, center, axis
   }
   if (signedArea2 < 0) rim.reverse();
 
-  // Rotate so index 0 starts closest to angle -PI (prevents seam twist)
   let minIdx = 0;
   let minAng = Infinity;
   for (let i = 0; i < rim.length; i++) {
@@ -1026,7 +1024,9 @@ export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false)
   const invWorldMat = worldMat.clone().invert();
   const detNeg = worldMat.determinant() < 0;
 
-  const srcGeo = mesh.userData.freeOuterGeo;
+  // Preserve sculpt edits if present; otherwise slice from clean `freeOuterGeo`
+  const hasSculptEdits = Boolean(mesh.userData.undoStack?.length > 0);
+  const srcGeo = hasSculptEdits ? mesh.geometry : mesh.userData.freeOuterGeo;
   const sPos = srcGeo.attributes.position;
   const sIdx = srcGeo.index;
   const nV = sPos.count;
@@ -1217,19 +1217,26 @@ export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false)
     }
   };
 
-  // Stitch topRim -> rings[0] using clean monotonic progress
-  const nT = topRim.length;
+  // Align rings[0] start to closest vertex of topRim[0] and zip by arc-length
+  let bestR = 0, bestRSq = Infinity;
+  for (let k = 0; k < N_LOFT; k++) {
+    const dSq = topRim[0].pt.distanceToSquared(rings[0][k]);
+    if (dSq < bestRSq) { bestRSq = dSq; bestR = k; }
+  }
+  const alignedR0 = rings[0].slice(bestR).concat(rings[0].slice(0, bestR));
+  const topPts = topRim.map(r => r.pt);
+  const arcTop = computeNormArcLengths(topPts);
+  const arcR0 = computeNormArcLengths(alignedR0);
+
+  const nT = topPts.length;
   let ti = 0, ri = 0;
   for (let step = 0; step < nT + N_LOFT; step++) {
-    const tCur = topRim[ti % nT].pt;
-    const tNext = topRim[(ti + 1) % nT].pt;
-    const rCur = rings[0][ri % N_LOFT];
-    const rNext = rings[0][(ri + 1) % N_LOFT];
+    const tCur = topPts[ti % nT];
+    const tNext = topPts[(ti + 1) % nT];
+    const rCur = alignedR0[ri % N_LOFT];
+    const rNext = alignedR0[(ri + 1) % N_LOFT];
 
-    const progT = (ti + 1) / nT;
-    const progR = (ri + 1) / N_LOFT;
-
-    if (ti < nT && (ri >= N_LOFT || progT <= progR)) {
+    if (ti < nT && (ri >= N_LOFT || arcTop[ti + 1] <= arcR0[ri + 1])) {
       pushOutwardLoftTri(tCur, tNext, rCur);
       ti++;
     } else if (ri < N_LOFT) {
@@ -1293,7 +1300,6 @@ export function applyLiveMarginLockToMesh(mesh, silent = true, fastMode = false)
   mesh.geometry = weldedGeo;
   mesh.userData.neighbors = nbrs;
   mesh.userData.adaptedBasePositions = new Float32Array(weldedGeo.attributes.position.array);
-  mesh.userData.undoStack = [];
   mesh.userData.adapted = true;
   mesh.userData.trimmedToMargin = true;
   mesh.userData.thicknessChecked = false;
@@ -1359,8 +1365,8 @@ export function adaptActiveCrownToMargin(silent = false) {
 
 /**
  * Safe Anti-Spike Wall Thickness Enforcer:
- * Uses the DIE's outward surface normal (`toCrown.dot(dieNormal)`) to measure
- * signed wall thickness — immune to concave occlusal grooves & molar fissures!
+ * Measures signed distance against the DIE's outward surface normal
+ * (`toCrown.dot(dieNormal)`) — immune to molar grooves & concave fissures!
  */
 export async function enforceMinimumCrownThickness(showBanner = true) {
   const fdi = MARGIN_STATE.selectedFdi || DESIGN_STATE.activeFdi;
@@ -1385,7 +1391,6 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   const mCenter = intaglio.center;
   const dieSpanH = Math.max(1.5 * mm, intaglio.maxDieH - intaglio.minDieH);
 
-  // Store 6 floats per die sample: (px, py, pz, nx, ny, nz) with guaranteed outward normal
   const cellSize = 1.4 * mm;
   const grid = new Map();
   const tmpN = new THREE.Vector3();
@@ -1520,13 +1525,25 @@ export async function enforceMinimumCrownThickness(showBanner = true) {
   return { fixedCount, minFoundMm: minObservedMm };
 }
 
+function computeNormArcLengths(pts) {
+  const n = pts.length;
+  const arc = new Float64Array(n + 1);
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += pts[i].distanceTo(pts[(i + 1) % n]);
+    arc[i + 1] = total;
+  }
+  const inv = total > 1e-6 ? 1.0 / total : 1.0 / Math.max(1, n);
+  for (let i = 0; i <= n; i++) arc[i] *= inv;
+  return arc;
+}
+
 function stitchTwoRimsAlignedZipper(outerRim, innerRim, axis) {
   const outTris = [];
   const nO = outerRim.length;
   const nI = innerRim.length;
   if (nO < 3 || nI < 3) return outTris;
 
-  // Align innerRim start index to closest vertex of outerRim[0] so collar never twists!
   let bestJ = 0;
   let bestSq = Infinity;
   for (let j = 0; j < nI; j++) {
@@ -1537,6 +1554,10 @@ function stitchTwoRimsAlignedZipper(outerRim, innerRim, axis) {
     }
   }
   const alignedInner = innerRim.slice(bestJ).concat(innerRim.slice(0, bestJ));
+  const oPts = outerRim.map(r => r.pt);
+  const iPts = alignedInner.map(r => r.pt);
+  const arcO = computeNormArcLengths(oPts);
+  const arcI = computeNormArcLengths(iPts);
 
   const pushOrientedTri = (a, b, c) => {
     const e1 = new THREE.Vector3().subVectors(b, a);
@@ -1552,15 +1573,12 @@ function stitchTwoRimsAlignedZipper(outerRim, innerRim, axis) {
   let i = 0, j = 0;
   const totalSteps = nO + nI;
   for (let step = 0; step < totalSteps; step++) {
-    const oCur = outerRim[i % nO].pt;
-    const oNext = outerRim[(i + 1) % nO].pt;
-    const iCur = alignedInner[j % nI].pt;
-    const iNext = alignedInner[(j + 1) % nI].pt;
+    const oCur = oPts[i % nO];
+    const oNext = oPts[(i + 1) % nO];
+    const iCur = iPts[j % nI];
+    const iNext = iPts[(j + 1) % nI];
 
-    const progO = (i + 1) / nO;
-    const progI = (j + 1) / nI;
-
-    if (i < nO && (j >= nI || progO <= progI)) {
+    if (i < nO && (j >= nI || arcO[i + 1] <= arcI[j + 1])) {
       pushOrientedTri(oCur, oNext, iCur);
       i++;
     } else if (j < nI) {
@@ -1581,6 +1599,7 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
 
   ensureUnmergedOuterShell(mesh);
 
+  // Snapshot pre-merge shell so returning to Step 4 restores the free anatomy cleanly
   mesh.userData.preMergeOuterGeo?.dispose();
   mesh.userData.preMergeOuterGeo = mesh.geometry.clone();
   mesh.userData.preMergeTransform = {
@@ -1588,6 +1607,11 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
     quat: mesh.quaternion.clone(),
     scale: mesh.scale.clone()
   };
+
+  // ALWAYS trim sub-gingival skirt cleanly to the scalloped blue margin line FIRST!
+  if (!mesh.userData.trimmedToMargin) {
+    applyLiveMarginLockToMesh(mesh, true, false);
+  }
 
   try {
     const innerData = await buildCrownBottomsSurfaceDataWasm(false, false);
@@ -1598,23 +1622,11 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
       const marginThick = rtype === 'coping' ? 0.05 : Math.max(0.08, Number(p.marginThickness || 0.16) * 0.5);
       const minWall = Math.max(0.35, Number(p.minThickness || 0.60));
       const minOcc = Math.max(minWall, Number(p.occlusalMinThickness || 1.00));
-
-      const hasSculptEdits = Boolean(mesh.userData.undoStack?.length > 0);
-      let sourceMeshForWasm = mesh;
-      let tempMesh = null;
-
-      if (!hasSculptEdits && mesh.userData.freeOuterGeo) {
-        tempMesh = new THREE.Mesh(mesh.userData.freeOuterGeo);
-        tempMesh.position.copy(mesh.position);
-        tempMesh.quaternion.copy(mesh.quaternion);
-        tempMesh.scale.copy(mesh.scale);
-        tempMesh.updateMatrixWorld(true);
-        sourceMeshForWasm = tempMesh;
-      }
-
       const mesialHint = mesh.userData.mesialDir || getDetectedNeighbours(fdi)?.mdDir || new THREE.Vector3(1, 0, 0);
-      let wasmRes = await buildCrownSolidWasm({
-        outerMesh: sourceMeshForWasm,
+
+      // Feed the cleanly trimmed single-boundary open cap to Rust/WASM!
+      const wasmRes = await buildCrownSolidWasm({
+        outerMesh: mesh,
         mesialHint,
         marginThickness: marginThick,
         minWall,
@@ -1623,20 +1635,8 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
         mmScale: mm
       });
 
-      if (!wasmRes?.ok && tempMesh) {
-        if (!mesh.userData.trimmedToMargin) adaptActiveCrownToMargin(true);
-        wasmRes = await buildCrownSolidWasm({
-          outerMesh: mesh,
-          mesialHint,
-          marginThickness: marginThick,
-          minWall,
-          minOcclusal: minOcc,
-          thicknessRamp: 1.5,
-          mmScale: mm
-        });
-      }
-
       if (wasmRes?.ok) {
+        setWasmLastError('');
         applyWasmSolidToCrownMesh(mesh, wasmRes, mm);
         if (showBanner) {
           const mt = Number(wasmRes.meta?.min_thickness);
@@ -1650,10 +1650,12 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
         }
         return true;
       } else if (wasmRes?.error) {
+        setWasmLastError(`BuildCrown: ${wasmRes.error}`);
         console.warn('[Crown WASM] Falling back to JS stitcher:', wasmRes.error);
       }
     }
   } catch (err) {
+    setWasmLastError(`BuildCrown: ${err?.message || err}`);
     console.warn('[Crown WASM] Exception — using JS stitcher:', err);
   }
 
@@ -1662,7 +1664,7 @@ export async function mergeHollowCrownWithIntaglio(showBanner = true) {
 
 async function mergeHollowCrownFallbackJs(mesh, showBanner) {
   if (!mesh.userData.adapted || !mesh.userData.trimmedToMargin) {
-    adaptActiveCrownToMargin(true);
+    applyLiveMarginLockToMesh(mesh, true, false);
   }
   if (!mesh.userData.thicknessChecked) {
     await enforceMinimumCrownThickness(false);
@@ -1773,7 +1775,7 @@ async function mergeHollowCrownFallbackJs(mesh, showBanner) {
   requestRender();
   if (showBanner) {
     showHintBanner(
-      `✨ <b>Hollow Crown Merged (Clean JS)</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
+      `✨ <b>Hollow Crown Cut &amp; Stitched</b> (${Math.round(stitchPositions.length / 9)} margin collar tris)`,
       true,
       3400
     );
