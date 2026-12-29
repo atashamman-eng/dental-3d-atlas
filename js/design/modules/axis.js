@@ -1,9 +1,10 @@
 /* ==========================================================================
-   Step 2: Insertion Axis & 1µm Undercut Analysis (v74 — Welded STL & Clean Loop)
-   - Strips duplicate closing vertex from CatmullRomCurve3 closed margin loop
-     (fixes zero-length constraint edge failure in Rust `spade` CDT!)
-   - Welds unwelded STL scan triangles via 0.5µm spatial key and skips
-     degenerate triangles before passing submesh to Rust/WASM
+   Step 2: Insertion Axis & 1µm Undercut Analysis (v75 — Isolated Die Mesh)
+   - Tight margin extraction (`radialGrowMm = 0.20`) + height ceiling outside
+     margin + BFS connected-component isolation -> adjacent molars can NEVER
+     bleed into the die submesh or create comb spikes!
+   - Auto-sanitizes `wasmMmScale` from actual margin diameter so Rust never
+     generates runaway 100k+ triangle grids
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -70,7 +71,85 @@ function pointInPoly2D(px, py, polyU, polyV) {
   return inside;
 }
 
-export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
+/**
+ * Keeps only the triangle connected component closest to the die center,
+ * stripping any disconnected neighbor-tooth slivers.
+ */
+function keepCenterDieComponent(outPos, outIdx, center, axis, t1, t2) {
+  const nT = Math.floor(outIdx.length / 3);
+  if (nT < 12) return { positions: new Float32Array(outPos), indices: new Uint32Array(outIdx) };
+
+  const nV = Math.floor(outPos.length / 3);
+  const vertTris = Array.from({ length: nV }, () => []);
+  let seedTri = 0;
+  let bestSeedScore = Infinity;
+
+  for (let t = 0; t < nT; t++) {
+    const a = outIdx[t * 3], b = outIdx[t * 3 + 1], c = outIdx[t * 3 + 2];
+    vertTris[a].push(t);
+    vertTris[b].push(t);
+    vertTris[c].push(t);
+
+    const cx = (outPos[a * 3] + outPos[b * 3] + outPos[c * 3]) / 3 - center.x;
+    const cy = (outPos[a * 3 + 1] + outPos[b * 3 + 1] + outPos[c * 3 + 1]) / 3 - center.y;
+    const cz = (outPos[a * 3 + 2] + outPos[b * 3 + 2] + outPos[c * 3 + 2]) / 3 - center.z;
+    const u = cx * t1.x + cy * t1.y + cz * t1.z;
+    const v = cx * t2.x + cy * t2.y + cz * t2.z;
+    const rSq = u * u + v * v;
+    if (rSq < bestSeedScore) {
+      bestSeedScore = rSq;
+      seedTri = t;
+    }
+  }
+
+  const visited = new Uint8Array(nT);
+  const queue = [seedTri];
+  visited[seedTri] = 1;
+  const keptTris = [];
+
+  for (let head = 0; head < queue.length; head++) {
+    const t = queue[head];
+    keptTris.push(t);
+    const a = outIdx[t * 3], b = outIdx[t * 3 + 1], c = outIdx[t * 3 + 2];
+    const verts = [a, b, c];
+    for (let k = 0; k < 3; k++) {
+      const adj = vertTris[verts[k]];
+      for (let j = 0; j < adj.length; j++) {
+        const nt = adj[j];
+        if (!visited[nt]) {
+          visited[nt] = 1;
+          queue.push(nt);
+        }
+      }
+    }
+  }
+
+  if (keptTris.length < 12 || keptTris.length === nT) {
+    return { positions: new Float32Array(outPos), indices: new Uint32Array(outIdx) };
+  }
+
+  const remap = new Int32Array(nV).fill(-1);
+  const cleanPos = [];
+  const cleanIdx = [];
+  const mapV = (oldV) => {
+    let nv = remap[oldV];
+    if (nv === -1) {
+      nv = cleanPos.length / 3;
+      remap[oldV] = nv;
+      cleanPos.push(outPos[oldV * 3], outPos[oldV * 3 + 1], outPos[oldV * 3 + 2]);
+    }
+    return nv;
+  };
+
+  for (let i = 0; i < keptTris.length; i++) {
+    const t = keptTris[i];
+    cleanIdx.push(mapV(outIdx[t * 3]), mapV(outIdx[t * 3 + 1]), mapV(outIdx[t * 3 + 2]));
+  }
+
+  return { positions: new Float32Array(cleanPos), indices: new Uint32Array(cleanIdx) };
+}
+
+export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.22) {
   const prepMesh = DESIGN_STATE.prepMesh;
   const { fdi, marginPts, axis } = getActiveMarginAndAxis(fdiOverride);
   if (!prepMesh?.geometry?.attributes?.position || !marginPts || marginPts.length < 3) {
@@ -94,7 +173,6 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
 
   const curve = new THREE.CatmullRomCurve3(cleanCtrl, true, 'centripetal', 0.5);
   const denseMargin = curve.getPoints(Math.min(120, Math.max(64, cleanCtrl.length * 4)));
-  // CRITICAL: getPoints(N) on a closed curve duplicates the first point at index N!
   if (denseMargin.length > 3 && denseMargin[0].distanceTo(denseMargin[denseMargin.length - 1]) < 1e-4) {
     denseMargin.pop();
   }
@@ -110,6 +188,7 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   let minMarginH = Infinity;
   let maxMarginH = -Infinity;
   let maxMarginR = 0;
+  let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
 
   const polyU = new Float64Array(denseMargin.length);
   const polyV = new Float64Array(denseMargin.length);
@@ -124,6 +203,10 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     if (h > maxMarginH) maxMarginH = h;
     const u = rel.dot(t1);
     const v = rel.dot(t2);
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
     const r = Math.hypot(u, v);
     if (r > maxMarginR) maxMarginR = r;
     polyU[i] = u;
@@ -133,6 +216,14 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     grownV[i] = v * scale;
   }
 
+  // Verify real-world millimeter scale (a real tooth margin diameter is ~4.5–13.5mm)
+  const marginDiamWorld = Math.max(maxU - minU, maxV - minV);
+  let wasmMmScale = mm;
+  const estDiamMm = marginDiamWorld / (mm || 1.0);
+  if (estDiamMm > 15.0 || estDiamMm < 3.0) {
+    wasmMmScale = marginDiamWorld / 8.5;
+  }
+
   prepMesh.updateMatrixWorld(true);
   const worldMat = prepMesh.matrixWorld;
   const detNeg = worldMat.determinant() < 0;
@@ -140,17 +231,17 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   const idxAttr = prepMesh.geometry.index;
   const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
 
-  const maxBroadR = maxMarginR + growWorld + 1.5 * mm;
+  const maxBroadR = maxMarginR + growWorld + 0.6 * mm;
   const maxBroadRSq = maxBroadR * maxBroadR;
-  const minKeepH = minMarginH - 1.6 * mm;
-  const maxKeepH = maxMarginH + 14.0 * mm;
+  const minKeepH = minMarginH - 1.1 * mm;
+  const maxKeepH = maxMarginH + 11.0 * mm;
+  const maxOutsideCuffH = maxMarginH + 1.4 * mm; // Blocks adjacent molar cusps!
 
   const vA = new THREE.Vector3();
   const vB = new THREE.Vector3();
   const vC = new THREE.Vector3();
   const cTri = new THREE.Vector3();
 
-  // Weld vertices spatially (0.5µm quantization) so unwelded .STL scans become manifold!
   const weldMap = new Map();
   const outPos = [];
   const outIdx = [];
@@ -188,7 +279,12 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     const v = cTri.dot(t2);
     if (u * u + v * v > maxBroadRSq) continue;
 
-    if (!pointInPoly2D(u, v, grownU, grownV)) continue;
+    const insideExact = pointInPoly2D(u, v, polyU, polyV);
+    if (!insideExact) {
+      // Only allow thin gingival cuff right around margin, NEVER tall neighbor tooth walls
+      if (h > maxOutsideCuffH) continue;
+      if (!pointInPoly2D(u, v, grownU, grownV)) continue;
+    }
 
     const m0 = addWeldedVert(vA);
     const m1 = addWeldedVert(vB);
@@ -196,7 +292,7 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     if (m0 === m1 || m1 === m2 || m2 === m0) continue;
     outIdx.push(m0, m1, m2);
 
-    if (h >= minMarginH - 0.5 * mm && pointInPoly2D(u, v, polyU, polyV)) {
+    if (insideExact && h >= minMarginH - 0.4 * mm) {
       if (h < minDieH) minDieH = h;
       if (h > maxDieH) maxDieH = h;
     }
@@ -206,7 +302,7 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     weldMap.clear();
     outPos.length = 0;
     outIdx.length = 0;
-    const radFallbackSq = (maxMarginR + 1.2 * mm) ** 2;
+    const radFallbackSq = (maxMarginR + 0.6 * mm) ** 2;
     for (let t = 0; t < triCount; t++) {
       let i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
       let i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
@@ -235,9 +331,12 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
   if (!Number.isFinite(minDieH)) minDieH = minMarginH;
   if (!Number.isFinite(maxDieH)) maxDieH = maxMarginH + 3.0 * mm;
 
+  const isolated = keepCenterDieComponent(outPos, outIdx, center, axis, t1, t2);
+
   return {
     fdi,
     mm,
+    wasmMmScale,
     axis,
     t1,
     t2,
@@ -248,8 +347,8 @@ export function extractPrepDieSubmesh(fdiOverride = null, radialGrowMm = 0.55) {
     maxMarginR,
     minDieH,
     maxDieH,
-    positions: new Float32Array(outPos),
-    indices: new Uint32Array(outIdx)
+    positions: isolated.positions,
+    indices: isolated.indices
   };
 }
 
@@ -277,7 +376,7 @@ function saveAxisToState(fdi, newAxis) {
 
 export async function computeInsertionAxisForActiveUnit(showBanner = true) {
   saveCurrentMarginEntry();
-  const submesh = extractPrepDieSubmesh(null, 0.35);
+  const submesh = extractPrepDieSubmesh(null, 0.22);
   if (!submesh) {
     if (showBanner) showHintBanner('⚠️ Trace a closed margin line first (Step 1)!', true, 2400);
     return null;
@@ -289,9 +388,9 @@ export async function computeInsertionAxisForActiveUnit(showBanner = true) {
       submesh,
       marginPts: submesh.marginPts,
       initialAxis,
-      maxTiltDeg: 35,
+      maxTiltDeg: 30,
       minUndercutDepth: 0.03,
-      mmScale: submesh.mm
+      mmScale: submesh.wasmMmScale
     });
 
     if (res?.ok && Array.isArray(res.axis) && res.axis.length === 3) {
@@ -350,7 +449,7 @@ export async function computeInsertionAxisForActiveUnit(showBanner = true) {
 }
 
 export async function evaluateCurrentAxisUndercuts(showBanner = true) {
-  const submesh = extractPrepDieSubmesh(null, 0.35);
+  const submesh = extractPrepDieSubmesh(null, 0.22);
   if (!submesh) return null;
 
   const baseAxis = MARGIN_STATE.savedMargins.get(submesh.fdi)?.baseAxis || new THREE.Vector3(0, 1, 0);
@@ -362,7 +461,7 @@ export async function evaluateCurrentAxisUndercuts(showBanner = true) {
       marginPts: submesh.marginPts,
       axis,
       minUndercutDepth: 0.03,
-      mmScale: submesh.mm
+      mmScale: submesh.wasmMmScale
     });
 
     if (res?.ok) {
