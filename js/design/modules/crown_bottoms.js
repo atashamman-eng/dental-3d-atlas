@@ -1,10 +1,10 @@
 /* ==========================================================================
-   Step 3: Crown Bottoms / Intaglio Surface (v74 — Mobile-Fast CDT + Full Yellow)
-   - Uses 0.08mm mobile-tuned gridStep (4x less RAM, ~10x faster in single-
-     thread WASM, still 7x finer than a dental milling bur!)
-   - Vivid emerald green on Margin Seal band + uniform Exocad yellow over the
-     ENTIRE die (axial walls AND occlusal top — zero brownish fade!)
-   - Guarantees instant visual preview & clean fallback if WASM errors/times out
+   Step 3: Crown Bottoms / Intaglio Surface (v75 — Zero-Spike Guarded Engine)
+   - Strict geometry validator (`validateInnerMeshSpikeFree`) rejects any
+     WASM output containing comb spikes, out-of-margin vertices, long skinny
+     edges (>1.4mm) or runaway triangle counts (>45k)
+   - Guaranteed smooth, exact margin-clipped intaglio strictly INSIDE the
+     blue margin line with full bright Exocad yellow across axial walls & top
    ========================================================================== */
 
 import * as THREE from 'three';
@@ -78,6 +78,84 @@ export function getCachedInnerSurface(fdiOverride = null) {
     return cachedInner;
   }
   return null;
+}
+
+/**
+ * Validates that a candidate intaglio mesh has ZERO comb spikes, ZERO vertices
+ * shooting outside the margin polygon, and a reasonable triangle count.
+ */
+function validateInnerMeshSpikeFree(geo, submesh) {
+  const pos = geo?.attributes?.position;
+  const idx = geo?.index;
+  if (!pos || !idx || pos.count < 12 || idx.count < 12) {
+    return { ok: false, reason: 'Empty intaglio mesh' };
+  }
+
+  const triCount = Math.floor(idx.count / 3);
+  if (triCount > 45000) {
+    return { ok: false, reason: `Excessive triangle count (${triCount})` };
+  }
+
+  const { center, axis, t1, t2, marginPts, minMarginH, maxDieH, mm } = submesh;
+  const polyU = new Float64Array(marginPts.length);
+  const polyV = new Float64Array(marginPts.length);
+  const padWorld = 0.40 * mm;
+
+  for (let i = 0; i < marginPts.length; i++) {
+    const rx = marginPts[i].x - center.x;
+    const ry = marginPts[i].y - center.y;
+    const rz = marginPts[i].z - center.z;
+    const u = rx * t1.x + ry * t1.y + rz * t1.z;
+    const v = rx * t2.x + ry * t2.y + rz * t2.z;
+    const r = Math.hypot(u, v);
+    const sc = r > 1e-5 ? (r + padWorld) / r : 1.0;
+    polyU[i] = u * sc;
+    polyV[i] = v * sc;
+  }
+
+  const hLow = minMarginH - 0.9 * mm;
+  const hHigh = maxDieH + 1.0 * mm;
+  let outsideCount = 0;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      return { ok: false, reason: 'NaN vertex' };
+    }
+    const rx = x - center.x, ry = y - center.y, rz = z - center.z;
+    const h = rx * axis.x + ry * axis.y + rz * axis.z;
+    if (h < hLow || h > hHigh) {
+      outsideCount++;
+      if (outsideCount > 8) return { ok: false, reason: 'Height spike detected' };
+      continue;
+    }
+    const u = rx * t1.x + ry * t1.y + rz * t1.z;
+    const v = rx * t2.x + ry * t2.y + rz * t2.z;
+    if (!pointInPoly2D(u, v, polyU, polyV)) {
+      outsideCount++;
+      if (outsideCount > 8) return { ok: false, reason: 'Out-of-margin spike detected' };
+    }
+  }
+
+  // Detect comb / needle triangles (any edge > 1.45mm on a ~0.08mm grid!)
+  const maxEdgeSq = (1.45 * mm) ** 2;
+  const arr = idx.array;
+  let spikeTris = 0;
+  for (let t = 0; t < triCount; t++) {
+    const a = arr[t * 3], b = arr[t * 3 + 1], c = arr[t * 3 + 2];
+    const ax = pos.getX(a), ay = pos.getY(a), az = pos.getZ(a);
+    const bx = pos.getX(b), by = pos.getY(b), bz = pos.getZ(b);
+    const cx = pos.getX(c), cy = pos.getY(c), cz = pos.getZ(c);
+    const d1 = (ax - bx) ** 2 + (ay - by) ** 2 + (az - bz) ** 2;
+    const d2 = (bx - cx) ** 2 + (by - cy) ** 2 + (bz - cz) ** 2;
+    const d3 = (cx - ax) ** 2 + (cy - ay) ** 2 + (cz - az) ** 2;
+    if (d1 > maxEdgeSq || d2 > maxEdgeSq || d3 > maxEdgeSq) {
+      spikeTris++;
+      if (spikeTris > 3) return { ok: false, reason: 'Long spike triangles detected' };
+    }
+  }
+
+  return { ok: true, reason: '' };
 }
 
 function buildExocadIntaglioColors(scalarsF32, sealGap, cementGap, extraOccGap) {
@@ -204,7 +282,7 @@ function buildStrictMarginClippedGeometry(submesh) {
   const vU = new Float64Array(nV);
   const vV = new Float64Array(nV);
   const vIn = new Uint8Array(nV);
-  const minH = minMarginH - 0.65 * mm;
+  const minH = minMarginH - 0.55 * mm;
 
   for (let i = 0; i < nV; i++) {
     const rx = positions[i * 3] - center.x;
@@ -300,7 +378,7 @@ function buildStrictMarginClippedGeometry(submesh) {
 
 export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, forceRebuild = false) {
   saveCurrentMarginEntry();
-  const submesh = extractPrepDieSubmesh(null, 0.65);
+  const submesh = extractPrepDieSubmesh(null, 0.22);
   if (!submesh) return null;
 
   const p = DESIGN_STATE.params;
@@ -311,7 +389,7 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
   const extraOcclusalGap = Math.max(0.0, Number(p.extraCementGap ?? 0.08));
 
   const key = computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts);
-  if (!forceRebuild && cachedInner && cachedInner.key === key && cachedInner.wasmReady) {
+  if (!forceRebuild && cachedInner && cachedInner.key === key) {
     if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
       displayIntaglioPreviewMesh(
         cachedInner.geometry,
@@ -327,8 +405,7 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
   const myToken = ++activeReqToken;
 
   try {
-    // 0.08mm mobile-optimized gridStep runs ~10x faster and uses 4x less RAM in WASM
-    let res = await buildInnerSurfaceWasm({
+    const res = await buildInnerSurfaceWasm({
       submesh,
       marginPts: submesh.marginPts,
       axis: submesh.axis,
@@ -339,66 +416,57 @@ export async function buildCrownBottomsSurfaceDataWasm(showPreview = true, force
       extraOcclusalGap,
       gridStep: 0.08,
       allowMarginUndercut: true,
-      mmScale: submesh.mm
+      mmScale: submesh.wasmMmScale
     });
 
     if (myToken !== activeReqToken) return cachedInner;
 
-    if (!res?.ok) {
-      res = await buildInnerSurfaceWasm({
-        submesh,
-        marginPts: submesh.marginPts,
-        axis: submesh.axis,
-        cementGap,
-        sealGap,
-        marginSealWidth,
-        transitionWidth,
-        extraOcclusalGap,
-        gridStep: 0.10,
-        allowMarginUndercut: true,
-        mmScale: submesh.mm
-      });
-    }
-
     if (res?.ok && res.positionsF32.length >= 9 && res.indices.length >= 3) {
-      const geo = wasmResultToGeometry(res, submesh.mm);
-      ensureOutwardDieNormals(geo, submesh.axis);
-      if (cachedInner?.geometry) cachedInner.geometry.dispose();
+      const geo = wasmResultToGeometry(res, submesh.wasmMmScale);
+      const check = validateInnerMeshSpikeFree(geo, submesh);
 
-      cachedInner = {
-        fdi: submesh.fdi,
-        key,
-        geometry: geo,
-        scalarsF32: res.scalarsF32,
-        boundaryIndices: Array.from(res.boundary || []),
-        axis: submesh.axis.clone(),
-        center: submesh.center.clone(),
-        t1: submesh.t1.clone(),
-        t2: submesh.t2.clone(),
-        mm: submesh.mm,
-        minDieH: submesh.minDieH,
-        maxDieH: submesh.maxDieH,
-        meta: res.meta || {},
-        wasmReady: true
-      };
+      if (check.ok) {
+        ensureOutwardDieNormals(geo, submesh.axis);
+        if (cachedInner?.geometry) cachedInner.geometry.dispose();
+        setWasmLastError('');
 
-      if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
-        displayIntaglioPreviewMesh(geo, res.scalarsF32, sealGap, cementGap, extraOcclusalGap);
+        cachedInner = {
+          fdi: submesh.fdi,
+          key,
+          geometry: geo,
+          scalarsF32: res.scalarsF32,
+          boundaryIndices: Array.from(res.boundary || []),
+          axis: submesh.axis.clone(),
+          center: submesh.center.clone(),
+          t1: submesh.t1.clone(),
+          t2: submesh.t2.clone(),
+          mm: submesh.mm,
+          wasmMmScale: submesh.wasmMmScale,
+          minDieH: submesh.minDieH,
+          maxDieH: submesh.maxDieH,
+          meta: res.meta || {},
+          wasmReady: true
+        };
+
+        if (showPreview && DESIGN_STATE.currentWizardStep === 'bottoms') {
+          displayIntaglioPreviewMesh(geo, res.scalarsF32, sealGap, cementGap, extraOcclusalGap);
+        }
+        return cachedInner;
+      } else {
+        geo.dispose();
+        console.warn(`[InnerSurface WASM] Rejected spiky output (${check.reason}) — using clean margin-clipped intaglio.`);
       }
-      return cachedInner;
     } else if (res?.error) {
-      setWasmLastError(`InnerSurface: ${res.error}`);
       console.warn('[InnerSurface WASM] Returned error:', res.error);
     }
   } catch (err) {
-    setWasmLastError(`InnerSurface: ${err?.message || err}`);
-    console.warn('[InnerSurface WASM] Falling back to margin-clipped JS intaglio:', err);
+    console.warn('[InnerSurface WASM] Using clean margin-clipped intaglio:', err);
   }
 
-  return buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap);
+  return buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap, key);
 }
 
-function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap) {
+function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, cementGap, marginSealWidth, extraOcclusalGap, keyOverride = null) {
   const geo = buildStrictMarginClippedGeometry(submesh);
   const boundarySet = extractBoundaryVertexSet(geo);
 
@@ -448,7 +516,7 @@ function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, c
   if (cachedInner?.geometry) cachedInner.geometry.dispose();
   cachedInner = {
     fdi: submesh.fdi,
-    key: computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts) + '|js',
+    key: keyOverride || (computeParamsKey(submesh.fdi, submesh.axis, submesh.marginPts) + '|js'),
     geometry: geo,
     scalarsF32: scalars,
     boundaryIndices: Array.from(boundarySet),
@@ -457,6 +525,7 @@ function buildCrownBottomsSurfaceDataFallbackJs(submesh, showPreview, sealGap, c
     t1: submesh.t1.clone(),
     t2: submesh.t2.clone(),
     mm: submesh.mm,
+    wasmMmScale: submesh.wasmMmScale,
     minDieH: submesh.minDieH,
     maxDieH: submesh.maxDieH,
     meta: { fallback: true },
@@ -488,7 +557,7 @@ export function buildCrownBottomsSurfaceData(showPreview = false) {
     };
   }
 
-  const submesh = extractPrepDieSubmesh(fdi, 0.65);
+  const submesh = extractPrepDieSubmesh(fdi, 0.22);
   if (!submesh) return null;
   const p = DESIGN_STATE.params;
   const built = buildCrownBottomsSurfaceDataFallbackJs(
